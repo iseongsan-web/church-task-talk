@@ -4,8 +4,11 @@
 «교회 행정 도우미»(`iseongsan-web/church-admin-helper`)와는 **완전히 분리된** 새 저장소·새 시트 DB·새 Apps Script 프로젝트로 동작하며, 기존 행정 도우미는 건드리지 않습니다.
 
 - **화면(공개 저장소)**: https://iseongsan-web.github.io/church-task-talk/
-- **구성**: GitHub Pages 정적 PWA + 교회 Workspace(`iseongsan@i-seongsan.or.kr`) Apps Script JSON API + Google 스프레드시트 DB + 교회 공유드라이브 첨부파일 폴더
-- 공개 저장소에는 **비밀 토큰·교역자 실명·시트 ID·폴더 ID·관리자 토큰이 들어 있지 않습니다.** (웹앱 `/exec` 주소만 코드에 내장된 공개 엔드포인트)
+- **저장소**: https://github.com/iseongsan-web/church-task-talk (공개)
+- **백엔드(Apps Script)**: 교회 Workspace 계정 `iseongsan@i-seongsan.or.kr` 프로젝트 「교회 업무지시 API」, 웹앱 `…/exec` 주소는 `app.js` 의 `DEFAULT_API_URL` 에 내장(공개 엔드포인트)
+- **구성**: GitHub Pages 정적 PWA + Apps Script JSON API + Google 스프레드시트 DB(「교회 업무지시 DB」) + 교회 공유드라이브 첨부파일 폴더(`업무지시_자료`)
+- 공개 저장소에는 **비밀 토큰·교역자 실명·시트 ID·폴더 ID·관리자 토큰이 들어 있지 않습니다.**
+- 운영 데이터(관리자 초대 링크·DB ID·폴더 ID·VAPID 키)는 저장소가 아닌 Apps Script ScriptProperties 와 `work/church-task-talk-deployment-2026-12-21.md` 에만 있습니다.
 
 ---
 
@@ -93,10 +96,13 @@
             예시_안내문.txt
   ```
 - 업무가 삭제되면 해당 드라이브 파일은 휴지통으로 이동합니다(시트 행도 함께 정리).
-- **NAS 자동 백업**은 이 폴더를 동기화하면 됩니다(앱 서버는 NAS에 직접 접근하지 않습니다).
-  - Windows PC: Google Drive for desktop 으로 공유 드라이브를 마운트 → NAS나 백업 프로그램(rclone·로보카피)으로 해당 폴더를 주기 복사
-  - Synology NAS: **Cloud Sync**(Google Drive) 또는 **Synology Drive / rclone** 으로 공유 폴더 동기화
-  - 교회 공유드라이브「인천성산교회 행정 파일 공용」에는 기존 `일정관리` 폴더도 있으니 `업무지시_자료` 하위만 동기화하면 됩니다.
+- **NAS 자동 백업**은 앱 서버(Apps Script)가 NAS에 직접 접근하지 않고, 이 폴더를 동기화하는 방식으로 붙입니다.
+  - **Windows PC(공유 PC)에서**: Google Drive for desktop 설치 → 교회 계정 로그인 → 공유드라이브 「인천성산교회 행정 파일 공용」을 스트리밍/미러링 → 생긴 드라이브 경로의 `업무지시_자료` 폴더를 NAS로 주기 복사
+    - 예(로보카피, 작업 스케줄러 매일 새벽): `robocopy "G:\공유 드라이브\인천성산교회 행정 파일 공용\업무지시_자료" "\\192.168.0.43\backup\업무지시_자료" /MIR /Z /R:2 /W:5 /LOG+:C:\logs\wt_backup.log`
+    - 예(rclone, Google Drive 원격을 `churchdrive:` 로 등록한 경우): `rclone sync "churchdrive:인천성산교회 행정 파일 공용/업무지시_자료" "/mnt/nas/backup/업무지시_자료" --drive-shared-with-me` 대신 공유드라이브는 `--drive-team-drive` ID 지정 또는 `rclone config` 의 `team_drive` 로 선택
+  - **Synology NAS에서**: Cloud Sync(Google Drive) 또는 rclone 패키지로 같은 공유드라이브의 `업무지시_자료` 폴더만 동기화(단방향 다운로드로 두면 실수 삭제로부터 원본을 보호)
+  - 공유드라이브에는 기존 `일정관리` 폴더도 있으니 반드시 **`업무지시_자료` 하위만** 동기화하면 됩니다.
+  - 앱에서 **업무를 삭제**하면 드라이브 파일이 휴지통으로 이동하므로 NAS 백업본이 휴지통 이동 전 상태를 지켜 줍니다(미러가 아니라 `복사` 모드 권장).
 - 앱에서의 파일 다운로드는 교역자 토큰으로 인증된 API(`file.get`)를 거치므로 교역자가 Google Workspace 계정이 없어도 받을 수 있습니다. 파일 1개 최대 **10MB**, 한 메시지에 **5개**까지.
 
 ## 6. 웹 푸시 구현과 제약
