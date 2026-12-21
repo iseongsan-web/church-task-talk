@@ -82,6 +82,7 @@
   }
   function fmtDue(dateStr) {
     if (!dateStr) return '';
+    dateStr = String(dateStr).slice(0, 10);
     var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr);
     if (!m) return dateStr;
     var d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
@@ -89,6 +90,7 @@
   }
   function fmtDueLeft(dateStr) {
     if (!dateStr) return '';
+    dateStr = String(dateStr).slice(0, 10);
     var now = kstParts(new Date().toISOString());
     var today = Date.UTC(now.y, now.mo - 1, now.d);
     var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr);

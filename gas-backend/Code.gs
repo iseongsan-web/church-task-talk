@@ -877,6 +877,13 @@ function canAccessTask_(me, task, targets) {
 
 function sortNumberSeq_(a, b) { return Number(a.seq) - Number(b.seq); }
 
+function normDate_(v) {
+  if (!v) return '';
+  if (v instanceof Date) return toIsoKst_(v).slice(0, 10);
+  var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v).trim());
+  return m ? (m[1] + '-' + m[2] + '-' + m[3]) : '';
+}
+
 function buildTaskSummary_(me, task, ctx) {
   var memberMap = ctx.memberMap;
   var targets = (ctx.targetsByTask[task.id] || []).slice().sort(function (a, b) { return String(a.assignedAt).localeCompare(String(b.assignedAt)); });
@@ -913,7 +920,7 @@ function buildTaskSummary_(me, task, ctx) {
   }
   return {
     id: task.id, title: task.title, createdBy: task.createdBy, createdByName: nameOf_(memberMap, task.createdBy),
-    createdAt: task.createdAt, updatedAt: task.updatedAt, dueDate: task.dueDate || '',
+    createdAt: task.createdAt, updatedAt: task.updatedAt, dueDate: normDate_(task.dueDate),
     archived: isY_(task.archived), archivedAt: task.archivedAt || '',
     targetCount: targets.length, targets: targetList, statusCounts: counts,
     lastMessage: lastMessage, unreadCount: unread, hasUnreadTarget: counts['미확인'] > 0,
@@ -1455,7 +1462,7 @@ function apiTaskGet_(me, req) {
   });
   var author = memberMap[task.createdBy];
   return {
-    task: { id: task.id, title: task.title, content: task.content, createdBy: task.createdBy, createdByName: author ? author.name : '', createdAt: task.createdAt, updatedAt: task.updatedAt, dueDate: task.dueDate || '', archived: isY_(task.archived), lastSeq: maxSeq },
+    task: { id: task.id, title: task.title, content: task.content, createdBy: task.createdBy, createdByName: author ? author.name : '', createdAt: task.createdAt, updatedAt: task.updatedAt, dueDate: normDate_(task.dueDate), archived: isY_(task.archived), lastSeq: maxSeq },
     targets: targetList, messages: outMsgs,
     me: { id: me.id, isAdmin: isAdmin_(me), isAuthor: String(task.createdBy) === String(me.id), isTarget: !!meTarget, myStatus: meTarget ? meTarget.status : '', myReadAt: meTarget ? (meTarget.readAt || '') : '' },
     addedSystem: addedSystem, serverTime: nowIso_
