@@ -1,0 +1,162 @@
+# 인천성산교회 업무지시 (교회 카톡형 업무지시 앱)
+
+인천성산교회 교역자 전용 **모바일 카톡형 업무지시 메신저(PWA)** 입니다.
+«교회 행정 도우미»(`iseongsan-web/church-admin-helper`)와는 **완전히 분리된** 새 저장소·새 시트 DB·새 Apps Script 프로젝트로 동작하며, 기존 행정 도우미는 건드리지 않습니다.
+
+- **화면(공개 저장소)**: https://right100479-gif.github.io/church-task-talk/
+- **구성**: GitHub Pages 정적 PWA + 교회 Workspace(`iseongsan@i-seongsan.or.kr`) Apps Script JSON API + Google 스프레드시트 DB + 교회 공유드라이브 첨부파일 폴더
+- 공개 저장소에는 **비밀 토큰·교역자 실명·시트 ID·폴더 ID·관리자 토큰이 들어 있지 않습니다.** (웹앱 `/exec` 주소만 코드에 내장된 공개 엔드포인트)
+
+---
+
+## 1. 기능
+
+| 기능 | 내용 |
+| --- | --- |
+| **초대 링크 자동 로그인** | 교역자별 개인 초대 링크 `https://…#token=…` 를 한 번 열면 자동 로그인되고 기기에 유지(`localStorage`). 주소의 `#token=…` 해시는 검증 전에 `history.replaceState` 로 지웁니다. |
+| **카톡형 업무 목록** | 말풍선 대화 스레드(업무별), 안 읽음 배지, 첨부파일 주고받기(파일 카드·이미지 썸네일·다운로드) |
+| **대상자별 상태 추적** | 업무 지시 시 대상자 **다중 선택**. 대상자마다 `미확인 → 확인(읽음) → 진행중 → 완료`. 대상자가 업무를 열면 **자동으로 확인 처리**되고 읽은 시각이 남습니다. |
+| **상태 이력** | 확인·진행·완료 시각, 시스템 메시지("김은혜 님이 업무를 완료했습니다.")가 대화방에 남습니다. 지시자/관리자는 다른 교역자의 상태를 되돌리거나 바꿀 수 있습니다. |
+| **필터·조회** | `전체` · `내게 온 업무` · `내가 지시한 업무` · `미확인만 보기`, **대상자별 현황 탭**(교역자별 상태 카운트 + 받은 업무 모아보기) |
+| **재알림** | 미확인 대상자에게 한 명씩 또는 모두에게 다시 알림(`task.nudge`) |
+| **파일 저장·NAS 백업 연계** | 첨부파일을 교회 공유드라이브 「인천성산교회 행정 파일 공용」 아래 `업무지시_자료/YYYY/MM/YYYY-MM-DD_<업무ID>_<제목>/파일명` 으로 저장 |
+| **웹 푸시(PWA)** | Service Worker + `PushManager` 구독, Apps Script가 **VAPID(ES256) 서명 + RFC 8291 aes128gcm 암호화**를 직접 계산해 발송 |
+| **방해금지 시간** | 교역자별 야간 억제(기본 22:00~07:00) + 예배 시간 억제(주일 낮·저녁, 수요, 금요 — 관리자가 편집). 억제 중 알림은 대기했다가 시간이 끝나면 5분 주기 트리거가 모아서 발송 |
+| **알림함** | 앱 안 알림 목록(읽음 처리), 앱을 열고 있을 때도 새 알림을 로컬 알림으로 표시(웹 푸시 미지원 브라우저의 대체) |
+| **관리자** | 교역자 추가·초대 링크 복사·카톡용 문구·링크 재발급·이름/직분 수정·비활성화·완전 삭제, 예배 시간 억제 구간 편집, 자료 폴더 이름 변경, VAPID/릴레이 상태 보기 |
+
+## 2. 폴더 구조
+
+| 경로 | 설명 |
+| --- | --- |
+| `index.html` · `styles.css` · `app.js` | 모바일 카톡형 PWA 화면(바닐라 JS, 외부 라이브러리 없음) |
+| `manifest.json` · `sw.js` · `icons/` | PWA 설치 매니페스트, 서비스 워커(오프라인 셸 + `push`/`notificationclick`), 아이콘 |
+| `gas-backend/Code.gs` | Apps Script 백엔드 단일 파일(DB·인증·업무·파일·웹 푸시 암호화·알림 큐·트리거·초기 설정) |
+| `gas-backend/appsscript.json` | Apps Script 매니페스트(Asia/Seoul, V8, 웹앱 `ANYONE_ANONYMOUS` / `USER_DEPLOYING`) |
+| `tests/` | QuickJS 모의 Google 환경 백엔드 테스트(`run_tests.py`) + Playwright 390×844 모바일 UI 테스트(`ui_test.py`) |
+
+## 3. 백엔드(Apps Script) 준비
+
+> 교회 Workspace 계정 **`iseongsan@i-seongsan.or.kr`** 로 로그인한 브라우저에서 진행합니다. (기존 「교회 행정 도우미 API」 프로젝트는 새로 만들지 말고 그대로 두세요.)
+
+1. https://script.google.com → **새 프로젝트** → 프로젝트 이름 `교회 업무지시 API`
+2. 기본 `Code.gs` 를 지우고 이 저장소의 **`gas-backend/Code.gs` 전체**를 붙여넣고 저장
+3. ⚙ 프로젝트 설정 → **`appsscript.json` 매니페스트 파일 표시** 켜고 `gas-backend/appsscript.json` 내용으로 교체
+4. 함수 목록에서 **`firstSetup`** 실행 → 권한 승인
+   - 새 스프레드시트 「교회 업무지시 DB」 생성(시트 9종), VAPID 키 생성, 공유드라이브 「인천성산교회 행정 파일 공용」 아래 `업무지시_자료` 폴더 연결, 관리자 계정 1명 생성
+   - 실행 로그에 초기 설정 정보(`showSetupInfo()` 결과)와 **관리자 초대 링크**가 출력됩니다
+5. 함수 목록에서 **`installTriggers`** 실행 → 5분마다 `flushNotificationQueue`(방해금지 후 대기 알림 발송) 트리거 등록
+6. **배포 → 새 배포 → 웹 앱**
+   - 실행 계정: **나** (`iseongsan@i-seongsan.or.kr`)
+   - 액세스 권한: **모든 사용자**
+   - 배포 후 나오는 **웹 앱 URL(`…/exec`)** 을 복사해 `app.js` 의 `DEFAULT_API_URL` 에 넣고 커밋(공개 저장소에는 `/exec` 주소만 들어가며 비밀값은 없습니다)
+7. 편집기에서 **`selfTestCrypto`** 를 한 번 실행해 보면 RFC 8291 시험벡터 일치·ECDSA 자체검증 결과(`{"rfc8291Vector":true,"ecdsaSelfVerify":true,…}`)를 확인할 수 있습니다
+
+### 편집기에서 쓰는 관리 함수
+
+| 함수 | 하는 일 |
+| --- | --- |
+| `firstSetup()` | 최초 1회 초기 설정 (이미 설정되면 오류) |
+| `showSetupInfo()` | DB·폴더·관리자 초대 링크·푸시 상태 출력 |
+| `resetAdminToken()` | 관리자 초대 링크 재발급 (이전 링크 무효화) |
+| `installTriggers()` / `removeTriggers()` | 5분 알림 큐 트리거 등록/해제 |
+| `setRootFolder(folderId)` | 공유드라이브 폴더를 이름 검색 대신 ID로 직접 지정 |
+| `selfTestCrypto()` | Web Push 암호화 자가진단 |
+
+### ScriptProperties
+
+| 속성 | 설명 |
+| --- | --- |
+| `WT_DB_ID` | 「교회 업무지시 DB」 스프레드시트 ID (firstSetup이 기록) |
+| `WT_ROOT_FOLDER_ID` | `업무지시_자료` 폴더 ID (이름으로 찾지 못하면 `setRootFolder` 로 지정) |
+| `WT_VAPID_KEYS` | VAPID P-256 키 쌍 JSON (`d`, `x`, `y`, `sub`) — firstSetup이 생성 |
+| `WT_PUSH_RELAY_URL` / `WT_PUSH_RELAY_KEY` | (선택) 외부 푸시 릴레이를 쓸 때만 설정 |
+
+> `firstSetup` 은 새 DB를 만들고 다시 실행할 수 없습니다. 초기화하려면 스프레드시트·스크립트 속성(`WT_DB_ID`, `WT_ROOT_FOLDER_ID`, `WT_VAPID_KEYS`)을 직접 지운 뒤 다시 실행하세요.
+
+## 4. 초대 링크와 관리자
+
+- 관리자로 로그인하면 **설정 → 관리자 → 교역자 관리**에서 교역자를 추가하고 **「초대 링크 복사」** 또는 **「카톡용 문구」** 로 링크를 보냅니다.
+- 링크 예: `https://right100479-gif.github.io/church-task-talk/#token=<교역자 토큰>`
+- 받은 사람은 링크를 한 번 누르면 자동 로그인되고, 브라우저 메뉴에서 **「홈 화면에 추가」** 를 누르면 카톡처럼 아이콘으로 쓸 수 있습니다.
+- **링크 재발급**을 누르면 이전 링크는 즉시 무효가 됩니다. **비활성화**된 교역자는 앱에 들어올 수 없고, 비활성 상태에서만 **완전 삭제**가 됩니다.
+
+## 5. 파일 저장과 NAS 백업 연계
+
+- 업로드한 파일은 교회 계정 권한으로 공유드라이브에 저장됩니다.
+  ```
+  인천성산교회 행정 파일 공용/
+    업무지시_자료/
+      2026/
+        12/
+          2026-12-21_t20261221-a1b2_주일 2부 예배 안내문 제작/
+            예시_안내문.txt
+  ```
+- 업무가 삭제되면 해당 드라이브 파일은 휴지통으로 이동합니다(시트 행도 함께 정리).
+- **NAS 자동 백업**은 이 폴더를 동기화하면 됩니다(앱 서버는 NAS에 직접 접근하지 않습니다).
+  - Windows PC: Google Drive for desktop 으로 공유 드라이브를 마운트 → NAS나 백업 프로그램(rclone·로보카피)으로 해당 폴더를 주기 복사
+  - Synology NAS: **Cloud Sync**(Google Drive) 또는 **Synology Drive / rclone** 으로 공유 폴더 동기화
+  - 교회 공유드라이브「인천성산교회 행정 파일 공용」에는 기존 `일정관리` 폴더도 있으니 `업무지시_자료` 하위만 동기화하면 됩니다.
+- 앱에서의 파일 다운로드는 교역자 토큰으로 인증된 API(`file.get`)를 거치므로 교역자가 Google Workspace 계정이 없어도 받을 수 있습니다. 파일 1개 최대 **10MB**, 한 메시지에 **5개**까지.
+
+## 6. 웹 푸시 구현과 제약
+
+### Apps Script에서 웹 푸시가 되나요? → **네, 내장 구현으로 됩니다.**
+
+Apps Script V8 에는 WebCrypto·Node crypto 가 없지만, `Code.gs` 안에 **순수 JavaScript(BigInt) 구현**을 넣어 Apps Script가 직접 계산·발송합니다.
+
+- P-256 ECDSA(ES256) **VAPID JWT** 서명 (RFC 8292) — RFC 6979 결정적 서명
+- P-256 ECDH + HKDF-SHA256 + **AES-128-GCM** (RFC 8291 `aes128gcm` 본문 암호화, RFC 8188 헤더: salt·rs·keyid)
+- `UrlFetchApp` 으로 `Authorization: vapid t=…, k=…`, `Content-Encoding: aes128gcm`, `TTL`, `Urgency` 헤더와 함께 푸시 서비스(FCM·Mozilla 등)로 POST
+
+검증 방법:
+
+1. `tests/run_tests.py` — 서버가 만든 푸시를 **파이썬 `cryptography` 로 실제 복호화**(구독 개인키로 ECDH→HKDF→AESGCM)하고 VAPID JWT 서명을 검증하며, **RFC 8291 §5 공식 시험벡터**와 바이트 단위 일치를 확인합니다.
+2. Apps Script 편집기의 `selfTestCrypto()` — 실제 GAS 런타임에서 같은 시험벡터·자체서명을 확인합니다.
+3. `push.test` API(설정 → 「테스트 알림 보내기」)로 실제 발송을 시험할 수 있습니다.
+
+### 알림 흐름과 방해금지
+
+1. 새 업무·댓글·상태 변경·재알림이 생기면 대상자별로 `알림` 시트에 기록합니다.
+2. 각 교역자의 **방해금지(야간) / 예배 시간 억제** 설정을 계산해, 지금이 억제 시간이면 `status=pending`, `deliverAfter=억제 종료 시각`으로 대기시킵니다. 아니면 즉시 발송합니다.
+3. **5분마다 도는 트리거**(`flushNotificationQueue`)가 시간이 지난 대기 알림을 보냅니다. 억제 구간이 바뀌거나 꺼지면 다음 트리거에서 바로 내보냅니다.
+4. 교역자의 기기 구독이 없으면 `inapp`(앱 알림함에만 표시)으로 기록하고, 앱을 열고 있을 때의 폴링으로도 새 알림을 로컬 알림으로 띄웁니다.
+
+### 추후 확장 포인트 (푸시 릴레이 / Google Chat)
+
+- **외부 푸시 릴레이**: ScriptProperties `WT_PUSH_RELAY_URL`·`WT_PUSH_RELAY_KEY` 를 설정하면 서버가 내장 전송보다 먼저 릴레이로 POST 합니다.
+  요청 JSON: `{ subscription:{endpoint, keys:{p256dh, auth}}, payload:{id, tag, title, body, url, taskId}, vapid:{subject, publicKey} }`
+  (Cloudflare Worker + `web-push`, NAS의 Node 서버, Google Cloud Function 어디든 같은 모양으로 받으면 됩니다.)
+- **Google Chat/앱 알림**: 같은 `알림` 큐에서 Chat incoming webhook 또는 Chat API 로 분기하는 함수를 `deliverNotification_` 에 추가하면 됩니다.
+- **알려진 제약**: iOS Safari 는 **홈 화면에 추가한 웹앱(iOS 16.4+)** 에서만 웹 푸시를 허용합니다. 알림음·진동 여부는 기기·OS 설정을 따릅니다. Apps Script는 백그라운드 트리거 주기가 5분이라 완전한 실시간은 아니며, 즉시 발송은 요청 처리 중에 바로 이뤄집니다.
+
+## 7. 데이터 구조 (스프레드시트)
+
+| 시트 | 열 |
+| --- | --- |
+| `교역자` | id, token, name, role, isAdmin, active, createdAt, lastAccessAt, notifyJson |
+| `업무` | id, title, content, createdBy, createdAt, updatedAt, dueDate, archived, archivedAt |
+| `대상자` | id, taskId, memberId, status, assignedAt, readAt, startedAt, doneAt |
+| `메시지` | id, taskId, seq, senderId, kind(instruction·comment·system), body, createdAt |
+| `첨부파일` | id, taskId, messageId, name, mime, size, driveId, drivePath, uploaderId, createdAt |
+| `읽음` | taskId, memberId, lastReadSeq, updatedAt |
+| `설정` | key, value (`appName`, `driveFolderName`, `sharedDriveName`, `defaultNotify`, `worshipWindows`) |
+| `알림` | id, memberId, type(task·comment·status·nudge·test), taskId, title, body, createdAt, deliverAfter, status(pending·sent·failed·inapp·muted·skipped), channel(webpush·relay·inapp), sentAt, readAt, error, actorId |
+| `푸시구독` | id, memberId, endpoint, p256dh, auth, ua, createdAt, updatedAt, active, failCount |
+
+## 8. API (모두 `POST …/exec`, 본문 JSON `{action, token, …}`)
+
+`ping` · `sync` · `task.create` · `task.get` · `task.comment` · `task.status` · `task.nudge` · `task.archive` · `task.delete` · `member.add` · `member.update` · `member.reissue` · `member.delete` · `me.update` · `push.subscribe` · `push.unsubscribe` · `push.test` · `settings.update` · `file.get` · `notif.readAll`
+
+- 응답: `{ok:true, data:{…}}` 또는 `{ok:false, code, error}`
+- 인증: 교역자별 토큰. 관리자 전용 API는 `isAdmin` 교역자만.
+- 쓰기 API는 `LockService` 로 직렬화합니다.
+
+## 9. 검증
+
+```bash
+python3 tests/run_tests.py          # 백엔드 92개 확인 (QuickJS 모의 Google 환경)
+python3 tests/ui_test.py            # 모바일 390×844 Playwright UI 44개 확인
+```
+
+`ui_test.py` 는 같은 백엔드(`Code.gs`)를 QuickJS로 돌려 API 응답을 만들고, Playwright Chromium(390×844)으로 실제 화면을 조작해 검증합니다. 스크린샷은 `downloads/church-task-talk/` 에 저장됩니다.

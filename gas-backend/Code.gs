@@ -1,0 +1,1931 @@
+/**
+ * 교회 업무지시 API — Apps Script 백엔드 (단일 파일, V8)
+ *
+ * 인천성산교회 교역자용 「업무지시 메신저(PWA)」 백엔드입니다.
+ *  · 새 스프레드시트 DB + 교회 공유드라이브 「업무지시_자료」 폴더 사용 (기존 행정 도우미와 완전 분리)
+ *  · 교역자별 개인 토큰(초대 링크) 인증
+ *  · 업무/대상자/메시지/첨부파일/읽음/알림/푸시구독 시트
+ *  · Web Push(VAPID + RFC 8291 aes128gcm)를 순수 자바스크립트(BigInt)로 직접 암호화해 전송
+ *  · 방해금지 시간(야간·예배 시간)에는 알림을 대기시켰다가 시간이 지나면 자동 발송(5분 트리거)
+ *
+ * 공개 저장소에 비밀값(토큰·시트 ID)을 두지 않습니다. 모든 설정은 ScriptProperties 에 저장됩니다.
+ */
+
+var APP = {
+  NAME: '인천성산교회 업무지시',
+  CODE: 'church-task-talk',
+  VERSION: '1.0.0',
+  TIME_ZONE: 'Asia/Seoul',
+  PUBLIC_URL: 'https://right100479-gif.github.io/church-task-talk/',
+  MAX_FILE_MB: 10,
+  MAX_FILES_PER_MESSAGE: 5,
+  MAX_TITLE: 80,
+  MAX_BODY: 5000
+};
+
+var SHEETS = {
+  MEMBERS: { name: '교역자', cols: ['id', 'token', 'name', 'role', 'isAdmin', 'active', 'createdAt', 'lastAccessAt', 'notifyJson'] },
+  TASKS: { name: '업무', cols: ['id', 'title', 'content', 'createdBy', 'createdAt', 'updatedAt', 'dueDate', 'archived', 'archivedAt'] },
+  TARGETS: { name: '대상자', cols: ['id', 'taskId', 'memberId', 'status', 'assignedAt', 'readAt', 'startedAt', 'doneAt'] },
+  MESSAGES: { name: '메시지', cols: ['id', 'taskId', 'seq', 'senderId', 'kind', 'body', 'createdAt'] },
+  FILES: { name: '첨부파일', cols: ['id', 'taskId', 'messageId', 'name', 'mime', 'size', 'driveId', 'drivePath', 'uploaderId', 'createdAt'] },
+  READS: { name: '읽음', cols: ['taskId', 'memberId', 'lastReadSeq', 'updatedAt'] },
+  SETTINGS: { name: '설정', cols: ['key', 'value'] },
+  NOTIFS: { name: '알림', cols: ['id', 'memberId', 'type', 'taskId', 'title', 'body', 'createdAt', 'deliverAfter', 'status', 'channel', 'sentAt', 'readAt', 'error', 'actorId'] },
+  SUBS: { name: '푸시구독', cols: ['id', 'memberId', 'endpoint', 'p256dh', 'auth', 'ua', 'createdAt', 'updatedAt', 'active', 'failCount'] }
+};
+
+var STATUS = { UNREAD: '미확인', READ: '확인', DOING: '진행중', DONE: '완료' };
+var PENDING_STATUS = 'pending';
+var MAX_NOTIF_ROWS = 800;
+
+/* =====================================================================
+ * 1. 공통 유틸
+ * ===================================================================== */
+
+function appError_(message, code) {
+  var e = new Error(message);
+  e.code = code || 'ERROR';
+  return e;
+}
+
+function isY_(v) {
+  if (v === true) return true;
+  var s = String(v == null ? '' : v).trim().toUpperCase();
+  return s === 'Y' || s === 'TRUE' || s === '1' || s === 'YES';
+}
+
+function pad2_(n) { return (n < 10 ? '0' : '') + n; }
+
+function toIsoKst_(d) {
+  if (!(d instanceof Date)) d = new Date(d);
+  var t = new Date(d.getTime() + 9 * 3600 * 1000);
+  return t.getUTCFullYear() + '-' + pad2_(t.getUTCMonth() + 1) + '-' + pad2_(t.getUTCDate()) +
+    'T' + pad2_(t.getUTCHours()) + ':' + pad2_(t.getUTCMinutes()) + ':' + pad2_(t.getUTCSeconds()) + '+09:00';
+}
+
+function nowIso_() { return toIsoKst_(new Date()); }
+
+function parseIso_(value) {
+  if (!value) return null;
+  if (value instanceof Date) return value;
+  var d = new Date(String(value));
+  return isNaN(d.getTime()) ? null : d;
+}
+
+function kstInfo_(d) {
+  if (!(d instanceof Date)) d = parseIso_(d) || new Date();
+  var t = new Date(d.getTime() + 9 * 3600 * 1000);
+  return {
+    y: t.getUTCFullYear(), mo: t.getUTCMonth() + 1, d: t.getUTCDate(), dow: t.getUTCDay(),
+    h: t.getUTCHours(), mi: t.getUTCMinutes(), s: t.getUTCSeconds(),
+    mins: t.getUTCHours() * 60 + t.getUTCMinutes()
+  };
+}
+
+function kstDateAt_(y, mo, d, h, mi) {
+  return new Date(Date.UTC(y, mo - 1, d, h - 9, mi || 0, 0));
+}
+
+function cleanText_(value, max) {
+  var s = String(value == null ? '' : value).replace(/\u0000/g, '').trim();
+  if (max && s.length > max) s = s.slice(0, max);
+  return s;
+}
+
+function randomHex_(byteLen) {
+  var out = '';
+  while (out.length < byteLen * 2) {
+    out += Utilities.getUuid().replace(/-/g, '');
+  }
+  return out.slice(0, byteLen * 2);
+}
+
+function newToken_() { return randomHex_(20); }
+
+function newId_(prefix, hexLen) { return prefix + randomHex_(hexLen || 4); }
+
+function getProp_(key) {
+  try { return PropertiesService.getScriptProperties().getProperty(key) || ''; } catch (e) { return ''; }
+}
+function setProp_(key, value) { PropertiesService.getScriptProperties().setProperty(key, String(value)); }
+function delProp_(key) { PropertiesService.getScriptProperties().deleteProperty(key); }
+
+function todayKst_() {
+  var i = kstInfo_(new Date());
+  return i.y + '-' + pad2_(i.mo) + '-' + pad2_(i.d);
+}
+
+/* =====================================================================
+ * 2. 순수 JS 암호화 (BigInt) — SHA-256 / HMAC / HKDF / P-256 / AES-128-GCM
+ *    Apps Script V8 에는 WebCrypto 가 없어 Web Push 암호화를 직접 구현합니다.
+ * ===================================================================== */
+
+var CRYPTO = (function () {
+
+  /* ---- 바이트 <-> 문자열 ---- */
+  function utf8Encode(str) {
+    var out = [];
+    for (var i = 0; i < str.length; i++) {
+      var c = str.charCodeAt(i);
+      if (c >= 0xD800 && c <= 0xDBFF && i + 1 < str.length) {
+        var c2 = str.charCodeAt(i + 1);
+        if (c2 >= 0xDC00 && c2 <= 0xDFFF) {
+          c = 0x10000 + ((c - 0xD800) << 10) + (c2 - 0xDC00);
+          i++;
+        }
+      }
+      if (c < 0x80) out.push(c);
+      else if (c < 0x800) { out.push(0xC0 | (c >> 6), 0x80 | (c & 0x3F)); }
+      else if (c < 0x10000) { out.push(0xE0 | (c >> 12), 0x80 | ((c >> 6) & 0x3F), 0x80 | (c & 0x3F)); }
+      else { out.push(0xF0 | (c >> 18), 0x80 | ((c >> 12) & 0x3F), 0x80 | ((c >> 6) & 0x3F), 0x80 | (c & 0x3F)); }
+    }
+    return out;
+  }
+
+  function utf8Decode(bytes) {
+    var out = '';
+    for (var i = 0; i < bytes.length;) {
+      var b = bytes[i++];
+      if (b < 0x80) out += String.fromCharCode(b);
+      else if (b < 0xE0) { out += String.fromCharCode(((b & 0x1F) << 6) | (bytes[i++] & 0x3F)); }
+      else if (b < 0xF0) { out += String.fromCharCode(((b & 0x0F) << 12) | ((bytes[i++] & 0x3F) << 6) | (bytes[i++] & 0x3F)); }
+      else {
+        var cp = ((b & 0x07) << 18) | ((bytes[i++] & 0x3F) << 12) | ((bytes[i++] & 0x3F) << 6) | (bytes[i++] & 0x3F);
+        cp -= 0x10000;
+        out += String.fromCharCode(0xD800 + (cp >> 10), 0xDC00 + (cp & 0x3FF));
+      }
+    }
+    return out;
+  }
+
+  var B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  function b64Encode(bytes) {
+    var out = '';
+    for (var i = 0; i < bytes.length; i += 3) {
+      var b0 = bytes[i] & 0xFF, b1 = i + 1 < bytes.length ? bytes[i + 1] & 0xFF : 0, b2 = i + 2 < bytes.length ? bytes[i + 2] & 0xFF : 0;
+      out += B64[b0 >> 2] + B64[((b0 & 3) << 4) | (b1 >> 4)];
+      out += (i + 1 < bytes.length) ? B64[((b1 & 15) << 2) | (b2 >> 6)] : '=';
+      out += (i + 2 < bytes.length) ? B64[b2 & 63] : '=';
+    }
+    return out;
+  }
+  function b64UrlEncode(bytes) { return b64Encode(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
+  function b64Decode(str) {
+    var s = String(str || '').replace(/[\r\n\s]/g, '').replace(/-/g, '+').replace(/_/g, '/');
+    var out = [];
+    for (var i = 0; i < s.length; i += 4) {
+      var c0 = B64.indexOf(s[i]), c1 = B64.indexOf(s[i + 1]);
+      var c2 = i + 2 < s.length ? B64.indexOf(s[i + 2]) : -1;
+      var c3 = i + 3 < s.length ? B64.indexOf(s[i + 3]) : -1;
+      if (c0 < 0 || c1 < 0) continue;
+      out.push((c0 << 2) | (c1 >> 4));
+      if (c2 >= 0) out.push(((c1 & 15) << 4) | (c2 >> 2));
+      if (c2 >= 0 && c3 >= 0) out.push(((c2 & 3) << 6) | c3);
+    }
+    return out;
+  }
+  function b64UrlDecode(str) { return b64Decode(str); }
+
+  function bytesToBig(bytes) {
+    var hex = '0x0';
+    for (var i = 0; i < bytes.length; i++) hex += ('0' + (bytes[i] & 0xFF).toString(16)).slice(-2);
+    return BigInt(hex);
+  }
+  function bigToBytes(bi, len) {
+    var hex = bi.toString(16);
+    while (hex.length < len * 2) hex = '0' + hex;
+    var out = [];
+    for (var i = 0; i < len * 2; i += 2) out.push(parseInt(hex.slice(i, i + 2), 16));
+    return out;
+  }
+  function concatBytes() {
+    var out = [];
+    for (var i = 0; i < arguments.length; i++) {
+      var a = arguments[i];
+      for (var j = 0; j < a.length; j++) out.push(a[j] & 0xFF);
+    }
+    return out;
+  }
+  function xorBytes(a, b) {
+    var out = [];
+    for (var i = 0; i < a.length; i++) out.push((a[i] ^ b[i]) & 0xFF);
+    return out;
+  }
+
+  /* ---- SHA-256 ---- */
+  var K256 = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+  ];
+  function rotr(x, n) { return (x >>> n) | (x << (32 - n)); }
+  function sha256(bytes) {
+    var h = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+    var msg = bytes.slice();
+    var bitLen = msg.length * 8;
+    msg.push(0x80);
+    while (msg.length % 64 !== 56) msg.push(0);
+    var hi = Math.floor(bitLen / 4294967296), lo = bitLen % 4294967296;
+    msg.push((hi >>> 24) & 255, (hi >>> 16) & 255, (hi >>> 8) & 255, hi & 255);
+    msg.push((lo >>> 24) & 255, (lo >>> 16) & 255, (lo >>> 8) & 255, lo & 255);
+    var w = new Array(64);
+    for (var off = 0; off < msg.length; off += 64) {
+      for (var t = 0; t < 16; t++) {
+        w[t] = ((msg[off + t * 4] << 24) | (msg[off + t * 4 + 1] << 16) | (msg[off + t * 4 + 2] << 8) | msg[off + t * 4 + 3]) | 0;
+      }
+      for (t = 16; t < 64; t++) {
+        var x = w[t - 15], y = w[t - 2];
+        var s0 = rotr(x, 7) ^ rotr(x, 18) ^ (x >>> 3);
+        var s1 = rotr(y, 17) ^ rotr(y, 19) ^ (y >>> 10);
+        w[t] = (w[t - 16] + s0 + w[t - 7] + s1) | 0;
+      }
+      var a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], hh = h[7];
+      for (t = 0; t < 64; t++) {
+        var S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+        var ch = (e & f) ^ (~e & g);
+        var t1 = (hh + S1 + ch + K256[t] + w[t]) | 0;
+        var S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+        var maj = (a & b) ^ (a & c) ^ (b & c);
+        var t2 = (S0 + maj) | 0;
+        hh = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+      }
+      h[0] = (h[0] + a) | 0; h[1] = (h[1] + b) | 0; h[2] = (h[2] + c) | 0; h[3] = (h[3] + d) | 0;
+      h[4] = (h[4] + e) | 0; h[5] = (h[5] + f) | 0; h[6] = (h[6] + g) | 0; h[7] = (h[7] + hh) | 0;
+    }
+    var out = [];
+    for (var i = 0; i < 8; i++) {
+      out.push((h[i] >>> 24) & 255, (h[i] >>> 16) & 255, (h[i] >>> 8) & 255, h[i] & 255);
+    }
+    return out;
+  }
+
+  function hmacSha256(key, msg) {
+    var k = key.slice();
+    if (k.length > 64) k = sha256(k);
+    while (k.length < 64) k.push(0);
+    var o = [], inn = [];
+    for (var i = 0; i < 64; i++) { o.push(k[i] ^ 0x5c); inn.push(k[i] ^ 0x36); }
+    return sha256(concatBytes(o, sha256(concatBytes(inn, msg))));
+  }
+  function hkdfExtract(salt, ikm) {
+    if (!salt || !salt.length) salt = new Array(32).fill(0);
+    return hmacSha256(salt, ikm);
+  }
+  function hkdfExpand(prk, info, len) {
+    var out = [], t = [], counter = 1;
+    while (out.length < len) {
+      t = hmacSha256(prk, concatBytes(t, info, [counter]));
+      out = concatBytes(out, t);
+      counter++;
+    }
+    return out.slice(0, len);
+  }
+
+  /* ---- AES-128 (암호화만) ---- */
+  var SBOX = [
+    0x63,0x7c,0x77,0x7b,0xf2,0x6b,0x6f,0xc5,0x30,0x01,0x67,0x2b,0xfe,0xd7,0xab,0x76,
+    0xca,0x82,0xc9,0x7d,0xfa,0x59,0x47,0xf0,0xad,0xd4,0xa2,0xaf,0x9c,0xa4,0x72,0xc0,
+    0xb7,0xfd,0x93,0x26,0x36,0x3f,0xf7,0xcc,0x34,0xa5,0xe5,0xf1,0x71,0xd8,0x31,0x15,
+    0x04,0xc7,0x23,0xc3,0x18,0x96,0x05,0x9a,0x07,0x12,0x80,0xe2,0xeb,0x27,0xb2,0x75,
+    0x09,0x83,0x2c,0x1a,0x1b,0x6e,0x5a,0xa0,0x52,0x3b,0xd6,0xb3,0x29,0xe3,0x2f,0x84,
+    0x53,0xd1,0x00,0xed,0x20,0xfc,0xb1,0x5b,0x6a,0xcb,0xbe,0x39,0x4a,0x4c,0x58,0xcf,
+    0xd0,0xef,0xaa,0xfb,0x43,0x4d,0x33,0x85,0x45,0xf9,0x02,0x7f,0x50,0x3c,0x9f,0xa8,
+    0x51,0xa3,0x40,0x8f,0x92,0x9d,0x38,0xf5,0xbc,0xb6,0xda,0x21,0x10,0xff,0xf3,0xd2,
+    0xcd,0x0c,0x13,0xec,0x5f,0x97,0x44,0x17,0xc4,0xa7,0x7e,0x3d,0x64,0x5d,0x19,0x73,
+    0x60,0x81,0x4f,0xdc,0x22,0x2a,0x90,0x88,0x46,0xee,0xb8,0x14,0xde,0x5e,0x0b,0xdb,
+    0xe0,0x32,0x3a,0x0a,0x49,0x06,0x24,0x5c,0xc2,0xd3,0xac,0x62,0x91,0x95,0xe4,0x79,
+    0xe7,0xc8,0x37,0x6d,0x8d,0xd5,0x4e,0xa9,0x6c,0x56,0xf4,0xea,0x65,0x7a,0xae,0x08,
+    0xba,0x78,0x25,0x2e,0x1c,0xa6,0xb4,0xc6,0xe8,0xdd,0x74,0x1f,0x4b,0xbd,0x8b,0x8a,
+    0x70,0x3e,0xb5,0x66,0x48,0x03,0xf6,0x0e,0x61,0x35,0x57,0xb9,0x86,0xc1,0x1d,0x9e,
+    0xe1,0xf8,0x98,0x11,0x69,0xd9,0x8e,0x94,0x9b,0x1e,0x87,0xe9,0xce,0x55,0x28,0xdf,
+    0x8c,0xa1,0x89,0x0d,0xbf,0xe6,0x42,0x68,0x41,0x99,0x2d,0x0f,0xb0,0x54,0xbb,0x16
+  ];
+  function xtime(a) { return ((a << 1) ^ ((a & 0x80) ? 0x1b : 0)) & 0xFF; }
+  function mul(a, b) {
+    var p = 0;
+    for (var i = 0; i < 8; i++) {
+      if (b & 1) p ^= a;
+      a = xtime(a);
+      b >>= 1;
+    }
+    return p;
+  }
+  function aesExpandKey(key) {
+    if (key.length !== 16) throw new Error('AES-128 키 길이 오류');
+    var w = new Array(44);
+    var rcon = [0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1b, 0x36];
+    for (var i = 0; i < 4; i++) {
+      w[i] = (key[i * 4] << 24) | (key[i * 4 + 1] << 16) | (key[i * 4 + 2] << 8) | key[i * 4 + 3];
+    }
+    for (i = 4; i < 44; i++) {
+      var t = w[i - 1];
+      if (i % 4 === 0) {
+        t = ((SBOX[(t >>> 16) & 255] << 24) | (SBOX[(t >>> 8) & 255] << 16) | (SBOX[t & 255] << 8) | SBOX[(t >>> 24) & 255]);
+        t ^= (rcon[i / 4 - 1] << 24);
+      }
+      w[i] = (w[i - 4] ^ t) | 0;
+    }
+    return w;
+  }
+  function aesBlock(input, w) {
+    var s = input.slice(0, 16);
+    var i, r, c;
+    function addKey(round) {
+      for (i = 0; i < 4; i++) {
+        var kw = w[round * 4 + i];
+        s[i * 4] ^= (kw >>> 24) & 255; s[i * 4 + 1] ^= (kw >>> 16) & 255;
+        s[i * 4 + 2] ^= (kw >>> 8) & 255; s[i * 4 + 3] ^= kw & 255;
+      }
+    }
+    function shiftRows() {
+      var t = s.slice();
+      for (r = 1; r < 4; r++) {
+        for (c = 0; c < 4; c++) s[4 * c + r] = t[4 * ((c + r) % 4) + r];
+      }
+    }
+    function mixCols() {
+      for (c = 0; c < 4; c++) {
+        var a0 = s[4 * c], a1 = s[4 * c + 1], a2 = s[4 * c + 2], a3 = s[4 * c + 3];
+        s[4 * c] = mul(a0, 2) ^ mul(a1, 3) ^ a2 ^ a3;
+        s[4 * c + 1] = a0 ^ mul(a1, 2) ^ mul(a2, 3) ^ a3;
+        s[4 * c + 2] = a0 ^ a1 ^ mul(a2, 2) ^ mul(a3, 3);
+        s[4 * c + 3] = mul(a0, 3) ^ a1 ^ a2 ^ mul(a3, 2);
+      }
+    }
+    addKey(0);
+    for (var round = 1; round <= 10; round++) {
+      for (i = 0; i < 16; i++) s[i] = SBOX[s[i]];
+      shiftRows();
+      if (round < 10) mixCols();
+      addKey(round);
+    }
+    return s;
+  }
+
+  function inc32(ctr) {
+    var v = ((ctr[12] << 24) | (ctr[13] << 16) | (ctr[14] << 8) | ctr[15]) >>> 0;
+    v = (v + 1) >>> 0;
+    ctr[12] = (v >>> 24) & 255; ctr[13] = (v >>> 16) & 255; ctr[14] = (v >>> 8) & 255; ctr[15] = v & 255;
+    return ctr;
+  }
+  function ghashMul(X, H) {
+    var Z = new Array(16).fill(0), V = H.slice();
+    for (var i = 0; i < 128; i++) {
+      var bit = (X[i >> 3] >> (7 - (i & 7))) & 1;
+      if (bit) for (var k = 0; k < 16; k++) Z[k] ^= V[k];
+      var lsb = V[15] & 1;
+      for (var j = 15; j > 0; j--) V[j] = ((V[j] >> 1) | ((V[j - 1] & 1) << 7)) & 255;
+      V[0] = V[0] >> 1;
+      if (lsb) V[0] ^= 0xe1;
+    }
+    return Z;
+  }
+  function aesGcmEncrypt(key, nonce, plaintext) {
+    var w = aesExpandKey(key);
+    var H = aesBlock(new Array(16).fill(0), w);
+    var J0 = concatBytes(nonce, [0, 0, 0, 1]);
+    var ctr = J0.slice();
+    var ct = [];
+    for (var off = 0; off < plaintext.length; off += 16) {
+      inc32(ctr);
+      var ks = aesBlock(ctr, w);
+      var block = plaintext.slice(off, off + 16);
+      for (var j = 0; j < block.length; j++) ct.push((block[j] ^ ks[j]) & 255);
+    }
+    var Y = new Array(16).fill(0);
+    for (var o2 = 0; o2 < ct.length; o2 += 16) {
+      var blk = ct.slice(o2, o2 + 16);
+      while (blk.length < 16) blk.push(0);
+      Y = ghashMul(xorBytes(Y, blk), H);
+    }
+    var lenBlock = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    var bits = ct.length * 8;
+    lenBlock[12] = (bits >>> 24) & 255; lenBlock[13] = (bits >>> 16) & 255; lenBlock[14] = (bits >>> 8) & 255; lenBlock[15] = bits & 255;
+    Y = ghashMul(xorBytes(Y, lenBlock), H);
+    var tag = xorBytes(aesBlock(J0, w), Y);
+    return { ciphertext: ct, tag: tag };
+  }
+
+  /* ---- P-256 ---- */
+  var P = BigInt('0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff');
+  var N = BigInt('0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551');
+  var GX = BigInt('0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296');
+  var GY = BigInt('0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5');
+  function mod(a) { a = a % P; return a < 0n ? a + P : a; }
+  function modPow(base, exp) {
+    var result = 1n, b = mod(base), e = exp;
+    while (e > 0n) {
+      if (e & 1n) result = (result * b) % P;
+      b = (b * b) % P;
+      e >>= 1n;
+    }
+    return result;
+  }
+  function modInv(a) { return modPow(a, P - 2n); }
+  function modPowN(base, exp) {
+    var result = 1n, b = base % N, e = exp;
+    if (b < 0n) b += N;
+    while (e > 0n) {
+      if (e & 1n) result = (result * b) % N;
+      b = (b * b) % N;
+      e >>= 1n;
+    }
+    return result;
+  }
+  function modInvN(a) { return modPowN(a % N, N - 2n); }
+  function jDouble(p) {
+    if (!p) return null;
+    var X = p[0], Y = p[1], Z = p[2];
+    if (Y === 0n) return null;
+    var delta = mod(Z * Z);
+    var gamma = mod(Y * Y);
+    var beta = mod(X * gamma);
+    var alpha = mod(3n * mod(X - delta) * mod(X + delta));
+    var X3 = mod(alpha * alpha - 8n * beta);
+    var Y3 = mod(alpha * (4n * beta - X3) - 8n * gamma * gamma);
+    var Z3 = mod(2n * Y * Z);
+    return [X3, Y3, Z3];
+  }
+  function jAdd(p, q) {
+    if (!p) return q;
+    if (!q) return p;
+    var X1 = p[0], Y1 = p[1], Z1 = p[2], X2 = q[0], Y2 = q[1], Z2 = q[2];
+    var Z1Z1 = mod(Z1 * Z1), Z2Z2 = mod(Z2 * Z2);
+    var U1 = mod(X1 * Z2Z2), U2 = mod(X2 * Z1Z1);
+    var S1 = mod(Y1 * Z2 * Z2Z2), S2 = mod(Y2 * Z1 * Z1Z1);
+    var H = mod(U2 - U1), R = mod(S2 - S1);
+    if (H === 0n) { if (R === 0n) return jDouble(p); return null; }
+    var HH = mod(H * H), HHH = mod(H * HH);
+    var V = mod(U1 * HH);
+    var X3 = mod(R * R - HHH - 2n * V);
+    var Y3 = mod(R * (V - X3) - S1 * HHH);
+    var Z3 = mod(H * Z1 * Z2);
+    return [X3, Y3, Z3];
+  }
+  function toAffine(p) {
+    if (!p) return null;
+    var zinv = modInv(p[2]);
+    var zinv2 = mod(zinv * zinv);
+    var zinv3 = mod(zinv2 * zinv);
+    return [mod(p[0] * zinv2), mod(p[1] * zinv3)];
+  }
+  function scalarMult(k, point) {
+    var kk = k % N;
+    if (kk === 0n) return null;
+    var bits = kk.toString(2);
+    var r = null;
+    var add = point ? [mod(point[0]), mod(point[1]), 1n] : [GX, GY, 1n];
+    for (var i = 0; i < bits.length; i++) {
+      r = jDouble(r);
+      if (bits[i] === '1') r = jAdd(r, add);
+    }
+    return toAffine(r);
+  }
+  function getPublicKey(d) {
+    var p = scalarMult(d, null);
+    return [4].concat(bigToBytes(p[0], 32), bigToBytes(p[1], 32));
+  }
+  function randomScalar() {
+    while (true) {
+      var d = bytesToBig(randomBytes(32)) % (N - 1n) + 1n;
+      if (d > 1n) return d;
+    }
+  }
+  function randomBytes(len) {
+    var out = [];
+    while (out.length < len) {
+      var uuid = Utilities.getUuid().replace(/-/g, '');
+      for (var i = 0; i < uuid.length && out.length < len; i += 2) out.push(parseInt(uuid.slice(i, i + 2), 16));
+    }
+    return out;
+  }
+  function sha256Int(bytes) { return bytesToBig(sha256(bytes)); }
+
+  function ecdsaSign(d, msgBytes) {
+    var z = sha256Int(msgBytes);
+    var x = bigToBytes(d, 32);
+    var h1 = bigToBytes(z % N, 32);
+    var V = new Array(32).fill(1), Kk = new Array(32).fill(0);
+    Kk = hmacSha256(Kk, concatBytes(V, [0], x, h1));
+    V = hmacSha256(Kk, V);
+    Kk = hmacSha256(Kk, concatBytes(V, [1], x, h1));
+    V = hmacSha256(Kk, V);
+    while (true) {
+      V = hmacSha256(Kk, V);
+      var k = bytesToBig(V) % N;
+      if (k > 0n) {
+        var R = scalarMult(k, null);
+        var r = R[0] % N;
+        var s = (modInvN(k) * (z + r * d)) % N;
+        if (r !== 0n && s !== 0n) {
+          if (s > N / 2n) s = N - s;
+          return bigToBytes(r, 32).concat(bigToBytes(s, 32));
+        }
+      }
+      Kk = hmacSha256(Kk, concatBytes(V, [0]));
+      V = hmacSha256(Kk, V);
+    }
+  }
+
+  function ecdhShared(privD, pubUncompressed) {
+    var x = bytesToBig(pubUncompressed.slice(1, 33));
+    var y = bytesToBig(pubUncompressed.slice(33, 65));
+    var pt = scalarMult(privD, [x, y]);
+    if (!pt) throw new Error('ECDH 공유키 계산 실패');
+    return bigToBytes(pt[0], 32);
+  }
+
+  /**
+   * RFC 8291 (aes128gcm) 암호화.
+   * opts: { asPrivateD, asPublic, salt, rs } 를 주면 RFC 시험벡터 재현용 고정값 사용.
+   */
+  function encryptPush(uaPublicBytes, authSecretBytes, plaintextBytes, opts) {
+    opts = opts || {};
+    var asPriv = opts.asPrivateD || randomScalar();
+    var asPub = opts.asPublic || getPublicKey(asPriv);
+    var shared = ecdhShared(asPriv, uaPublicBytes);
+    var prkKey = hkdfExtract(authSecretBytes, shared);
+    var keyInfo = concatBytes(utf8Encode('WebPush: info'), [0], uaPublicBytes, asPub);
+    var ikm = hkdfExpand(prkKey, keyInfo, 32);
+    var salt = opts.salt || randomBytes(16);
+    var prk = hkdfExtract(salt, ikm);
+    var cek = hkdfExpand(prk, concatBytes(utf8Encode('Content-Encoding: aes128gcm'), [0]), 16);
+    var nonce = hkdfExpand(prk, concatBytes(utf8Encode('Content-Encoding: nonce'), [0]), 12);
+    var record = plaintextBytes.concat([2]);
+    var enc = aesGcmEncrypt(cek, nonce, record);
+    var rs = opts.rs || 4096;
+    var header = concatBytes(salt, [(rs >>> 24) & 255, (rs >>> 16) & 255, (rs >>> 8) & 255, rs & 255], [asPub.length], asPub);
+    return concatBytes(header, enc.ciphertext, enc.tag);
+  }
+
+  function makeVapidJwt(audience, subject, privD, pubBytes, nowSec, ttlSec) {
+    var header = { typ: 'JWT', alg: 'ES256' };
+    var claims = { aud: audience, exp: Math.floor(nowSec) + (ttlSec || 43200), sub: subject };
+    var input = b64UrlEncode(utf8Encode(JSON.stringify(header))) + '.' + b64UrlEncode(utf8Encode(JSON.stringify(claims)));
+    var sig = ecdsaSign(privD, utf8Encode(input));
+    return input + '.' + b64UrlEncode(sig);
+  }
+
+  function verifyEcdsa(pubUncompressed, msgBytes, sigBytes) {
+    var r = bytesToBig(sigBytes.slice(0, 32)), s = bytesToBig(sigBytes.slice(32, 64));
+    var z = sha256Int(msgBytes);
+    var w = modInvN(s);
+    var u1 = (z * w) % N, u2 = (r * w) % N;
+    var pt1 = scalarMult(u1, null);
+    var pt2 = scalarMult(u2, [bytesToBig(pubUncompressed.slice(1, 33)), bytesToBig(pubUncompressed.slice(33, 65))]);
+    var sum = jAdd(pt1 ? [pt1[0], pt1[1], 1n] : null, pt2 ? [pt2[0], pt2[1], 1n] : null);
+    var aff = toAffine(sum);
+    return (aff[0] % N) === r;
+  }
+
+  return {
+    utf8Encode: utf8Encode, utf8Decode: utf8Decode,
+    b64Encode: b64Encode, b64Decode: b64Decode, b64UrlEncode: b64UrlEncode, b64UrlDecode: b64UrlDecode,
+    bytesToBig: bytesToBig, bigToBytes: bigToBytes, concatBytes: concatBytes, xorBytes: xorBytes,
+    sha256: sha256, hmacSha256: hmacSha256, hkdfExtract: hkdfExtract, hkdfExpand: hkdfExpand,
+    aesGcmEncrypt: aesGcmEncrypt, ecdsaSign: ecdsaSign, verifyEcdsa: verifyEcdsa,
+    ecdhShared: ecdhShared, scalarMult: scalarMult, getPublicKey: getPublicKey, randomScalar: randomScalar,
+    randomBytes: randomBytes, encryptPush: encryptPush, makeVapidJwt: makeVapidJwt
+  };
+})();
+
+/* =====================================================================
+ * 3. 스프레드시트 DB 접근
+ * ===================================================================== */
+
+var _ssCache = null;
+var _tableCache = {};
+
+function dbId_() { return getProp_('WT_DB_ID'); }
+
+function ss_() {
+  if (!_ssCache) {
+    var id = dbId_();
+    if (!id) throw appError_('아직 초기 설정(firstSetup)이 끝나지 않았습니다.', 'SETUP');
+    _ssCache = SpreadsheetApp.openById(id);
+  }
+  return _ssCache;
+}
+
+function invalidate_(key) { delete _tableCache[key]; }
+
+function readTable_(key) {
+  if (_tableCache[key]) return _tableCache[key];
+  var def = SHEETS[key];
+  var sh = ss_().getSheetByName(def.name);
+  var rows = [];
+  if (sh && sh.getLastRow() >= 2) {
+    var values = sh.getRange(2, 1, sh.getLastRow() - 1, def.cols.length).getValues();
+    for (var i = 0; i < values.length; i++) {
+      var o = { _row: i + 2 };
+      var empty = true;
+      for (var c = 0; c < def.cols.length; c++) {
+        var v = values[i][c];
+        if (v instanceof Date) v = toIsoKst_(v);
+        if (v === null || v === undefined) v = '';
+        if (typeof v === 'string' && /^\s|\s$/.test(v) === false) { /* 그대로 */ }
+        o[def.cols[c]] = v;
+        if (v !== '') empty = false;
+      }
+      if (!empty) rows.push(o);
+    }
+  }
+  _tableCache[key] = rows;
+  return rows;
+}
+
+function appendRow_(key, obj) {
+  var def = SHEETS[key];
+  var sh = ss_().getSheetByName(def.name);
+  var row = def.cols.map(function (c) {
+    var v = obj[c];
+    return (v === undefined || v === null) ? '' : v;
+  });
+  sh.appendRow(row);
+  invalidate_(key);
+  try { obj._row = sh.getLastRow(); } catch (e) { /* ignore */ }
+  return obj;
+}
+
+function updateRow_(key, rowIndex, patch) {
+  var def = SHEETS[key];
+  var sh = ss_().getSheetByName(def.name);
+  var current = sh.getRange(rowIndex, 1, 1, def.cols.length).getValues()[0];
+  var merged = [];
+  for (var c = 0; c < def.cols.length; c++) {
+    var name = def.cols[c];
+    var v = Object.prototype.hasOwnProperty.call(patch, name) ? patch[name] : current[c];
+    merged.push(v === undefined || v === null ? '' : v);
+  }
+  sh.getRange(rowIndex, 1, 1, def.cols.length).setValues([merged]);
+  invalidate_(key);
+  return merged;
+}
+
+function deleteRowsWhere_(key, predicate) {
+  var rows = readTable_(key).filter(predicate);
+  if (!rows.length) return 0;
+  var rowNums = rows.map(function (r) { return r._row; }).sort(function (a, b) { return b - a; });
+  var sh = ss_().getSheetByName(SHEETS[key].name);
+  for (var i = 0; i < rowNums.length; i++) sh.deleteRow(rowNums[i]);
+  invalidate_(key);
+  return rowNums.length;
+}
+
+function ensureSheetsIn_(ss) {
+  var keys = Object.keys(SHEETS);
+  var existing = ss.getSheets();
+  var defaultSheet = existing.length === 1 ? existing[0] : null;
+  for (var i = 0; i < keys.length; i++) {
+    var def = SHEETS[keys[i]];
+    var sh = ss.getSheetByName(def.name);
+    if (!sh) {
+      if (i === 0 && defaultSheet && defaultSheet.getLastRow() === 0) {
+        defaultSheet.setName(def.name);
+        sh = defaultSheet;
+      } else {
+        sh = ss.insertSheet(def.name);
+      }
+    }
+    if (sh.getLastRow() === 0) {
+      sh.getRange(1, 1, 1, def.cols.length).setValues([def.cols]);
+      sh.setFrozenRows(1);
+    }
+  }
+}
+
+/* =====================================================================
+ * 4. 설정·교역자·읽음 도우미
+ * ===================================================================== */
+
+var DEFAULT_WORSHIP_WINDOWS = [
+  { days: [0], start: '08:30', end: '12:30', label: '주일 낮예배' },
+  { days: [0], start: '17:00', end: '19:30', label: '주일 저녁예배' },
+  { days: [3], start: '18:30', end: '20:30', label: '수요예배' },
+  { days: [5], start: '20:00', end: '22:00', label: '금요기도회' }
+];
+
+function getSettingsMap_() {
+  var map = {};
+  readTable_('SETTINGS').forEach(function (r) { if (r.key) map[String(r.key)] = String(r.value == null ? '' : r.value); });
+  return map;
+}
+
+function getSetting_(key, fallback) {
+  var map = getSettingsMap_();
+  return map[key] !== undefined && map[key] !== '' ? map[key] : (fallback || '');
+}
+
+function setSetting_(key, value) {
+  var rows = readTable_('SETTINGS');
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i].key) === key) { updateRow_('SETTINGS', rows[i]._row, { key: key, value: value }); return; }
+  }
+  appendRow_('SETTINGS', { key: key, value: value });
+}
+
+function getWorshipWindows_() {
+  var raw = getSetting_('worshipWindows', '');
+  if (!raw) return DEFAULT_WORSHIP_WINDOWS;
+  try {
+    var list = JSON.parse(raw);
+    if (Array.isArray(list)) return list;
+  } catch (e) { /* fallthrough */ }
+  return DEFAULT_WORSHIP_WINDOWS;
+}
+
+function normalizeWorshipWindows_(list) {
+  if (!Array.isArray(list)) throw appError_('예배 시간 설정 형식이 올바르지 않습니다.', 'BAD_REQUEST');
+  var out = [];
+  for (var i = 0; i < list.length; i++) {
+    var w = list[i] || {};
+    var start = String(w.start || ''), end = String(w.end || '');
+    if (!/^\d{2}:\d{2}$/.test(start) || !/^\d{2}:\d{2}$/.test(end)) continue;
+    var days = Array.isArray(w.days) ? w.days.map(Number).filter(function (d) { return d >= 0 && d <= 6; }) : [];
+    if (!days.length) continue;
+    out.push({ days: days, start: start, end: end, label: cleanText_(w.label || '예배', 30) });
+  }
+  return out;
+}
+
+function defaultNotify_() {
+  var base = { quietEnabled: true, quietStart: '22:00', quietEnd: '07:00', skipWorship: true, pushEnabled: true };
+  try {
+    var raw = getSetting_('defaultNotify', '');
+    if (raw) {
+      var o = JSON.parse(raw);
+      for (var k in base) if (Object.prototype.hasOwnProperty.call(o, k)) base[k] = o[k];
+    }
+  } catch (e) { /* ignore */ }
+  return base;
+}
+
+function parseNotify_(m) {
+  var base = defaultNotify_();
+  try {
+    var o = JSON.parse((m && m.notifyJson) || '{}');
+    for (var k in base) if (Object.prototype.hasOwnProperty.call(o, k)) base[k] = o[k];
+  } catch (e) { /* ignore */ }
+  var out = {
+    quietEnabled: !!base.quietEnabled,
+    quietStart: /^\d{2}:\d{2}$/.test(String(base.quietStart)) ? String(base.quietStart) : '22:00',
+    quietEnd: /^\d{2}:\d{2}$/.test(String(base.quietEnd)) ? String(base.quietEnd) : '07:00',
+    skipWorship: !!base.skipWorship,
+    pushEnabled: base.pushEnabled !== false
+  };
+  return out;
+}
+
+function getMemberById_(id) {
+  var members = readTable_('MEMBERS');
+  for (var i = 0; i < members.length; i++) if (String(members[i].id) === String(id)) return members[i];
+  return null;
+}
+
+function isAdmin_(m) { return !!m && isY_(m.isAdmin); }
+function isActive_(m) { return !!m && isY_(m.active); }
+
+function requireMember_(token) {
+  token = String(token || '').trim();
+  if (!token) throw appError_('로그인이 필요합니다. 교역자 초대 링크로 다시 접속해 주세요.', 'AUTH');
+  var members = readTable_('MEMBERS');
+  for (var i = 0; i < members.length; i++) {
+    if (String(members[i].token) === token) {
+      if (!isActive_(members[i])) throw appError_('초대 링크가 비활성화되었습니다. 관리자에게 새 링크를 요청하세요.', 'AUTH');
+      return members[i];
+    }
+  }
+  throw appError_('초대 링크가 올바르지 않습니다. 관리자에게 새 링크를 요청하세요.', 'AUTH');
+}
+
+function requireAdmin_(m) {
+  if (!isAdmin_(m)) throw appError_('관리자만 할 수 있는 작업입니다.', 'FORBIDDEN');
+  return m;
+}
+
+function publicMember_(m, includeToken) {
+  var o = { id: m.id, name: m.name, role: m.role, isAdmin: isY_(m.isAdmin), active: isY_(m.active), createdAt: m.createdAt, lastAccessAt: m.lastAccessAt };
+  if (includeToken) o.token = m.token;
+  return o;
+}
+
+function readSeqFor_(taskId, memberId) {
+  var rows = readTable_('READS');
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i].taskId) === String(taskId) && String(rows[i].memberId) === String(memberId)) return Number(rows[i].lastReadSeq || 0);
+  }
+  return 0;
+}
+
+function setReadSeq_(taskId, memberId, seq) {
+  var rows = readTable_('READS');
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i].taskId) === String(taskId) && String(rows[i].memberId) === String(memberId)) {
+      if (Number(rows[i].lastReadSeq || 0) < seq) updateRow_('READS', rows[i]._row, { taskId: taskId, memberId: memberId, lastReadSeq: seq, updatedAt: nowIso_() });
+      return;
+    }
+  }
+  appendRow_('READS', { taskId: taskId, memberId: memberId, lastReadSeq: seq, updatedAt: nowIso_() });
+}
+
+/* =====================================================================
+ * 5. 업무 조회 도우미
+ * ===================================================================== */
+
+function getTaskRow_(taskId) {
+  var rows = readTable_('TASKS');
+  for (var i = 0; i < rows.length; i++) if (String(rows[i].id) === String(taskId)) return rows[i];
+  return null;
+}
+
+function targetsOf_(taskId) {
+  return readTable_('TARGETS').filter(function (t) { return String(t.taskId) === String(taskId); });
+}
+
+function messagesOf_(taskId) {
+  return readTable_('MESSAGES').filter(function (m) { return String(m.taskId) === String(taskId); })
+    .sort(function (a, b) { return Number(a.seq) - Number(b.seq); });
+}
+
+function filesOfTask_(taskId) {
+  return readTable_('FILES').filter(function (f) { return String(f.taskId) === String(taskId); });
+}
+
+function memberNameMap_() {
+  var map = {};
+  readTable_('MEMBERS').forEach(function (m) { map[String(m.id)] = m; });
+  return map;
+}
+
+function nameOf_(memberMap, id) {
+  var m = memberMap[String(id)];
+  return m ? m.name : '알 수 없음';
+}
+
+function canAccessTask_(me, task, targets) {
+  if (isAdmin_(me)) return true;
+  if (String(task.createdBy) === String(me.id)) return true;
+  for (var i = 0; i < targets.length; i++) if (String(targets[i].memberId) === String(me.id)) return true;
+  return false;
+}
+
+function sortNumberSeq_(a, b) { return Number(a.seq) - Number(b.seq); }
+
+function buildTaskSummary_(me, task, ctx) {
+  var memberMap = ctx.memberMap;
+  var targets = (ctx.targetsByTask[task.id] || []).slice().sort(function (a, b) { return String(a.assignedAt).localeCompare(String(b.assignedAt)); });
+  var msgs = (ctx.msgsByTask[task.id] || []).slice().sort(sortNumberSeq_);
+  var last = msgs.length ? msgs[msgs.length - 1] : null;
+  var myRead = ctx.readByMe[task.id] || 0;
+  var unread = 0;
+  for (var i = 0; i < msgs.length; i++) {
+    var msg = msgs[i];
+    if (Number(msg.seq) > myRead && String(msg.senderId) !== String(me.id) && msg.kind !== 'system') unread++;
+  }
+  var counts = { '미확인': 0, '확인': 0, '진행중': 0, '완료': 0 };
+  var myTarget = null;
+  var targetList = [];
+  for (var j = 0; j < targets.length; j++) {
+    var t = targets[j];
+    if (counts[t.status] === undefined) counts[t.status] = 0;
+    counts[t.status]++;
+    if (String(t.memberId) === String(me.id)) myTarget = t;
+    targetList.push({
+      memberId: t.memberId, name: nameOf_(memberMap, t.memberId), role: (memberMap[t.memberId] || {}).role || '',
+      status: t.status, assignedAt: t.assignedAt, readAt: t.readAt, startedAt: t.startedAt, doneAt: t.doneAt
+    });
+  }
+  var lastMessage = null;
+  if (last) {
+    var preview = String(last.body || '').replace(/\s+/g, ' ').trim();
+    if (!preview) preview = ctx.fileMsgIds[last.id] ? '📎 파일' : '';
+    if (preview.length > 90) preview = preview.slice(0, 90) + '…';
+    lastMessage = {
+      seq: Number(last.seq), senderId: last.senderId, senderName: last.kind === 'system' ? '' : nameOf_(memberMap, last.senderId),
+      preview: preview, kind: last.kind, createdAt: last.createdAt, hasAttachments: !!ctx.fileMsgIds[last.id]
+    };
+  }
+  return {
+    id: task.id, title: task.title, createdBy: task.createdBy, createdByName: nameOf_(memberMap, task.createdBy),
+    createdAt: task.createdAt, updatedAt: task.updatedAt, dueDate: task.dueDate || '',
+    archived: isY_(task.archived), archivedAt: task.archivedAt || '',
+    targetCount: targets.length, targets: targetList, statusCounts: counts,
+    lastMessage: lastMessage, unreadCount: unread, hasUnreadTarget: counts['미확인'] > 0,
+    my: { isAuthor: String(task.createdBy) === String(me.id), isTarget: !!myTarget, status: myTarget ? myTarget.status : '' }
+  };
+}
+
+function buildTaskContext_(me) {
+  var memberMap = memberNameMap_();
+  var tasks = readTable_('TASKS');
+  var targets = readTable_('TARGETS');
+  var msgs = readTable_('MESSAGES');
+  var reads = readTable_('READS');
+  var files = readTable_('FILES');
+  var targetsByTask = {}, msgsByTask = {}, readByMe = {}, fileMsgIds = {};
+  targets.forEach(function (t) { (targetsByTask[t.taskId] = targetsByTask[t.taskId] || []).push(t); });
+  msgs.forEach(function (m) { (msgsByTask[m.taskId] = msgsByTask[m.taskId] || []).push(m); });
+  reads.forEach(function (r) { if (String(r.memberId) === String(me.id)) readByMe[r.taskId] = Number(r.lastReadSeq || 0); });
+  files.forEach(function (f) { if (f.messageId) fileMsgIds[f.messageId] = true; });
+  return { memberMap: memberMap, tasks: tasks, targetsByTask: targetsByTask, msgsByTask: msgsByTask, readByMe: readByMe, fileMsgIds: fileMsgIds };
+}
+
+/* =====================================================================
+ * 6. 방해금지 시간 계산
+ * ===================================================================== */
+
+function hhmmToMins_(s) {
+  var m = /^(\d{1,2}):(\d{2})$/.exec(String(s || '').trim());
+  if (!m) return -1;
+  var h = Number(m[1]), mi = Number(m[2]);
+  if (h > 23 || mi > 59) return -1;
+  return h * 60 + mi;
+}
+
+/**
+ * 지금이 이 교역자의 방해금지(야간 또는 예배 시간)에 해당하면 '알림을 보내도 되는 시각'(Date)을, 아니면 null 을 돌려줍니다.
+ */
+function computeQuietUntil_(member, now) {
+  var n = parseNotify_(member);
+  var info = kstInfo_(now);
+  var mins = info.mins;
+  var until = null;
+  function consider(endMins) {
+    var h = Math.floor(endMins / 60), mi = endMins % 60;
+    var d = kstDateAt_(info.y, info.mo, info.d, h, mi);
+    if (endMins <= mins) d = new Date(d.getTime() + 24 * 3600 * 1000);
+    if (!until || d.getTime() > until.getTime()) until = d;
+  }
+  if (n.quietEnabled) {
+    var sM = hhmmToMins_(n.quietStart), eM = hhmmToMins_(n.quietEnd);
+    if (sM >= 0 && eM >= 0 && sM !== eM) {
+      if (sM < eM) {
+        if (mins >= sM && mins < eM) consider(eM);
+      } else {
+        if (mins >= sM || mins < eM) consider(eM);
+      }
+    }
+  }
+  if (n.skipWorship) {
+    var wins = getWorshipWindows_();
+    for (var i = 0; i < wins.length; i++) {
+      var w = wins[i];
+      if (!w || !Array.isArray(w.days) || w.days.indexOf(info.dow) < 0) continue;
+      var ws = hhmmToMins_(w.start), we = hhmmToMins_(w.end);
+      if (ws < 0 || we < 0 || ws === we) continue;
+      if (ws < we) { if (mins >= ws && mins < we) consider(we); }
+      else { if (mins >= ws || mins < we) consider(we); }
+    }
+  }
+  return until;
+}
+
+/* =====================================================================
+ * 7. Web Push (VAPID + aes128gcm) 전송 및 알림 큐
+ * ===================================================================== */
+
+function getVapidKeys_() {
+  var raw = getProp_('WT_VAPID_KEYS');
+  if (!raw) return null;
+  try { return JSON.parse(raw); } catch (e) { return null; }
+}
+
+function vapidPublicBytes_(keys) {
+  return [4].concat(CRYPTO.b64UrlDecode(keys.x), CRYPTO.b64UrlDecode(keys.y));
+}
+
+function generateVapidKeys_(subject) {
+  var d = CRYPTO.randomScalar();
+  var pub = CRYPTO.getPublicKey(d);
+  var keys = {
+    d: CRYPTO.b64UrlEncode(CRYPTO.bigToBytes(d, 32)),
+    x: CRYPTO.b64UrlEncode(pub.slice(1, 33)),
+    y: CRYPTO.b64UrlEncode(pub.slice(33, 65)),
+    sub: subject || 'mailto:admin@example.com'
+  };
+  setProp_('WT_VAPID_KEYS', JSON.stringify(keys));
+  return keys;
+}
+
+function pushConfigured_() {
+  var k = getVapidKeys_();
+  return !!(k && k.d && k.x && k.y);
+}
+
+function sendWebPush_(keys, sub, payloadStr, urgency) {
+  var endpoint = String(sub.endpoint || '');
+  if (!/^https:\/\//.test(endpoint)) throw new Error('푸시 엔드포인트가 https 가 아닙니다.');
+  var om = /^(https:\/\/[^\/]+)/.exec(endpoint);
+  var origin = om ? om[1] : 'https://fcm.googleapis.com';
+  var pub = vapidPublicBytes_(keys);
+  var d = CRYPTO.bytesToBig(CRYPTO.b64UrlDecode(keys.d));
+  var jwt = CRYPTO.makeVapidJwt(origin, keys.sub, d, pub, Math.floor(Date.now() / 1000), 43200);
+  var uaPub = CRYPTO.b64UrlDecode(sub.p256dh);
+  var auth = CRYPTO.b64UrlDecode(sub.auth);
+  if (uaPub.length !== 65 || auth.length !== 16) throw new Error('푸시 구독 키 형식이 올바르지 않습니다.');
+  var body = CRYPTO.encryptPush(uaPub, auth, CRYPTO.utf8Encode(payloadStr), {});
+  var response = UrlFetchApp.fetch(endpoint, {
+    method: 'post',
+    payload: body,
+    headers: {
+      'Authorization': 'vapid t=' + jwt + ', k=' + CRYPTO.b64UrlEncode(pub),
+      'TTL': '3600',
+      'Urgency': urgency || 'normal',
+      'Content-Encoding': 'aes128gcm',
+      'Content-Type': 'application/octet-stream'
+    },
+    muteHttpExceptions: true,
+    followRedirects: false
+  });
+  var code = response.getResponseCode();
+  return { code: code, ok: code >= 200 && code < 300, text: String(response.getContentText() || '').slice(0, 300) };
+}
+
+function sendViaRelay_(keys, sub, payloadObj) {
+  var relayUrl = getProp_('WT_PUSH_RELAY_URL');
+  if (!relayUrl) return null;
+  var body = {
+    subscription: { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+    payload: payloadObj,
+    vapid: { subject: keys.sub, publicKey: CRYPTO.b64UrlEncode(vapidPublicBytes_(keys)) }
+  };
+  try {
+    var res = UrlFetchApp.fetch(relayUrl, {
+      method: 'post', contentType: 'application/json', payload: JSON.stringify(body),
+      headers: { 'Authorization': 'Bearer ' + getProp_('WT_PUSH_RELAY_KEY') }, muteHttpExceptions: true
+    });
+    var code = res.getResponseCode();
+    if (code >= 200 && code < 300) return { ok: true };
+    return { ok: false, error: 'relay ' + code + ' ' + String(res.getContentText() || '').slice(0, 200) };
+  } catch (e) {
+    return { ok: false, error: 'relay error: ' + String(e && e.message || e) };
+  }
+}
+
+function notifPayload_(notif) {
+  var url = APP.PUBLIC_URL + (notif.taskId ? '?task=' + encodeURIComponent(notif.taskId) : '');
+  return { id: notif.id, tag: notif.id, title: notif.title, body: notif.body, url: url, taskId: notif.taskId || '', urlPath: (notif.taskId ? '?task=' + encodeURIComponent(notif.taskId) : './') };
+}
+
+function deliverNotification_(notifId) {
+  var rows = readTable_('NOTIFS');
+  var notif = null;
+  for (var i = 0; i < rows.length; i++) if (String(rows[i].id) === String(notifId)) { notif = rows[i]; break; }
+  if (!notif) return { ok: false, error: 'notif not found' };
+  var nowIso = nowIso_();
+  var member = getMemberById_(notif.memberId);
+  if (!member || !isActive_(member)) {
+    updateRow_('NOTIFS', notif._row, { status: 'skipped', sentAt: nowIso, error: 'inactive member' });
+    return { ok: false, status: 'skipped' };
+  }
+  var keys = getVapidKeys_();
+  var subs = readTable_('SUBS').filter(function (s) { return String(s.memberId) === String(member.id) && isY_(s.active); });
+  if (!pushConfigured_() || !subs.length) {
+    updateRow_('NOTIFS', notif._row, { status: 'inapp', channel: 'inapp', sentAt: nowIso });
+    return { ok: true, status: 'inapp' };
+  }
+  var payload = notifPayload_(notif);
+  var payloadStr = JSON.stringify(payload);
+  var anyOk = false, lastError = '', channel = '';
+  for (var s = 0; s < subs.length; s++) {
+    var sub = subs[s];
+    var result = sendViaRelay_(keys, sub, payload);
+    if (result && result.ok) { anyOk = true; channel = 'relay'; continue; }
+    try {
+      var r = sendWebPush_(keys, sub, payloadStr, notif.type === 'task' ? 'high' : 'normal');
+      if (r.ok) { anyOk = true; channel = 'webpush'; }
+      else {
+        lastError = 'HTTP ' + r.code + ' ' + r.text;
+        var failCount = Number(sub.failCount || 0) + 1;
+        if (r.code === 404 || r.code === 410) updateRow_('SUBS', sub._row, { active: 'N', failCount: failCount, updatedAt: nowIso });
+        else updateRow_('SUBS', sub._row, { failCount: failCount, updatedAt: nowIso });
+      }
+    } catch (e) {
+      lastError = String(e && e.message || e);
+    }
+  }
+  if (anyOk) updateRow_('NOTIFS', notif._row, { status: 'sent', channel: channel, sentAt: nowIso, error: '' });
+  else updateRow_('NOTIFS', notif._row, { status: 'failed', channel: channel, sentAt: nowIso, error: lastError.slice(0, 300) });
+  return { ok: anyOk, status: anyOk ? 'sent' : 'failed', error: lastError };
+}
+
+function pruneNotifs_() {
+  var rows = readTable_('NOTIFS');
+  if (rows.length <= MAX_NOTIF_ROWS) return 0;
+  var sorted = rows.slice().sort(function (a, b) { return String(a.createdAt).localeCompare(String(b.createdAt)); });
+  var remove = sorted.slice(0, rows.length - MAX_NOTIF_ROWS);
+  var rowNums = remove.map(function (r) { return r._row; }).sort(function (a, b) { return b - a; });
+  var sh = ss_().getSheetByName(SHEETS.NOTIFS.name);
+  for (var i = 0; i < rowNums.length; i++) sh.deleteRow(rowNums[i]);
+  invalidate_('NOTIFS');
+  return rowNums.length;
+}
+
+function notifyMembers_(memberIds, info) {
+  var now = new Date();
+  var nowIso = toIsoKst_(now);
+  var seen = {};
+  var created = [];
+  for (var i = 0; i < memberIds.length; i++) {
+    var id = String(memberIds[i] || '');
+    if (!id || seen[id]) continue;
+    seen[id] = true;
+    var member = getMemberById_(id);
+    if (!member || !isActive_(member)) continue;
+    var n = parseNotify_(member);
+    var notif = {
+      id: newId_('n', 5), memberId: id, type: info.type || 'info', taskId: info.taskId || '',
+      title: cleanText_(info.title, 60), body: cleanText_(info.body, 200), createdAt: nowIso, deliverAfter: nowIso,
+      status: 'pending', channel: '', sentAt: '', readAt: '', error: '', actorId: info.actorId || ''
+    };
+    appendRow_('NOTIFS', notif);
+    created.push(notif);
+    if (n.pushEnabled === false) {
+      updateRow_('NOTIFS', notif._row, { status: 'muted' });
+      continue;
+    }
+    var until = computeQuietUntil_(member, now);
+    if (until && until.getTime() > now.getTime()) {
+      updateRow_('NOTIFS', notif._row, { deliverAfter: toIsoKst_(until) });
+    } else {
+      deliverNotification_(notif.id);
+    }
+  }
+  pruneNotifs_();
+  return created;
+}
+
+/** 5분마다 실행되는 트리거: 방해금지 시간이 끝난 대기 알림을 보냅니다. */
+function flushNotificationQueue() {
+  var now = new Date();
+  var nowMs = now.getTime();
+  var rows = readTable_('NOTIFS');
+  var count = 0;
+  for (var i = 0; i < rows.length && count < 100; i++) {
+    var r = rows[i];
+    if (r.status !== PENDING_STATUS) continue;
+    var due = parseIso_(r.deliverAfter);
+    var deliverable = !!(due && due.getTime() <= nowMs);
+    if (!deliverable) {
+      // 방해금지 구간이 바뀌어 지금은 알림을 보내도 되는 상태인지 다시 확인한다.
+      var member = getMemberById_(r.memberId);
+      deliverable = !member || !computeQuietUntil_(member, now);
+    }
+    if (!deliverable) continue;
+    deliverNotification_(r.id);
+    count++;
+  }
+  return count;
+}
+
+function installTriggers() {
+  var triggers = ScriptApp.getProjectTriggers();
+  for (var i = 0; i < triggers.length; i++) {
+    if (triggers[i].getHandlerFunction() === 'flushNotificationQueue') ScriptApp.deleteTrigger(triggers[i]);
+  }
+  ScriptApp.newTrigger('flushNotificationQueue').timeBased().everyMinutes(5).create();
+  return '5분마다 flushNotificationQueue 트리거를 등록했습니다.';
+}
+
+function removeTriggers() {
+  var triggers = ScriptApp.getProjectTriggers();
+  var n = 0;
+  for (var i = 0; i < triggers.length; i++) {
+    if (triggers[i].getHandlerFunction() === 'flushNotificationQueue') { ScriptApp.deleteTrigger(triggers[i]); n++; }
+  }
+  return '트리거 ' + n + '개를 제거했습니다.';
+}
+
+/* =====================================================================
+ * 8. Google 드라이브 저장 (공유드라이브 > 업무지시_자료)
+ * ===================================================================== */
+
+function safeFileName_(name) {
+  var s = String(name || 'file').replace(/[\\\/\r\n\t\u0000-\u001f]/g, '_').replace(/^\.+/, '_').trim();
+  if (!s) s = 'file';
+  if (s.length > 120) {
+    var dot = s.lastIndexOf('.');
+    var ext = dot > 0 && s.length - dot <= 10 ? s.slice(dot) : '';
+    s = s.slice(0, 120 - ext.length) + ext;
+  }
+  return s;
+}
+
+function getOrCreateChildFolder_(parent, name) {
+  var it = parent.getFoldersByName(name);
+  if (it.hasNext()) return it.next();
+  return parent.createFolder(name);
+}
+
+function ensureRootFolder_() {
+  var id = getProp_('WT_ROOT_FOLDER_ID');
+  if (id) {
+    try { return DriveApp.getFolderById(id); } catch (e) { /* 설정된 ID가 사라졌으면 이름으로 다시 찾는다 */ }
+  }
+  var parentName = getSetting_('sharedDriveName', '인천성산교회 행정 파일 공용');
+  var folderName = getSetting_('driveFolderName', '업무지시_자료');
+  var parent = null;
+  var it = DriveApp.searchFolders('title = "' + parentName.replace(/"/g, '') + '" and trashed = false');
+  while (it.hasNext()) {
+    var f = it.next();
+    if (f.getName() === parentName) { parent = f; break; }
+  }
+  if (!parent) {
+    throw appError_('공유드라이브 「' + parentName + '」 폴더를 찾지 못했습니다. 편집기에서 setRootFolder(폴더ID) 를 실행해 지정하세요.', 'DRIVE');
+  }
+  var root = getOrCreateChildFolder_(parent, folderName);
+  setProp_('WT_ROOT_FOLDER_ID', root.getId());
+  return root;
+}
+
+function setRootFolder(folderId) {
+  var f = DriveApp.getFolderById(String(folderId).trim());
+  setProp_('WT_ROOT_FOLDER_ID', f.getId());
+  Logger.log('업무지시 자료 루트 폴더: ' + f.getName() + ' (' + f.getId() + ')');
+  return f.getId();
+}
+
+function ensureTaskFolder_(task) {
+  var root = ensureRootFolder_();
+  var info = kstInfo_(task.createdAt || new Date());
+  var mm = pad2_(info.mo);
+  var datePart = info.y + '-' + mm + '-' + pad2_(info.d);
+  var titlePart = safeFileName_(String(task.title || '업무')).replace(/ /g, ' ').slice(0, 40);
+  var yearFolder = getOrCreateChildFolder_(root, String(info.y));
+  var monthFolder = getOrCreateChildFolder_(yearFolder, mm);
+  var taskFolderName = datePart + '_' + task.id + '_' + titlePart;
+  return { folder: getOrCreateChildFolder_(monthFolder, taskFolderName), path: getSetting_('driveFolderName', '업무지시_자료') + '/' + info.y + '/' + mm + '/' + taskFolderName };
+}
+
+function uploadAttachment_(task, messageId, uploaderId, file) {
+  file = file || {};
+  var name = safeFileName_(file.name || '첨부파일');
+  var mime = cleanText_(file.mime || 'application/octet-stream', 100) || 'application/octet-stream';
+  var b64 = String(file.data || '').replace(/^data:[^,]*,/, '');
+  if (!b64) throw appError_('첨부파일 내용이 비어 있습니다: ' + name, 'BAD_REQUEST');
+  var bytes = CRYPTO.b64Decode(b64);
+  if (!bytes.length) throw appError_('첨부파일 내용이 비어 있습니다: ' + name, 'BAD_REQUEST');
+  if (bytes.length > APP.MAX_FILE_MB * 1024 * 1024) throw appError_('파일이 너무 큽니다(최대 ' + APP.MAX_FILE_MB + 'MB): ' + name, 'TOO_LARGE');
+  var tf = ensureTaskFolder_(task);
+  var finalName = name;
+  if (tf.folder.getFilesByName(finalName).hasNext()) {
+    var dot = name.lastIndexOf('.');
+    var base = dot > 0 ? name.slice(0, dot) : name;
+    var ext = dot > 0 ? name.slice(dot) : '';
+    var n = 2;
+    while (tf.folder.getFilesByName(base + ' (' + n + ')' + ext).hasNext()) n++;
+    finalName = base + ' (' + n + ')' + ext;
+  }
+  var blob = Utilities.newBlob(bytes, mime, finalName);
+  var created = tf.folder.createFile(blob);
+  var row = {
+    id: newId_('att', 5), taskId: task.id, messageId: messageId, name: finalName, mime: mime, size: bytes.length,
+    driveId: created.getId(), drivePath: tf.path + '/' + finalName, uploaderId: uploaderId, createdAt: nowIso_()
+  };
+  appendRow_('FILES', row);
+  return row;
+}
+
+/* =====================================================================
+ * 9. API 액션
+ * ===================================================================== */
+
+function uniqueArr_(list) {
+  var out = [], seen = {};
+  (Array.isArray(list) ? list : []).forEach(function (v) {
+    var s = String(v == null ? '' : v).trim();
+    if (s && !seen[s]) { seen[s] = true; out.push(s); }
+  });
+  return out;
+}
+
+function validateAttachments_(list) {
+  if (!Array.isArray(list)) return [];
+  if (list.length > APP.MAX_FILES_PER_MESSAGE) throw appError_('한 번에 첨부할 수 있는 파일은 최대 ' + APP.MAX_FILES_PER_MESSAGE + '개입니다.', 'BAD_REQUEST');
+  for (var i = 0; i < list.length; i++) {
+    var f = list[i] || {};
+    var b64 = String(f.data || '').replace(/^data:[^,]*,/, '');
+    if (!b64) throw appError_('첨부파일 내용이 비어 있습니다.', 'BAD_REQUEST');
+    var size = CRYPTO.b64Decode(b64).length;
+    if (size > APP.MAX_FILE_MB * 1024 * 1024) throw appError_('파일이 너무 큽니다(최대 ' + APP.MAX_FILE_MB + 'MB): ' + (f.name || '파일'), 'TOO_LARGE');
+  }
+  return list;
+}
+
+function publicSettings_() {
+  var keys = getVapidKeys_();
+  return {
+    appName: getSetting_('appName', APP.NAME),
+    driveFolderName: getSetting_('driveFolderName', '업무지시_자료'),
+    worshipWindows: getWorshipWindows_(),
+    defaultNotify: defaultNotify_(),
+    vapidPublicKey: keys ? CRYPTO.b64UrlEncode(vapidPublicBytes_(keys)) : '',
+    pushConfigured: pushConfigured_(),
+    pushRelay: !!getProp_('WT_PUSH_RELAY_URL'),
+    maxFileMB: APP.MAX_FILE_MB,
+    publicUrl: APP.PUBLIC_URL
+  };
+}
+
+function apiSync_(me, req) {
+  var members = readTable_('MEMBERS');
+  var admin = isAdmin_(me);
+  var memberList = members.filter(function (m) { return admin ? true : isActive_(m); }).map(function (m) { return publicMember_(m, false); });
+  var ctx = buildTaskContext_(me);
+  var includeArchived = admin || !!req.includeArchived;
+  var summaries = [];
+  ctx.tasks.forEach(function (task) {
+    var ts = ctx.targetsByTask[task.id] || [];
+    var isAuthor = String(task.createdBy) === String(me.id);
+    var isT = ts.some(function (t) { return String(t.memberId) === String(me.id); });
+    if (!admin && !isAuthor && !isT) return;
+    if (isY_(task.archived) && !includeArchived) return;
+    summaries.push(buildTaskSummary_(me, task, ctx));
+  });
+  var orderMap = {};
+  ctx.tasks.forEach(function (t, idx) { orderMap[t.id] = idx; });
+  summaries.sort(function (a, b) {
+    var c = String(b.updatedAt).localeCompare(String(a.updatedAt));
+    if (c) return c;
+    return (orderMap[b.id] || 0) - (orderMap[a.id] || 0);
+  });
+  var myNotifs = readTable_('NOTIFS').filter(function (n) { return String(n.memberId) === String(me.id); })
+    .sort(function (a, b) { return String(b.createdAt).localeCompare(String(a.createdAt)); })
+    .slice(0, 40)
+    .map(function (n) {
+      return { id: n.id, type: n.type, taskId: n.taskId, title: n.title, body: n.body, createdAt: n.createdAt, deliverAfter: n.deliverAfter, status: n.status, channel: n.channel, sentAt: n.sentAt, readAt: n.readAt };
+    });
+  var unreadNotif = 0;
+  readTable_('NOTIFS').forEach(function (n) { if (String(n.memberId) === String(me.id) && !n.readAt) unreadNotif++; });
+  var subs = readTable_('SUBS').filter(function (s) { return String(s.memberId) === String(me.id) && isY_(s.active); });
+  var meOut = publicMember_(me, false);
+  meOut.notify = parseNotify_(me);
+  meOut.hasPush = subs.length > 0;
+  // 마지막 접속 시각 (30분 이상 지난 경우에만 기록)
+  try {
+    var last = parseIso_(me.lastAccessAt);
+    if (!last || Date.now() - last.getTime() > 30 * 60 * 1000) {
+      updateRow_('MEMBERS', me._row, { lastAccessAt: nowIso_() });
+    }
+  } catch (e) { /* 기록 실패는 무시 */ }
+  return {
+    app: APP.CODE, version: APP.VERSION, serverTime: nowIso_(), me: meOut, members: memberList,
+    settings: publicSettings_(), tasks: summaries, notifications: myNotifs, unreadNotif: unreadNotif
+  };
+}
+
+function apiTaskCreate_(me, req) {
+  var title = cleanText_(req.title, APP.MAX_TITLE);
+  var content = cleanText_(req.content, APP.MAX_BODY);
+  var attachments = Array.isArray(req.attachments) ? req.attachments.slice(0, APP.MAX_FILES_PER_MESSAGE) : [];
+  if (!title) throw appError_('업무 제목을 입력하세요.', 'BAD_REQUEST');
+  if (!content && !attachments.length) throw appError_('지시 내용을 입력하세요.', 'BAD_REQUEST');
+  validateAttachments_(attachments);
+  var targetIds = uniqueArr_(req.targetIds);
+  if (!targetIds.length) throw appError_('업무를 받을 교역자를 한 명 이상 선택하세요.', 'BAD_REQUEST');
+  var memberMap = memberNameMap_();
+  targetIds.forEach(function (id) {
+    if (!memberMap[id] || !isActive_(memberMap[id])) throw appError_('대상자에 비활성 교역자가 포함되어 있습니다.', 'BAD_REQUEST');
+  });
+  var dueDate = cleanText_(req.dueDate, 10);
+  if (dueDate && !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) dueDate = '';
+  var now = new Date();
+  var nowIso = toIsoKst_(now);
+  var info = kstInfo_(now);
+  var stamp = 't' + info.y + pad2_(info.mo) + pad2_(info.d) + '-' + randomHex_(2);
+  while (getTaskRow_(stamp)) stamp = 't' + info.y + pad2_(info.mo) + pad2_(info.d) + '-' + randomHex_(2);
+  var task = { id: stamp, title: title, content: content, createdBy: me.id, createdAt: nowIso, updatedAt: nowIso, dueDate: dueDate, archived: 'N', archivedAt: '' };
+  appendRow_('TASKS', task);
+  targetIds.forEach(function (tid) {
+    appendRow_('TARGETS', { id: newId_('a', 5), taskId: task.id, memberId: tid, status: STATUS.UNREAD, assignedAt: nowIso, readAt: '', startedAt: '', doneAt: '' });
+  });
+  var msgId = newId_('m', 5);
+  appendRow_('MESSAGES', { id: msgId, taskId: task.id, seq: 1, senderId: me.id, kind: 'instruction', body: content, createdAt: nowIso });
+  var uploaded = [];
+  for (var i = 0; i < attachments.length; i++) uploaded.push(uploadAttachment_(task, msgId, me.id, attachments[i]));
+  notifyMembers_(targetIds, { type: 'task', taskId: task.id, title: '📌 새 업무: ' + title, body: me.name + ' 님이 업무를 지시했습니다.', actorId: me.id });
+  return { taskId: task.id, attachments: uploaded.length };
+}
+
+function apiTaskGet_(me, req) {
+  var task = getTaskRow_(req.taskId);
+  if (!task) throw appError_('업무를 찾을 수 없습니다.', 'NOT_FOUND');
+  var targets = targetsOf_(task.id);
+  if (!canAccessTask_(me, task, targets)) throw appError_('이 업무에 접근할 권한이 없습니다.', 'FORBIDDEN');
+  var nowIso = nowIso_();
+  var msgs = messagesOf_(task.id);
+  var maxSeq = msgs.length ? Number(msgs[msgs.length - 1].seq) : 0;
+  var meTarget = null;
+  for (var i = 0; i < targets.length; i++) if (String(targets[i].memberId) === String(me.id)) meTarget = targets[i];
+  var addedSystem = false;
+  if (meTarget && meTarget.status === STATUS.UNREAD && req.markRead !== false) {
+    updateRow_('TARGETS', meTarget._row, { status: STATUS.READ, readAt: nowIso });
+    meTarget = { _row: meTarget._row, id: meTarget.id, taskId: meTarget.taskId, memberId: meTarget.memberId, status: STATUS.READ, assignedAt: meTarget.assignedAt, readAt: nowIso, startedAt: meTarget.startedAt || '', doneAt: meTarget.doneAt || '' };
+    maxSeq = maxSeq + 1;
+    var sysMsg = { id: newId_('m', 5), taskId: task.id, seq: maxSeq, senderId: '', kind: 'system', body: me.name + ' 님이 업무를 확인했습니다.', createdAt: nowIso };
+    appendRow_('MESSAGES', sysMsg);
+    msgs.push(sysMsg);
+    updateRow_('TASKS', task._row, { updatedAt: nowIso });
+    task.updatedAt = nowIso;
+    addedSystem = true;
+    targets = targetsOf_(task.id);
+  }
+  if (maxSeq > 0) setReadSeq_(task.id, me.id, maxSeq);
+  var afterSeq = (req.afterSeq === undefined || req.afterSeq === null || req.afterSeq === '') ? null : Number(req.afterSeq);
+  var filtered = afterSeq === null ? msgs : msgs.filter(function (m) { return Number(m.seq) > afterSeq; });
+  var files = filesOfTask_(task.id);
+  var filesByMsg = {};
+  files.forEach(function (f) { (filesByMsg[f.messageId] = filesByMsg[f.messageId] || []).push(f); });
+  var memberMap = memberNameMap_();
+  var outMsgs = filtered.map(function (m) {
+    return {
+      id: m.id, seq: Number(m.seq), senderId: m.senderId, senderName: m.kind === 'system' ? '' : nameOf_(memberMap, m.senderId),
+      kind: m.kind, body: m.body, createdAt: m.createdAt,
+      attachments: (filesByMsg[m.id] || []).map(function (f) { return { id: f.id, name: f.name, mime: f.mime, size: Number(f.size || 0) }; })
+    };
+  });
+  var targetList = targets.map(function (t) {
+    return { id: t.id, memberId: t.memberId, name: nameOf_(memberMap, t.memberId), role: (memberMap[t.memberId] || {}).role || '', status: t.status, assignedAt: t.assignedAt, readAt: t.readAt || '', startedAt: t.startedAt || '', doneAt: t.doneAt || '' };
+  });
+  var author = memberMap[task.createdBy];
+  return {
+    task: { id: task.id, title: task.title, content: task.content, createdBy: task.createdBy, createdByName: author ? author.name : '', createdAt: task.createdAt, updatedAt: task.updatedAt, dueDate: task.dueDate || '', archived: isY_(task.archived), lastSeq: maxSeq },
+    targets: targetList, messages: outMsgs,
+    me: { id: me.id, isAdmin: isAdmin_(me), isAuthor: String(task.createdBy) === String(me.id), isTarget: !!meTarget, myStatus: meTarget ? meTarget.status : '', myReadAt: meTarget ? (meTarget.readAt || '') : '' },
+    addedSystem: addedSystem, serverTime: nowIso_
+  };
+}
+
+function apiTaskComment_(me, req) {
+  var task = getTaskRow_(req.taskId);
+  if (!task) throw appError_('업무를 찾을 수 없습니다.', 'NOT_FOUND');
+  var targets = targetsOf_(task.id);
+  if (!canAccessTask_(me, task, targets)) throw appError_('이 업무에 접근할 권한이 없습니다.', 'FORBIDDEN');
+  if (isY_(task.archived)) throw appError_('보관된 업무에는 메시지를 보낼 수 없습니다.', 'BAD_REQUEST');
+  var body = cleanText_(req.body, APP.MAX_BODY);
+  var attachments = Array.isArray(req.attachments) ? req.attachments.slice(0, APP.MAX_FILES_PER_MESSAGE) : [];
+  if (!body && !attachments.length) throw appError_('메시지 내용을 입력하세요.', 'BAD_REQUEST');
+  validateAttachments_(attachments);
+  var msgs = messagesOf_(task.id);
+  var seq = msgs.length ? Number(msgs[msgs.length - 1].seq) + 1 : 1;
+  var nowIso = nowIso_();
+  var msgId = newId_('m', 5);
+  appendRow_('MESSAGES', { id: msgId, taskId: task.id, seq: seq, senderId: me.id, kind: 'comment', body: body, createdAt: nowIso });
+  var uploaded = [];
+  for (var i = 0; i < attachments.length; i++) uploaded.push(uploadAttachment_(task, msgId, me.id, attachments[i]));
+  updateRow_('TASKS', task._row, { updatedAt: nowIso });
+  setReadSeq_(task.id, me.id, seq);
+  var recipients = [];
+  if (String(task.createdBy) !== String(me.id)) recipients.push(task.createdBy);
+  targets.forEach(function (t) { if (String(t.memberId) !== String(me.id)) recipients.push(t.memberId); });
+  var preview = body ? (body.length > 60 ? body.slice(0, 60) + '…' : body) : '📎 ' + (uploaded[0] ? uploaded[0].name : '파일');
+  notifyMembers_(recipients, { type: 'comment', taskId: task.id, title: me.name + ' · ' + task.title, body: preview, actorId: me.id });
+  return {
+    seq: seq,
+    message: {
+      id: msgId, seq: seq, senderId: me.id, senderName: me.name, kind: 'comment', body: body, createdAt: nowIso,
+      attachments: uploaded.map(function (f) { return { id: f.id, name: f.name, mime: f.mime, size: Number(f.size || 0) }; })
+    }
+  };
+}
+
+function apiTaskStatus_(me, req) {
+  var task = getTaskRow_(req.taskId);
+  if (!task) throw appError_('업무를 찾을 수 없습니다.', 'NOT_FOUND');
+  var targets = targetsOf_(task.id);
+  if (!canAccessTask_(me, task, targets)) throw appError_('이 업무에 접근할 권한이 없습니다.', 'FORBIDDEN');
+  if (isY_(task.archived)) throw appError_('보관된 업무입니다.', 'BAD_REQUEST');
+  var status = String(req.status || '');
+  if ([STATUS.READ, STATUS.DOING, STATUS.DONE].indexOf(status) < 0) throw appError_('상태 값이 올바르지 않습니다.', 'BAD_REQUEST');
+  var memberId = req.memberId ? String(req.memberId) : String(me.id);
+  var target = null;
+  for (var i = 0; i < targets.length; i++) if (String(targets[i].memberId) === memberId) target = targets[i];
+  if (!target) throw appError_('이 업무의 대상자가 아닙니다.', 'BAD_REQUEST');
+  var self = memberId === String(me.id);
+  var isAuthor = String(task.createdBy) === String(me.id);
+  if (!self && !isAuthor && !isAdmin_(me)) throw appError_('다른 교역자의 상태는 지시자나 관리자만 바꿀 수 있습니다.', 'FORBIDDEN');
+  var from = target.status;
+  if (from === status) return { unchanged: true, status: status };
+  var nowIso = nowIso_();
+  var patch = { status: status };
+  if (!target.readAt) patch.readAt = nowIso;
+  if (status === STATUS.DOING && !target.startedAt) patch.startedAt = nowIso;
+  if (status === STATUS.DONE) patch.doneAt = nowIso; else patch.doneAt = '';
+  updateRow_('TARGETS', target._row, patch);
+  var memberMap = memberNameMap_();
+  var targetName = nameOf_(memberMap, memberId);
+  var statusText = status === STATUS.DONE ? '업무를 완료했습니다.' : (status === STATUS.DOING ? '업무를 진행 중으로 바꿨습니다.' : (status === STATUS.READ ? '업무를 확인 상태로 되돌렸습니다.' : '상태를 바꿨습니다.'));
+  var sysBody = self ? (targetName + ' 님이 ' + statusText) : (me.name + ' 님이 ' + targetName + ' 님의 상태를 ‘' + status + '’(으)로 변경했습니다.');
+  var msgs = messagesOf_(task.id);
+  var seq = msgs.length ? Number(msgs[msgs.length - 1].seq) + 1 : 1;
+  appendRow_('MESSAGES', { id: newId_('m', 5), taskId: task.id, seq: seq, senderId: '', kind: 'system', body: sysBody, createdAt: nowIso });
+  updateRow_('TASKS', task._row, { updatedAt: nowIso });
+  setReadSeq_(task.id, me.id, seq);
+  var recipients = [];
+  if (self) {
+    if (String(task.createdBy) !== String(me.id)) recipients.push(task.createdBy);
+    targets.forEach(function (t) { if (String(t.memberId) !== String(me.id)) recipients.push(t.memberId); });
+  } else {
+    recipients.push(memberId);
+  }
+  var nTitle = status === STATUS.DONE ? ('✅ 업무 완료: ' + task.title) : (status === STATUS.DOING ? ('🔄 진행 중: ' + task.title) : ('👀 상태 변경: ' + task.title));
+  notifyMembers_(recipients, { type: 'status', taskId: task.id, title: nTitle, body: sysBody, actorId: me.id });
+  return { status: status, target: { memberId: memberId, status: status, readAt: patch.readAt || target.readAt || '', startedAt: patch.startedAt || target.startedAt || '', doneAt: patch.doneAt || '' }, seq: seq, systemMessage: { id: '', seq: seq, senderId: '', senderName: '', kind: 'system', body: sysBody, createdAt: nowIso } };
+}
+
+function apiTaskNudge_(me, req) {
+  var task = getTaskRow_(req.taskId);
+  if (!task) throw appError_('업무를 찾을 수 없습니다.', 'NOT_FOUND');
+  if (String(task.createdBy) !== String(me.id) && !isAdmin_(me)) throw appError_('지시자나 관리자만 다시 알릴 수 있습니다.', 'FORBIDDEN');
+  var targets = targetsOf_(task.id);
+  var recipients = [];
+  if (req.memberId) {
+    var found = null;
+    targets.forEach(function (t) { if (String(t.memberId) === String(req.memberId)) found = t; });
+    if (!found) throw appError_('대상자가 아닙니다.', 'BAD_REQUEST');
+    recipients.push(found.memberId);
+  } else {
+    targets.forEach(function (t) { if (t.status === STATUS.UNREAD) recipients.push(t.memberId); });
+  }
+  if (!recipients.length) return { count: 0 };
+  notifyMembers_(recipients, { type: 'nudge', taskId: task.id, title: '⏰ 업무 확인 알림: ' + task.title, body: '아직 확인하지 않은 업무가 있습니다. 눌러서 확인해 주세요.', actorId: me.id });
+  return { count: recipients.length };
+}
+
+function apiTaskArchive_(me, req) {
+  var task = getTaskRow_(req.taskId);
+  if (!task) throw appError_('업무를 찾을 수 없습니다.', 'NOT_FOUND');
+  if (String(task.createdBy) !== String(me.id) && !isAdmin_(me)) throw appError_('지시자나 관리자만 보관할 수 있습니다.', 'FORBIDDEN');
+  var archived = (req.archived === false || req.archived === 'N' || req.archived === 'false' || req.archived === 0) ? 'N' : 'Y';
+  updateRow_('TASKS', task._row, { archived: archived, archivedAt: archived === 'Y' ? nowIso_() : '' });
+  return { archived: archived === 'Y' };
+}
+
+function apiTaskDelete_(me, req) {
+  var task = getTaskRow_(req.taskId);
+  if (!task) throw appError_('업무를 찾을 수 없습니다.', 'NOT_FOUND');
+  if (String(task.createdBy) !== String(me.id) && !isAdmin_(me)) throw appError_('지시자나 관리자만 삭제할 수 있습니다.', 'FORBIDDEN');
+  var files = filesOfTask_(task.id);
+  files.forEach(function (f) {
+    try { DriveApp.getFileById(f.driveId).setTrashed(true); } catch (e) { /* 이미 지워졌을 수 있음 */ }
+  });
+  var tid = String(task.id);
+  deleteRowsWhere_('FILES', function (r) { return String(r.taskId) === tid; });
+  deleteRowsWhere_('MESSAGES', function (r) { return String(r.taskId) === tid; });
+  deleteRowsWhere_('TARGETS', function (r) { return String(r.taskId) === tid; });
+  deleteRowsWhere_('READS', function (r) { return String(r.taskId) === tid; });
+  deleteRowsWhere_('NOTIFS', function (r) { return String(r.taskId) === tid; });
+  deleteRowsWhere_('TASKS', function (r) { return String(r.id) === tid; });
+  return { deleted: true };
+}
+
+function apiMemberAdd_(me, req) {
+  requireAdmin_(me);
+  var name = cleanText_(req.name, 20);
+  var role = cleanText_(req.role, 20);
+  if (!name) throw appError_('이름을 입력하세요.', 'BAD_REQUEST');
+  var nowIso = nowIso_();
+  var id;
+  do { id = newId_('u', 4); } while (getMemberById_(id));
+  var member = { id: id, token: newToken_(), name: name, role: role, isAdmin: isY_(req.isAdmin) ? 'Y' : 'N', active: 'Y', createdAt: nowIso, lastAccessAt: '', notifyJson: '' };
+  appendRow_('MEMBERS', member);
+  return { member: publicMember_(member, true) };
+}
+
+function countActiveAdmins_(members, excludeId) {
+  var n = 0;
+  members.forEach(function (m) { if (isAdmin_(m) && isActive_(m) && String(m.id) !== String(excludeId)) n++; });
+  return n;
+}
+
+function apiMemberUpdate_(me, req) {
+  requireAdmin_(me);
+  var target = getMemberById_(req.memberId);
+  if (!target) throw appError_('교역자를 찾을 수 없습니다.', 'NOT_FOUND');
+  var patch = {};
+  if (req.name !== undefined) { var name = cleanText_(req.name, 20); if (!name) throw appError_('이름을 입력하세요.', 'BAD_REQUEST'); patch.name = name; }
+  if (req.role !== undefined) patch.role = cleanText_(req.role, 20);
+  if (req.isAdmin !== undefined) patch.isAdmin = isY_(req.isAdmin) ? 'Y' : 'N';
+  if (req.active !== undefined) patch.active = isY_(req.active) ? 'Y' : 'N';
+  var members = readTable_('MEMBERS');
+  if (String(target.id) === String(me.id) && patch.active === 'N') throw appError_('자기 자신은 비활성화할 수 없습니다.', 'BAD_REQUEST');
+  var willBeAdmin = patch.isAdmin !== undefined ? patch.isAdmin === 'Y' : isAdmin_(target);
+  var willBeActive = patch.active !== undefined ? patch.active === 'Y' : isActive_(target);
+  if (isAdmin_(target) && isActive_(target) && (!willBeAdmin || !willBeActive) && countActiveAdmins_(members, target.id) === 0) {
+    throw appError_('활성 관리자가 최소 한 명은 남아야 합니다.', 'BAD_REQUEST');
+  }
+  updateRow_('MEMBERS', target._row, patch);
+  var updated = getMemberById_(target.id);
+  return { member: publicMember_(updated, false) };
+}
+
+function apiMemberReissue_(me, req) {
+  requireAdmin_(me);
+  var target = getMemberById_(req.memberId);
+  if (!target) throw appError_('교역자를 찾을 수 없습니다.', 'NOT_FOUND');
+  var token = newToken_();
+  updateRow_('MEMBERS', target._row, { token: token });
+  var updated = getMemberById_(target.id);
+  return { member: publicMember_(updated, true) };
+}
+
+function apiMemberDelete_(me, req) {
+  requireAdmin_(me);
+  var target = getMemberById_(req.memberId);
+  if (!target) throw appError_('교역자를 찾을 수 없습니다.', 'NOT_FOUND');
+  if (String(target.id) === String(me.id)) throw appError_('자기 자신은 삭제할 수 없습니다.', 'BAD_REQUEST');
+  if (isActive_(target)) throw appError_('먼저 비활성화한 뒤 삭제할 수 있습니다.', 'BAD_REQUEST');
+  var id = String(target.id);
+  deleteRowsWhere_('SUBS', function (r) { return String(r.memberId) === id; });
+  deleteRowsWhere_('READS', function (r) { return String(r.memberId) === id; });
+  deleteRowsWhere_('NOTIFS', function (r) { return String(r.memberId) === id; });
+  deleteRowsWhere_('TARGETS', function (r) { return String(r.memberId) === id; });
+  deleteRowsWhere_('MEMBERS', function (r) { return String(r.id) === id; });
+  return { deleted: true };
+}
+
+function apiMeUpdate_(me, req) {
+  var patch = {};
+  if (req.name !== undefined) { var name = cleanText_(req.name, 20); if (!name) throw appError_('이름을 입력하세요.', 'BAD_REQUEST'); patch.name = name; }
+  if (req.role !== undefined) patch.role = cleanText_(req.role, 20);
+  if (req.notify !== undefined) {
+    var n = req.notify || {};
+    var out = {
+      quietEnabled: !!n.quietEnabled,
+      quietStart: /^\d{2}:\d{2}$/.test(String(n.quietStart)) ? String(n.quietStart) : '22:00',
+      quietEnd: /^\d{2}:\d{2}$/.test(String(n.quietEnd)) ? String(n.quietEnd) : '07:00',
+      skipWorship: !!n.skipWorship,
+      pushEnabled: n.pushEnabled !== false
+    };
+    if (hhmmToMins_(out.quietStart) < 0 || hhmmToMins_(out.quietEnd) < 0) throw appError_('시간은 00:00 ~ 23:59 형식으로 입력하세요.', 'BAD_REQUEST');
+    patch.notifyJson = JSON.stringify(out);
+  }
+  updateRow_('MEMBERS', me._row, patch);
+  var updated = getMemberById_(me.id);
+  // 방해금지가 풀렸으면 대기 중이던 내 알림을 바로 보낸다.
+  var quiet = computeQuietUntil_(updated, new Date());
+  if (!quiet) {
+    var rows = readTable_('NOTIFS');
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      if (String(r.memberId) === String(me.id) && r.status === PENDING_STATUS) {
+        updateRow_('NOTIFS', r._row, { deliverAfter: nowIso_() });
+        deliverNotification_(r.id);
+      }
+    }
+  }
+  var outMe = publicMember_(updated, false);
+  outMe.notify = parseNotify_(updated);
+  return { me: outMe };
+}
+
+function apiPushSubscribe_(me, req) {
+  var sub = req.subscription || {};
+  var endpoint = cleanText_(sub.endpoint, 800);
+  var keys = sub.keys || {};
+  var p256dh = cleanText_(keys.p256dh, 200);
+  var auth = cleanText_(keys.auth, 100);
+  if (!/^https:\/\//.test(endpoint) || !p256dh || !auth) throw appError_('푸시 구독 정보가 올바르지 않습니다.', 'BAD_REQUEST');
+  var nowIso = nowIso_();
+  var rows = readTable_('SUBS');
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i].endpoint) === endpoint) {
+      updateRow_('SUBS', rows[i]._row, { memberId: me.id, p256dh: p256dh, auth: auth, ua: cleanText_(req.ua || rows[i].ua || '', 200), updatedAt: nowIso, active: 'Y', failCount: 0 });
+      return { subscribed: true, updated: true };
+    }
+  }
+  appendRow_('SUBS', { id: newId_('s', 5), memberId: me.id, endpoint: endpoint, p256dh: p256dh, auth: auth, ua: cleanText_(req.ua || '', 200), createdAt: nowIso, updatedAt: nowIso, active: 'Y', failCount: 0 });
+  return { subscribed: true, updated: false };
+}
+
+function apiPushUnsubscribe_(me, req) {
+  var endpoint = cleanText_(req.endpoint, 800);
+  var n = 0;
+  readTable_('SUBS').forEach(function (s) {
+    if (String(s.memberId) === String(me.id) && (!endpoint || String(s.endpoint) === endpoint) && isY_(s.active)) {
+      updateRow_('SUBS', s._row, { active: 'N', updatedAt: nowIso_() });
+      n++;
+    }
+  });
+  return { removed: n };
+}
+
+function apiPushTest_(me, req) {
+  var nowIso = nowIso_();
+  var notif = { id: newId_('n', 5), memberId: me.id, type: 'test', taskId: '', title: '🔔 알림 테스트', body: me.name + ' 님, 업무지시 알림이 이렇게 도착합니다.', createdAt: nowIso, deliverAfter: nowIso, status: 'pending', channel: '', sentAt: '', readAt: '', error: '', actorId: me.id };
+  appendRow_('NOTIFS', notif);
+  var r = deliverNotification_(notif.id);
+  return { status: r.status, error: r.error || '', pushConfigured: pushConfigured_() };
+}
+
+function apiSettingsUpdate_(me, req) {
+  requireAdmin_(me);
+  if (req.appName !== undefined) {
+    var appName = cleanText_(req.appName, 30);
+    if (!appName) throw appError_('앱 이름을 입력하세요.', 'BAD_REQUEST');
+    setSetting_('appName', appName);
+  }
+  if (req.driveFolderName !== undefined) {
+    var fname = cleanText_(req.driveFolderName, 40);
+    if (!fname) throw appError_('자료 폴더 이름을 입력하세요.', 'BAD_REQUEST');
+    var prev = getSetting_('driveFolderName', '업무지시_자료');
+    setSetting_('driveFolderName', fname);
+    if (prev !== fname) {
+      delProp_('WT_ROOT_FOLDER_ID');
+      try { ensureRootFolder_(); } catch (e) { /* 폴더는 다음 업로드 때 다시 시도 */ }
+    }
+  }
+  if (req.worshipWindows !== undefined) {
+    var wins = normalizeWorshipWindows_(req.worshipWindows);
+    setSetting_('worshipWindows', JSON.stringify(wins));
+  }
+  return { settings: publicSettings_() };
+}
+
+function apiFileGet_(me, req) {
+  var rows = readTable_('FILES');
+  var f = null;
+  for (var i = 0; i < rows.length; i++) if (String(rows[i].id) === String(req.fileId)) f = rows[i];
+  if (!f) throw appError_('파일을 찾을 수 없습니다.', 'NOT_FOUND');
+  var task = getTaskRow_(f.taskId);
+  if (!task) throw appError_('업무를 찾을 수 없습니다.', 'NOT_FOUND');
+  if (!canAccessTask_(me, task, targetsOf_(task.id))) throw appError_('이 파일에 접근할 권한이 없습니다.', 'FORBIDDEN');
+  var bytes = DriveApp.getFileById(f.driveId).getBlob().getBytes();
+  return { id: f.id, name: f.name, mime: f.mime, size: bytes.length, data: CRYPTO.b64Encode(bytes) };
+}
+
+function apiNotifReadAll_(me, req) {
+  var nowIso = nowIso_();
+  var n = 0;
+  readTable_('NOTIFS').forEach(function (r) {
+    if (String(r.memberId) === String(me.id) && !r.readAt) { updateRow_('NOTIFS', r._row, { readAt: nowIso }); n++; }
+  });
+  return { read: n };
+}
+
+var API_ACTIONS = {
+  'sync': { write: false, fn: apiSync_ },
+  'task.create': { write: true, fn: apiTaskCreate_ },
+  'task.get': { write: true, fn: apiTaskGet_ },
+  'task.comment': { write: true, fn: apiTaskComment_ },
+  'task.status': { write: true, fn: apiTaskStatus_ },
+  'task.nudge': { write: true, fn: apiTaskNudge_ },
+  'task.archive': { write: true, fn: apiTaskArchive_ },
+  'task.delete': { write: true, fn: apiTaskDelete_ },
+  'member.add': { write: true, fn: apiMemberAdd_ },
+  'member.update': { write: true, fn: apiMemberUpdate_ },
+  'member.reissue': { write: true, fn: apiMemberReissue_ },
+  'member.delete': { write: true, fn: apiMemberDelete_ },
+  'me.update': { write: true, fn: apiMeUpdate_ },
+  'push.subscribe': { write: true, fn: apiPushSubscribe_ },
+  'push.unsubscribe': { write: true, fn: apiPushUnsubscribe_ },
+  'push.test': { write: true, fn: apiPushTest_ },
+  'settings.update': { write: true, fn: apiSettingsUpdate_ },
+  'file.get': { write: false, fn: apiFileGet_ },
+  'notif.readAll': { write: true, fn: apiNotifReadAll_ }
+};
+
+/* =====================================================================
+ * 10. HTTP 진입점
+ * ===================================================================== */
+
+function jsonOutput_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function doGet(e) {
+  var action = (e && e.parameter && e.parameter.action) || '';
+  if (action === 'ping') {
+    return jsonOutput_({ ok: true, data: { app: APP.CODE, name: APP.NAME, version: APP.VERSION, time: nowIso_(), timezone: APP.TIME_ZONE, setupDone: !!dbId_(), pushConfigured: pushConfigured_() } });
+  }
+  return jsonOutput_({ ok: true, data: { app: APP.CODE, name: APP.NAME, version: APP.VERSION, message: 'POST JSON API', setupDone: !!dbId_() } });
+}
+
+function doPost(e) {
+  var request = {};
+  try {
+    var raw = (e && e.postData && e.postData.contents) || '{}';
+    request = JSON.parse(raw);
+  } catch (err) {
+    return jsonOutput_({ ok: false, code: 'BAD_REQUEST', error: '요청 본문이 올바른 JSON이 아닙니다.' });
+  }
+  return handleApiRequest_(request);
+}
+
+function handleApiRequest_(request) {
+  var action = String((request && request.action) || '');
+  if (action === 'ping') {
+    return jsonOutput_({ ok: true, data: { app: APP.CODE, name: APP.NAME, version: APP.VERSION, time: nowIso_(), timezone: APP.TIME_ZONE, setupDone: !!dbId_(), pushConfigured: pushConfigured_() } });
+  }
+  var entry = API_ACTIONS[action];
+  if (!entry) return jsonOutput_({ ok: false, code: 'UNKNOWN_ACTION', error: '알 수 없는 요청입니다: ' + action });
+  var lock = null;
+  try {
+    if (entry.write) {
+      lock = LockService.getScriptLock();
+      try { lock.waitLock(20000); } catch (le) { throw appError_('서버가 다른 요청을 처리 중입니다. 잠시 후 다시 시도하세요.', 'BUSY'); }
+    }
+    var me = requireMember_(request.token);
+    var data = entry.fn(me, request);
+    return jsonOutput_({ ok: true, data: data });
+  } catch (error) {
+    var code = (error && error.code) || 'ERROR';
+    var message = (error && error.message) || String(error);
+    try { console.log('API 오류 [' + action + '] ' + code + ': ' + ((error && error.stack) || message)); } catch (e2) { /* ignore */ }
+    return jsonOutput_({ ok: false, code: code, error: message });
+  } finally {
+    if (lock) { try { lock.releaseLock(); } catch (e3) { /* ignore */ } }
+  }
+}
+
+/* =====================================================================
+ * 11. 초기 설정·진단 (편집기에서 직접 실행)
+ * ===================================================================== */
+
+function firstSetup() {
+  if (dbId_()) {
+    throw new Error('이미 초기 설정이 끝났습니다 (WT_DB_ID=' + dbId_() + '). 다시 하려면 resetSetupForTest() 를 먼저 실행하세요.');
+  }
+  var ss = SpreadsheetApp.create('교회 업무지시 DB');
+  ensureSheetsIn_(ss);
+  setProp_('WT_DB_ID', ss.getId());
+  _ssCache = ss;
+  _tableCache = {};
+  setSetting_('appName', APP.NAME);
+  setSetting_('sharedDriveName', '인천성산교회 행정 파일 공용');
+  setSetting_('driveFolderName', '업무지시_자료');
+  setSetting_('defaultNotify', JSON.stringify({ quietEnabled: true, quietStart: '22:00', quietEnd: '07:00', skipWorship: true, pushEnabled: true }));
+  setSetting_('worshipWindows', JSON.stringify(DEFAULT_WORSHIP_WINDOWS));
+  var email = '';
+  try { email = Session.getEffectiveUser().getEmail(); } catch (e) { /* ignore */ }
+  generateVapidKeys_(email ? ('mailto:' + email) : 'mailto:admin@example.com');
+  var adminName = getProp_('WT_ADMIN_NAME') || '관리자';
+  var adminRole = getProp_('WT_ADMIN_ROLE') || '관리자';
+  var nowIso = nowIso_();
+  var admin = { id: 'u' + randomHex_(4), token: newToken_(), name: adminName, role: adminRole, isAdmin: 'Y', active: 'Y', createdAt: nowIso, lastAccessAt: '', notifyJson: JSON.stringify(defaultNotify_()) };
+  appendRow_('MEMBERS', admin);
+  var folderInfo = '';
+  try { var root = ensureRootFolder_(); folderInfo = root.getName() + ' (' + root.getId() + ')'; } catch (e) { folderInfo = '폴더 연결 보류: ' + e.message; }
+  console.log('=== 교회 업무지시 firstSetup 완료 ===');
+  console.log(showSetupInfo());
+  return { spreadsheetId: ss.getId(), spreadsheetUrl: ss.getUrl(), rootFolder: folderInfo, adminToken: admin.token };
+}
+
+function showSetupInfo() {
+  var ss = SpreadsheetApp.openById(dbId_());
+  var admin = null;
+  readTable_('MEMBERS').forEach(function (m) { if (isAdmin_(m) && !admin) admin = m; });
+  var info = {
+    app: APP.NAME + ' ' + APP.VERSION,
+    dbId: dbId_(),
+    spreadsheetUrl: ss.getUrl(),
+    rootFolderId: getProp_('WT_ROOT_FOLDER_ID'),
+    pushConfigured: pushConfigured_(),
+    relayConfigured: !!getProp_('WT_PUSH_RELAY_URL'),
+    adminName: admin ? admin.name : '',
+    adminInviteUrl: admin ? (APP.PUBLIC_URL + '#token=' + admin.token) : ''
+  };
+  var text = JSON.stringify(info, null, 2);
+  console.log(text);
+  return text;
+}
+
+function resetAdminToken() {
+  var members = readTable_('MEMBERS');
+  var admin = null;
+  members.forEach(function (m) { if (isAdmin_(m) && !admin) admin = m; });
+  if (!admin) throw new Error('관리자가 없습니다.');
+  var token = newToken_();
+  updateRow_('MEMBERS', admin._row, { token: token });
+  var url = APP.PUBLIC_URL + '#token=' + token;
+  console.log('새 관리자 초대 링크: ' + url);
+  return url;
+}
+
+/** 편집기에서 직접 실행하는 암호화 자가진단 (RFC 8291 시험벡터 + ECDSA 자체검증) */
+function selfTestCrypto() {
+  var pt = CRYPTO.utf8Encode('When I grow up, I want to be a watermelon');
+  var asPriv = CRYPTO.bytesToBig(CRYPTO.b64UrlDecode('yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw'));
+  var asPub = CRYPTO.getPublicKey(asPriv);
+  var uaPub = CRYPTO.b64UrlDecode('BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4');
+  var auth = CRYPTO.b64UrlDecode('BTBZMqHH6r4Tts7J_aSIgg');
+  var salt = CRYPTO.b64UrlDecode('DGv6ra1nlYgDCS1FRnbzlw');
+  var body = CRYPTO.encryptPush(uaPub, auth, pt, { asPrivateD: asPriv, asPublic: asPub, salt: salt });
+  var expected = 'DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN';
+  var rfc = CRYPTO.b64UrlEncode(body) === expected;
+  var priv = CRYPTO.randomScalar();
+  var pub = CRYPTO.getPublicKey(priv);
+  var msg = CRYPTO.utf8Encode('vapid self test');
+  var okSig = CRYPTO.verifyEcdsa(pub, msg, CRYPTO.ecdsaSign(priv, msg));
+  var keys = getVapidKeys_();
+  var result = { rfc8291Vector: rfc, ecdsaSelfVerify: okSig, vapidPublicKey: keys ? CRYPTO.b64UrlEncode(vapidPublicBytes_(keys)) : '' };
+  console.log(JSON.stringify(result));
+  return JSON.stringify(result);
+}
+

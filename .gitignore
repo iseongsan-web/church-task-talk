@@ -1,0 +1,4 @@
+tests/report.json
+tests/ui_report.json
+node_modules/
+.DS_Store

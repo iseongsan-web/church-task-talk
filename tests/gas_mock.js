@@ -1,0 +1,221 @@
+/* QuickJS 검증용 가짜 Google Apps Script 환경 (시트·드라이브·속성·UrlFetch) */
+var __env = {
+  props: {},
+  dbSeq: 0,
+  driveSeq: 0,
+  items: {},        // id -> {kind:'folder'|'file', name, parentId, trashed, bytes, mime}
+  dbs: {},          // id -> ss
+  triggers: [],
+  logs: [],
+  emails: ['iseongsan@i-seongsan.or.kr'],
+  nowOffsetMs: 0
+};
+
+function __resetEnv() {
+  __env.props = {};
+  __env.dbSeq = 0;
+  __env.driveSeq = 0;
+  __env.items = {};
+  __env.dbs = {};
+  __env.triggers = [];
+  __env.logs = [];
+}
+
+function __fakeDateNow() { return Date.now() + __env.nowOffsetMs; }
+
+var Logger = { log: function (v) { __env.logs.push(String(v)); } };
+var console = { log: function (v) { __env.logs.push(String(v)); } };
+var Session = { getEffectiveUser: function () { return { getEmail: function () { return __env.emails[0]; } }; } };
+
+var Utilities = {
+  getUuid: function () { return __pyUuid(); },
+  newBlob: function (bytes, mime, name) { return { __blob: true, bytes: Array.prototype.slice.call(bytes), mime: mime, name: name }; }
+};
+
+var PropertiesService = {
+  getScriptProperties: function () {
+    return {
+      getProperty: function (k) { return Object.prototype.hasOwnProperty.call(__env.props, k) ? __env.props[k] : null; },
+      setProperty: function (k, v) { __env.props[k] = String(v); },
+      deleteProperty: function (k) { delete __env.props[k]; }
+    };
+  }
+};
+
+function __sheet(name) {
+  return {
+    __kind: 'sheet', name: name, rows: [],
+    getName: function () { return this.name; },
+    setName: function (n) { this.name = n; },
+    getLastRow: function () { return this.rows.length; },
+    setFrozenRows: function () {},
+    appendRow: function (arr) { this.rows.push(arr.slice()); },
+    deleteRow: function (idx1) { this.rows.splice(idx1 - 1, 1); },
+    getRange: function (r, c, nr, nc) {
+      var sh = this;
+      return {
+        getValues: function () {
+          var out = [];
+          for (var i = 0; i < nr; i++) {
+            var row = sh.rows[r - 1 + i] || [];
+            var line = [];
+            for (var j = 0; j < nc; j++) line.push(row[c - 1 + j] === undefined ? '' : row[c - 1 + j]);
+            out.push(line);
+          }
+          return out;
+        },
+        setValues: function (vals) {
+          for (var i = 0; i < nr; i++) {
+            while (sh.rows.length < r + i) sh.rows.push([]);
+            var line = sh.rows[r - 1 + i].slice();
+            while (line.length < c - 1 + nc) line.push('');
+            for (var j = 0; j < nc; j++) line[c - 1 + j] = vals[i][j];
+            sh.rows[r - 1 + i] = line;
+          }
+          return this;
+        },
+        setFontWeight: function () { return this; }
+      };
+    }
+  };
+}
+
+function __spreadsheet(id, name, withDefaultSheet) {
+  var ss = {
+    __kind: 'ss', id: id, name: name, sheets: [],
+    getId: function () { return this.id; },
+    getName: function () { return this.name; },
+    getUrl: function () { return 'https://docs.google.com/spreadsheets/d/' + this.id + '/edit'; },
+    getSheets: function () { return this.sheets; },
+    getSheetByName: function (n) { for (var i = 0; i < this.sheets.length; i++) if (this.sheets[i].name === n) return this.sheets[i]; return null; },
+    insertSheet: function (n) { var sh = __sheet(n); this.sheets.push(sh); return sh; }
+  };
+  if (withDefaultSheet) ss.sheets.push(__sheet('Sheet1'));
+  return ss;
+}
+
+var SpreadsheetApp = {
+  create: function (name) {
+    __env.dbSeq++;
+    var id = 'db_' + __env.dbSeq;
+    var ss = __spreadsheet(id, name, true);
+    __env.dbs[id] = ss;
+    return ss;
+  },
+  openById: function (id) {
+    if (!__env.dbs[id]) throw new Error('스프레드시트를 찾을 수 없습니다: ' + id);
+    return __env.dbs[id];
+  }
+};
+
+/* ---- Drive ---- */
+function __driveItem(kind, name, parentId, extra) {
+  __env.driveSeq++;
+  var id = (kind === 'folder' ? 'fld_' : 'fil_') + __env.driveSeq;
+  var item = { kind: kind, id: id, name: name, parentId: parentId || '', trashed: false, bytes: null, mime: '' };
+  if (extra) for (var k in extra) item[k] = extra[k];
+  __env.items[id] = item;
+  return item;
+}
+function __iter(list) {
+  var i = 0;
+  return { hasNext: function () { return i < list.length; }, next: function () { return list[i++]; } };
+}
+function __childrenFolders(parentId, name) {
+  var out = [];
+  for (var id in __env.items) {
+    var it = __env.items[id];
+    if (it.kind === 'folder' && it.parentId === parentId && !it.trashed && (name === undefined || it.name === name)) out.push(it);
+  }
+  return out;
+}
+function __childrenFiles(parentId, name) {
+  var out = [];
+  for (var id in __env.items) {
+    var it = __env.items[id];
+    if (it.kind === 'file' && it.parentId === parentId && !it.trashed && (name === undefined || it.name === name)) out.push(it);
+  }
+  return out;
+}
+function __folderApi(item) {
+  return {
+    getId: function () { return item.id; },
+    getName: function () { return item.name; },
+    getFoldersByName: function (n) { return __iter(__childrenFolders(item.id, n).map(__folderApi)); },
+    createFolder: function (n) { var f = __driveItem('folder', n, item.id); return __folderApi(f); },
+    getFilesByName: function (n) { return __iter(__childrenFiles(item.id, n).map(__fileApi)); },
+    createFile: function (blob) {
+      var b = blob && blob.__blob ? blob : { bytes: [], mime: '', name: String(blob) };
+      var f = __driveItem('file', b.name, item.id, { bytes: b.bytes.slice(), mime: b.mime });
+      return __fileApi(f);
+    }
+  };
+}
+function __fileApi(item) {
+  return {
+    getId: function () { return item.id; },
+    getName: function () { return item.name; },
+    getMimeType: function () { return item.mime; },
+    setTrashed: function (v) { item.trashed = !!v; },
+    getBlob: function () { return { getBytes: function () { return item.bytes.slice(); }, getContentType: function () { return item.mime; }, getName: function () { return item.name; } }; }
+  };
+}
+var DriveApp = {
+  searchFolders: function (q) {
+    var m = /title\s*=\s*"([^"]+)"/.exec(q);
+    var want = m ? m[1] : null;
+    var out = [];
+    for (var id in __env.items) {
+      var it = __env.items[id];
+      if (it.kind === 'folder' && !it.trashed && (want === null || it.name === want)) out.push(it);
+    }
+    return __iter(out.map(__folderApi));
+  },
+  getFolderById: function (id) {
+    var it = __env.items[id];
+    if (!it || it.kind !== 'folder' || it.trashed) throw new Error('폴더가 없습니다: ' + id);
+    return __folderApi(it);
+  },
+  getFileById: function (id) {
+    var it = __env.items[id];
+    if (!it || it.kind !== 'file' || it.trashed) throw new Error('파일이 없습니다: ' + id);
+    return __fileApi(it);
+  }
+};
+
+/* ---- Lock / Content / ScriptApp / UrlFetch ---- */
+var LockService = { getScriptLock: function () { return { waitLock: function () {}, releaseLock: function () {} }; } };
+var ContentService = {
+  MimeType: { JSON: 'application/json' },
+  createTextOutput: function (text) {
+    return { __text: text, mime: '', setMimeType: function (m) { this.mime = m; return this; }, getContent: function () { return this.__text; } };
+  }
+};
+var ScriptApp = {
+  getProjectTriggers: function () { return __env.triggers.slice(); },
+  deleteTrigger: function (t) { var i = __env.triggers.indexOf(t); if (i >= 0) __env.triggers.splice(i, 1); },
+  newTrigger: function (handler) {
+    var spec = { handler: handler, every: 0 };
+    return {
+      timeBased: function () { return this; },
+      everyMinutes: function (n) { spec.every = n; return this; },
+      create: function () { __env.triggers.push(spec); return spec; }
+    };
+  }
+};
+var UrlFetchApp = {
+  fetch: function (url, params) {
+    params = params || {};
+    var payload = params.payload;
+    if (payload && typeof payload !== 'string') payload = Array.prototype.slice.call(payload);
+    var res = JSON.parse(__pyFetch(String(url), JSON.stringify({
+      method: params.method || 'get', headers: params.headers || {},
+      payload: payload === undefined ? null : payload, contentType: params.contentType || ''
+    })));
+    return {
+      getResponseCode: function () { return res.code; },
+      getContentText: function () { return res.text === undefined ? '' : res.text; },
+      getContent: function () { return res.text || ''; }
+    };
+  }
+};
