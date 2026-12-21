@@ -1336,7 +1336,7 @@ function publicSettings_() {
 function apiSync_(me, req) {
   var members = readTable_('MEMBERS');
   var admin = isAdmin_(me);
-  var memberList = members.filter(function (m) { return admin ? true : isActive_(m); }).map(function (m) { return publicMember_(m, false); });
+  var memberList = members.filter(function (m) { return admin ? true : isActive_(m); }).map(function (m) { return publicMember_(m, admin); });
   var ctx = buildTaskContext_(me);
   var includeArchived = admin || !!req.includeArchived;
   var summaries = [];

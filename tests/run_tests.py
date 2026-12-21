@@ -218,6 +218,7 @@ def main():
     me_admin = sync['me']
     check('관리자 sync: me 이름', me_admin['name'] == '정광연' and me_admin['isAdmin'] is True, me_admin)
     check('관리자 sync: 초기 업무 0건', len(sync['tasks']) == 0)
+    check('관리자 sync: 교역자 초대 토큰 포함(관리자 전용)', bool(sync['members'][0].get('token')))
     check('관리자 sync: 기본 예배 시간 억제 4구간', len(sync['settings']['worshipWindows']) == 4, sync['settings']['worshipWindows'])
     check('관리자 sync: VAPID 공개키 제공', len(sync['settings']['vapidPublicKey']) == 87, len(sync['settings']['vapidPublicKey']))
     check('관리자 sync: 기본 방해금지 22:00~07:00', me_admin['notify']['quietEnabled'] is True and me_admin['notify']['quietStart'] == '22:00' and me_admin['notify']['quietEnd'] == '07:00', me_admin['notify'])
@@ -229,6 +230,10 @@ def main():
     ta, tb, tc = a['member']['token'], b['member']['token'], c['member']['token']
     ida, idb, idc = a['member']['id'], b['member']['id'], c['member']['id']
     check('교역자 추가: 토큰 발급', len(ta) >= 30 and a['member']['active'] is True)
+    sa_tok_check = env.ok('sync', ta)
+    check('일반 교역자 sync: 다른 교역자 토큰 비노출', all(('token' not in m) for m in sa_tok_check['members']), [list(m.keys()) for m in sa_tok_check['members']][:2])
+    admin_tok_check = env.ok('sync', admin_token)
+    check('관리자 sync: 교역자별 토큰 포함', all(bool(m.get('token')) for m in admin_tok_check['members']), admin_tok_check['members'])
     nonadmin = env.call_raw('member.add', ta, name='몰래', role='')
     check('권한: 일반 교역자는 교역자 추가 불가', nonadmin['ok'] is False and nonadmin['code'] == 'FORBIDDEN', nonadmin)
 
