@@ -5,7 +5,7 @@
   /* =====================================================================
    * 0. 상수·상태
    * ===================================================================== */
-  var DEFAULT_API_URL = 'https://script.google.com/macros/s/__EXEC_ID__/exec';
+  var DEFAULT_API_URL = 'https://script.google.com/macros/s/AKfycbyX6-iEgmtZHEd11DFt9N85uL4x3GZJ6kAoGBKR3BKiogp_vKVE998UaboAuPJOOhae/exec';
   var LS_TOKEN = 'wt_token_v1';
   var LS_API = 'wt_api_v1';
   var LS_CACHE_PREFIX = 'wt_cache_v1_';
