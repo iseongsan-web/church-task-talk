@@ -16,7 +16,7 @@ var APP = {
   CODE: 'church-task-talk',
   VERSION: '1.0.0',
   TIME_ZONE: 'Asia/Seoul',
-  PUBLIC_URL: 'https://right100479-gif.github.io/church-task-talk/',
+  PUBLIC_URL: 'https://iseongsan-web.github.io/church-task-talk/',
   MAX_FILE_MB: 10,
   MAX_FILES_PER_MESSAGE: 5,
   MAX_TITLE: 80,

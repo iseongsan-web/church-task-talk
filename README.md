@@ -3,7 +3,7 @@
 인천성산교회 교역자 전용 **모바일 카톡형 업무지시 메신저(PWA)** 입니다.
 «교회 행정 도우미»(`iseongsan-web/church-admin-helper`)와는 **완전히 분리된** 새 저장소·새 시트 DB·새 Apps Script 프로젝트로 동작하며, 기존 행정 도우미는 건드리지 않습니다.
 
-- **화면(공개 저장소)**: https://right100479-gif.github.io/church-task-talk/
+- **화면(공개 저장소)**: https://iseongsan-web.github.io/church-task-talk/
 - **구성**: GitHub Pages 정적 PWA + 교회 Workspace(`iseongsan@i-seongsan.or.kr`) Apps Script JSON API + Google 스프레드시트 DB + 교회 공유드라이브 첨부파일 폴더
 - 공개 저장소에는 **비밀 토큰·교역자 실명·시트 ID·폴더 ID·관리자 토큰이 들어 있지 않습니다.** (웹앱 `/exec` 주소만 코드에 내장된 공개 엔드포인트)
 
@@ -77,7 +77,7 @@
 ## 4. 초대 링크와 관리자
 
 - 관리자로 로그인하면 **설정 → 관리자 → 교역자 관리**에서 교역자를 추가하고 **「초대 링크 복사」** 또는 **「카톡용 문구」** 로 링크를 보냅니다.
-- 링크 예: `https://right100479-gif.github.io/church-task-talk/#token=<교역자 토큰>`
+- 링크 예: `https://iseongsan-web.github.io/church-task-talk/#token=<교역자 토큰>`
 - 받은 사람은 링크를 한 번 누르면 자동 로그인되고, 브라우저 메뉴에서 **「홈 화면에 추가」** 를 누르면 카톡처럼 아이콘으로 쓸 수 있습니다.
 - **링크 재발급**을 누르면 이전 링크는 즉시 무효가 됩니다. **비활성화**된 교역자는 앱에 들어올 수 없고, 비활성 상태에서만 **완전 삭제**가 됩니다.
 
