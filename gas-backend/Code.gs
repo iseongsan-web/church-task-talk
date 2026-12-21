@@ -417,39 +417,39 @@ var CRYPTO = (function () {
   var N = BigInt('0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551');
   var GX = BigInt('0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296');
   var GY = BigInt('0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5');
-  function mod(a) { a = a % P; return a < 0n ? a + P : a; }
+  function mod(a) { a = a % P; return a < BigInt(0) ? a + P : a; }
   function modPow(base, exp) {
-    var result = 1n, b = mod(base), e = exp;
-    while (e > 0n) {
-      if (e & 1n) result = (result * b) % P;
+    var result = BigInt(1), b = mod(base), e = exp;
+    while (e > BigInt(0)) {
+      if (e & BigInt(1)) result = (result * b) % P;
       b = (b * b) % P;
-      e >>= 1n;
+      e >>= BigInt(1);
     }
     return result;
   }
-  function modInv(a) { return modPow(a, P - 2n); }
+  function modInv(a) { return modPow(a, P - BigInt(2)); }
   function modPowN(base, exp) {
-    var result = 1n, b = base % N, e = exp;
-    if (b < 0n) b += N;
-    while (e > 0n) {
-      if (e & 1n) result = (result * b) % N;
+    var result = BigInt(1), b = base % N, e = exp;
+    if (b < BigInt(0)) b += N;
+    while (e > BigInt(0)) {
+      if (e & BigInt(1)) result = (result * b) % N;
       b = (b * b) % N;
-      e >>= 1n;
+      e >>= BigInt(1);
     }
     return result;
   }
-  function modInvN(a) { return modPowN(a % N, N - 2n); }
+  function modInvN(a) { return modPowN(a % N, N - BigInt(2)); }
   function jDouble(p) {
     if (!p) return null;
     var X = p[0], Y = p[1], Z = p[2];
-    if (Y === 0n) return null;
+    if (Y === BigInt(0)) return null;
     var delta = mod(Z * Z);
     var gamma = mod(Y * Y);
     var beta = mod(X * gamma);
-    var alpha = mod(3n * mod(X - delta) * mod(X + delta));
-    var X3 = mod(alpha * alpha - 8n * beta);
-    var Y3 = mod(alpha * (4n * beta - X3) - 8n * gamma * gamma);
-    var Z3 = mod(2n * Y * Z);
+    var alpha = mod(BigInt(3) * mod(X - delta) * mod(X + delta));
+    var X3 = mod(alpha * alpha - BigInt(8) * beta);
+    var Y3 = mod(alpha * (BigInt(4) * beta - X3) - BigInt(8) * gamma * gamma);
+    var Z3 = mod(BigInt(2) * Y * Z);
     return [X3, Y3, Z3];
   }
   function jAdd(p, q) {
@@ -460,10 +460,10 @@ var CRYPTO = (function () {
     var U1 = mod(X1 * Z2Z2), U2 = mod(X2 * Z1Z1);
     var S1 = mod(Y1 * Z2 * Z2Z2), S2 = mod(Y2 * Z1 * Z1Z1);
     var H = mod(U2 - U1), R = mod(S2 - S1);
-    if (H === 0n) { if (R === 0n) return jDouble(p); return null; }
+    if (H === BigInt(0)) { if (R === BigInt(0)) return jDouble(p); return null; }
     var HH = mod(H * H), HHH = mod(H * HH);
     var V = mod(U1 * HH);
-    var X3 = mod(R * R - HHH - 2n * V);
+    var X3 = mod(R * R - HHH - BigInt(2) * V);
     var Y3 = mod(R * (V - X3) - S1 * HHH);
     var Z3 = mod(H * Z1 * Z2);
     return [X3, Y3, Z3];
@@ -477,10 +477,10 @@ var CRYPTO = (function () {
   }
   function scalarMult(k, point) {
     var kk = k % N;
-    if (kk === 0n) return null;
+    if (kk === BigInt(0)) return null;
     var bits = kk.toString(2);
     var r = null;
-    var add = point ? [mod(point[0]), mod(point[1]), 1n] : [GX, GY, 1n];
+    var add = point ? [mod(point[0]), mod(point[1]), BigInt(1)] : [GX, GY, BigInt(1)];
     for (var i = 0; i < bits.length; i++) {
       r = jDouble(r);
       if (bits[i] === '1') r = jAdd(r, add);
@@ -493,8 +493,8 @@ var CRYPTO = (function () {
   }
   function randomScalar() {
     while (true) {
-      var d = bytesToBig(randomBytes(32)) % (N - 1n) + 1n;
-      if (d > 1n) return d;
+      var d = bytesToBig(randomBytes(32)) % (N - BigInt(1)) + BigInt(1);
+      if (d > BigInt(1)) return d;
     }
   }
   function randomBytes(len) {
@@ -519,12 +519,12 @@ var CRYPTO = (function () {
     while (true) {
       V = hmacSha256(Kk, V);
       var k = bytesToBig(V) % N;
-      if (k > 0n) {
+      if (k > BigInt(0)) {
         var R = scalarMult(k, null);
         var r = R[0] % N;
         var s = (modInvN(k) * (z + r * d)) % N;
-        if (r !== 0n && s !== 0n) {
-          if (s > N / 2n) s = N - s;
+        if (r !== BigInt(0) && s !== BigInt(0)) {
+          if (s > N / BigInt(2)) s = N - s;
           return bigToBytes(r, 32).concat(bigToBytes(s, 32));
         }
       }
@@ -579,7 +579,7 @@ var CRYPTO = (function () {
     var u1 = (z * w) % N, u2 = (r * w) % N;
     var pt1 = scalarMult(u1, null);
     var pt2 = scalarMult(u2, [bytesToBig(pubUncompressed.slice(1, 33)), bytesToBig(pubUncompressed.slice(33, 65))]);
-    var sum = jAdd(pt1 ? [pt1[0], pt1[1], 1n] : null, pt2 ? [pt2[0], pt2[1], 1n] : null);
+    var sum = jAdd(pt1 ? [pt1[0], pt1[1], BigInt(1)] : null, pt2 ? [pt2[0], pt2[1], BigInt(1)] : null);
     var aff = toAffine(sum);
     return (aff[0] % N) === r;
   }
