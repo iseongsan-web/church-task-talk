@@ -282,7 +282,8 @@ button { cursor: pointer; }
 .att-size { font-size: 11px; color: #55606c; }
 .att-loading { width: 120px; height: 80px; border-radius: 10px; background: #dfe6ec; display: flex; align-items: center; justify-content: center; font-size: 11.5px; color: #55606c; }
 
-.composer { display: flex; flex-direction: column; gap: 6px; }
+.composer { display: flex; flex-direction: column; gap: 6px; border-radius: 14px; }
+.composer.drag-over { outline: 2px dashed #e3c800; outline-offset: 3px; background: var(--yellow-soft); }
 .compose-files { display: flex; gap: 6px; flex-wrap: wrap; }
 .file-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; background: #f1f3f6; border-radius: 999px; padding: 4px 4px 4px 10px; font-size: 12px; font-weight: 700; }
 .file-chip button { border: 0; background: #d9dde3; width: 20px; height: 20px; border-radius: 50%; font-size: 12px; line-height: 1; padding: 0; }
@@ -331,6 +332,23 @@ button { cursor: pointer; }
 .pick-chip.on { border-color: var(--ink); background: var(--ink); color: #fff; }
 .pick-chip small { opacity: .65; font-weight: 600; font-size: 11px; }
 .attach-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dropzone {
+  width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  padding: 15px 12px; border: 1.5px dashed #c3c9d2; border-radius: 14px;
+  background: #fbfcfd; color: var(--ink-2); text-align: center;
+  transition: border-color .15s, background .15s, box-shadow .15s;
+}
+.dropzone:active { background: var(--yellow-soft); border-color: #e3c800; }
+.dropzone .dz-icon { font-size: 20px; line-height: 1.15; }
+.dropzone .dz-main { font-size: 13.5px; font-weight: 700; color: var(--ink-2); }
+.dropzone .dz-main b { font-weight: 800; color: var(--ink); }
+.dropzone .dz-sub { font-size: 11.5px; font-weight: 600; color: var(--sub); }
+.dropzone.drag-over {
+  border-color: #e3c800; background: var(--yellow-soft); box-shadow: 0 0 0 3px rgba(254, 229, 0, .35);
+}
+.dropzone.drag-over .dz-main, .dropzone.drag-over .dz-sub { color: var(--ink); }
+.attach-field .compose-files { margin-top: 8px; }
+.attach-field .compose-files.hidden { display: none; }
 
 /* ---------- 관리자 ---------- */
 .admin-member { display: flex; gap: 10px; align-items: flex-start; padding: 12px 0; border-bottom: 1px solid var(--line); }

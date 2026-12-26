@@ -173,6 +173,14 @@ python3 tests/groups_test.py        # 직군(교역자·사무직원·관리직�
 python3 tests/ui_test.py            # 모바일 390×844 Playwright UI 44개 확인
 python3 tests/workhours_ui_test.py  # 업무 시간 밖 안내 화면·관리자 배지 UI 17개 확인
 python3 tests/groups_ui_test.py     # 직군 필터·직군별 전체 선택·업무 분류·관리자 직군 수정 UI 37개 확인
+python3 tests/dragdrop_ui_test.py   # 업무지시 바로 아래 파일 첨부 드롭존·드래그 앤 드롭·누적/중복/삭제·모바일·데스크톱 UI 27개 확인
 ```
 
 `ui_test.py` 는 같은 백엔드(`Code.gs`)를 QuickJS로 돌려 API 응답을 만들고, Playwright Chromium(390×844)으로 실제 화면을 조작해 검증합니다. 스크린샷은 `downloads/church-task-talk/` 에 저장됩니다.
+
+## 10. 파일 첨부(새 업무 작성)
+
+- 새 업무 작성 폼은 **제목 → 지시 내용 → 파일 첨부 → 대상자 → 업무 분류 → 마감일** 순서이며, 파일 첨부 영역(`#composeDropzone`, 점선 드롭존)은 지시 내용 입력 바로 아래에 있습니다.
+- 드롭존에 데스크톱에서 파일을 끌어다 놓으면 여러 번 나누어 놓아도 기존 목록에 누적됩니다(이름·크기·형식이 같은 파일은 건너뜀, 최대 5개·파일당 `maxFileMB`). 모바일에서는 드롭존을 눌러 파일을 선택합니다.
+- 업무 상세 대화방의 댓글 입력 영역(`.composer`)에도 파일을 끌어다 놓을 수 있습니다.
+- 앱 셸 캐시는 `sw.js` 의 `CACHE_NAME`(`church-task-talk-v4`)으로 올리면 기기에 설치된 PWA가 새 화면을 받습니다.

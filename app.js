@@ -999,7 +999,7 @@
         return '<span class="file-chip">📎 ' + esc(f.name) + ' <button type="button" data-action="remove-msg-file" data-idx="' + i + '" aria-label="첨부 삭제">✕</button></span>';
       }).join('') + '</div>';
     }
-    foot.innerHTML = '<div class="composer">' + filesHtml +
+    foot.innerHTML = '<div class="composer" data-dropzone="msg">' + filesHtml +
       '<div class="composer-row">' +
       '<button type="button" class="paperclip" data-action="pick-file" data-target="msg" aria-label="파일 첨부">📎</button>' +
       '<textarea id="msgInput" rows="1" placeholder="메시지 입력" aria-label="메시지 입력">' + esc(state.msgDraft) + '</textarea>' +
@@ -1174,23 +1174,36 @@
     var catChips = TASK_CATEGORIES.map(function (k) {
       return '<button type="button" class="cat-chip' + (c.category === k ? ' on' : '') + '" data-action="set-compose-category" data-category="' + k + '">' + esc(GROUP_LABELS[k]) + '</button>';
     }).join('');
+    var fileCount = state.pendingFiles.length;
+    var maxMB = state.settings.maxFileMB || 10;
     var filesHtml = state.pendingFiles.map(function (f, i) {
       return '<span class="file-chip">📎 ' + esc(f.name) + ' <small style="opacity:.6">' + fmtSize(f.size) + '</small> <button type="button" data-action="remove-pending-file" data-idx="' + i + '" aria-label="첨부 삭제">✕</button></span>';
     }).join('');
+    var prevScroller = document.querySelector('#overlay .overlay-body');
+    var prevScroll = (prevScroller && prevScroller.querySelector('#composeForm')) ? prevScroller.scrollTop : 0;
     $('overlay').innerHTML =
       '<div class="overlay-head"><button type="button" class="icon-btn" data-action="close-overlay" aria-label="뒤로">←</button>' +
       '<div class="overlay-title">새 업무 지시<span class="overlay-sub">여러 교역자·직원에게 한 번에 지시할 수 있어요</span></div></div>' +
       '<div class="overlay-body"><form id="composeForm" class="form">' +
       '<div><div class="field-label">제목 <span class="hint">' + c.title.length + '/' + 80 + '</span></div><input class="input" id="composeTitle" maxlength="80" placeholder="예: 주일 2부 예배 안내문 제작" value="' + esc(c.title) + '"></div>' +
       '<div><div class="field-label">지시 내용 <span class="hint">첫 말풍선으로 표시됩니다</span></div><textarea class="textarea" id="composeBody" maxlength="5000" placeholder="무엇을, 언제까지, 어떻게 해 주면 되는지 적어 주세요.">' + esc(c.body) + '</textarea></div>' +
+      '<div class="attach-field"><div class="field-label">파일 첨부 <span class="hint">최대 ' + maxMB + 'MB · 5개 · ' + fileCount + '/5</span></div>' +
+      '<button type="button" class="dropzone' + (fileCount ? ' has-files' : '') + '" id="composeDropzone" data-action="pick-file" data-target="compose" data-dropzone="compose" aria-label="파일을 여기에 끌어다 놓거나 눌러서 선택하세요">' +
+      '<span class="dz-icon" aria-hidden="true">📎</span>' +
+      '<span class="dz-main">파일을 여기에 <b>끌어다 놓거나</b> 눌러서 선택하세요</span>' +
+      '<span class="dz-sub">' + (fileCount ? (fileCount + '개 첨부됨 · 더 끌어다 놓거나 눌러서 추가할 수 있어요') : '여러 파일 선택 가능 · 나누어 여러 번 놓아도 돼요') + '</span>' +
+      '</button>' +
+      '<div class="compose-files' + (filesHtml ? '' : ' hidden') + '" id="composeFiles">' + filesHtml + '</div></div>' +
       '<div><div class="field-label">대상자 <span class="hint">' + c.targetIds.length + '명 선택</span></div><div id="targetPicks" class="target-picks">' + picks + '</div></div>' +
       '<div><div class="field-label">업무 분류 <span class="hint">' + (c.categoryAuto ? '대상자 직군에 맞춰 자동' : '직접 선택') + '</span></div><div class="cat-row" id="composeCategories">' + catChips + '</div></div>' +
       '<div><div class="field-label">마감일 <span class="hint">선택</span></div><input class="input" type="date" id="composeDue" value="' + esc(c.dueDate) + '"></div>' +
-      '<div><div class="field-label">파일 첨부 <span class="hint">최대 ' + (state.settings.maxFileMB || 10) + 'MB · 5개</span></div>' +
-      '<div class="attach-row"><button type="button" class="btn btn-soft" data-action="pick-file" data-target="compose">📎 파일 선택</button>' + (filesHtml ? '<div class="compose-files">' + filesHtml + '</div>' : '') + '</div></div>' +
       '<button type="submit" class="btn btn-yellow btn-block" id="composeSubmit" style="margin-top:4px">' + (state.sendingTask ? '지시 보내는 중…' : '지시 보내기') + '</button>' +
       '<p class="card-sub">지시하면 대상자에게 알림이 가고, 각 대상자별로 <b>미확인 → 확인 → 진행중 → 완료</b> 상태가 추적됩니다.</p>' +
       '</form></div>';
+    if (prevScroll) {
+      var nextScroller = document.querySelector('#overlay .overlay-body');
+      if (nextScroller) nextScroller.scrollTop = prevScroll;
+    }
   }
 
   function submitCompose() {
@@ -1630,23 +1643,141 @@
     });
   }
 
-  function addFiles(fileList) {
-    var files = Array.prototype.slice.call(fileList || []);
-    if (!files.length) return;
-    var listTarget = state.fileTarget === 'msg' ? state.msgPendingFiles : state.pendingFiles;
+  function pendingFileKey(f) {
+    return String(f.name || '') + '|' + String(f.size || 0) + '|' + String(f.mime || f.type || '');
+  }
+
+  function addFiles(fileList, forTarget) {
+    var kind = (forTarget === 'msg' || forTarget === 'compose') ? forTarget : (state.fileTarget === 'msg' ? 'msg' : 'compose');
+    state.fileTarget = kind;
+    var listTarget = kind === 'msg' ? state.msgPendingFiles : state.pendingFiles;
+    var all = Array.prototype.slice.call(fileList || []);
+    if (!all.length) return;
+    // 이미 붙어 있는 파일과 같은 파일(이름·크기·형식)은 조용히 건너뛴다
+    var exist = {};
+    listTarget.forEach(function (p) { exist[pendingFileKey(p)] = true; });
+    var files = [];
+    var dupCount = 0;
+    all.forEach(function (f) {
+      var key = pendingFileKey(f);
+      if (exist[key]) { dupCount++; return; }
+      exist[key] = true;
+      files.push(f);
+    });
+    if (!files.length) { toast('이미 첨부한 파일은 다시 추가하지 않았어요.'); return; }
     var remain = Math.max(0, 5 - listTarget.length);
     if (remain <= 0) { toast('한 번에 첨부할 수 있는 파일은 최대 5개입니다.'); return; }
+    var dupSkipped = dupCount;
+    var overSkipped = Math.max(0, files.length - remain);
     files = files.slice(0, remain);
     Promise.all(files.map(function (f) {
       return readFilePrepared(f).catch(function (e) { toast(e.message); return null; });
     })).then(function (prepared) {
-      prepared.forEach(function (p) { if (p) listTarget.push(p); });
-      if (state.fileTarget === 'msg') {
+      var added = 0;
+      prepared.forEach(function (p) {
+        if (!p) return;
+        var k = pendingFileKey(p);
+        for (var i = 0; i < listTarget.length; i++) { if (pendingFileKey(listTarget[i]) === k) { dupSkipped++; return; } }
+        if (listTarget.length >= 5) { overSkipped++; return; }
+        listTarget.push(p); added++;
+      });
+      if (added > 0 && (dupSkipped > 0 || overSkipped > 0)) {
+        var parts = [];
+        if (dupSkipped > 0) parts.push('이미 첨부한 ' + dupSkipped + '개는 건너뛰고');
+        if (overSkipped > 0) parts.push('최대 5개를 넘는 ' + overSkipped + '개는 빼고');
+        toast(parts.join(' ') + ' 붙였어요.');
+      } else if (added === 0) {
+        toast(listTarget.length >= 5 ? '한 번에 첨부할 수 있는 파일은 최대 5개입니다.' : '이미 첨부한 파일은 다시 추가하지 않았어요.');
+      }
+      if (kind === 'msg') {
         if (state.overlayMode === 'task') renderRoomFoot();
       } else {
         if (state.overlayMode === 'compose') renderCompose();
       }
       syncComposeStateFromInputs();
+    });
+  }
+
+  /* ---------- 끌어다 놓기(드래그 앤 드롭) ---------- */
+  function isFileDrag(ev) {
+    var dt = ev && ev.dataTransfer;
+    if (!dt) return false;
+    if (dt.files && dt.files.length) return true;
+    var types = dt.types || [];
+    for (var i = 0; i < types.length; i++) {
+      if (types[i] === 'Files' || types[i] === 'application/x-moz-file') return true;
+    }
+    return false;
+  }
+
+  function dropzoneOf(ev) {
+    var el = ev && ev.target;
+    if (!el || !el.closest) return null;
+    return el.closest('[data-dropzone]');
+  }
+
+  function dragDepthOf(zone) { return Number(zone.getAttribute('data-drag-depth') || 0); }
+
+  function clearDragHighlight() {
+    var zones = document.querySelectorAll('[data-dropzone].drag-over, [data-dropzone][data-drag-depth]');
+    for (var i = 0; i < zones.length; i++) {
+      zones[i].classList.remove('drag-over');
+      zones[i].removeAttribute('data-drag-depth');
+    }
+  }
+
+  function bindFileDrop() {
+    document.addEventListener('dragenter', function (ev) {
+      if (!isFileDrag(ev)) return;
+      var zone = dropzoneOf(ev);
+      if (!zone) {
+        // 새 업무 화면에 파일을 끌어오면 브라우저가 파일을 열어 화면을 떠나지 않게 막는다
+        if (state.overlayMode === 'compose') ev.preventDefault();
+        return;
+      }
+      ev.preventDefault(); ev.stopPropagation();
+      zone.setAttribute('data-drag-depth', String(dragDepthOf(zone) + 1));
+      zone.classList.add('drag-over');
+    });
+    document.addEventListener('dragover', function (ev) {
+      if (!isFileDrag(ev)) return;
+      var zone = dropzoneOf(ev);
+      if (!zone) {
+        if (state.overlayMode === 'compose') {
+          ev.preventDefault();
+          if (ev.dataTransfer) { try { ev.dataTransfer.dropEffect = 'copy'; } catch (e) { /* ignore */ } }
+        }
+        return;
+      }
+      ev.preventDefault(); ev.stopPropagation();
+      if (ev.dataTransfer) { try { ev.dataTransfer.dropEffect = 'copy'; } catch (e) { /* ignore */ } }
+      zone.classList.add('drag-over');
+    });
+    document.addEventListener('dragleave', function (ev) {
+      var zone = dropzoneOf(ev);
+      if (!zone) return;
+      ev.preventDefault(); ev.stopPropagation();
+      if (ev.relatedTarget && zone.contains(ev.relatedTarget)) return; // 영역 안의 다른 자식으로 이동
+      var depth = dragDepthOf(zone) - 1;
+      if (depth <= 0) { zone.classList.remove('drag-over'); zone.removeAttribute('data-drag-depth'); }
+      else zone.setAttribute('data-drag-depth', String(depth));
+    });
+    document.addEventListener('drop', function (ev) {
+      var zone = dropzoneOf(ev);
+      if (!zone) {
+        if (state.overlayMode === 'compose' && isFileDrag(ev)) {
+          ev.preventDefault();
+          clearDragHighlight();
+          toast('파일은 「파일 첨부」 점선 영역에 끌어다 놓아 주세요.');
+        }
+        return;
+      }
+      ev.preventDefault(); ev.stopPropagation();
+      clearDragHighlight();
+      var dt = ev.dataTransfer;
+      var files = dt && dt.files ? dt.files : [];
+      if (!files || !files.length) { toast('놓은 항목에 첨부할 파일이 없습니다.'); return; }
+      addFiles(files, zone.getAttribute('data-dropzone') || 'compose');
     });
   }
 
@@ -1937,6 +2068,8 @@
         addFiles(ev.target.files);
       }
     });
+
+    bindFileDrop();
 
     var saveApiBtn = $('saveApiBtn');
     if (saveApiBtn) saveApiBtn.addEventListener('click', function () {

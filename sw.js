@@ -1,5 +1,5 @@
 /* 인천성산교회 업무지시 — Service Worker (PWA 오프라인 셸 + 웹 푸시 표시) */
-const CACHE_NAME = 'church-task-talk-v3';
+const CACHE_NAME = 'church-task-talk-v4';
 const SHELL = [
   './', './index.html', './styles.css', './app.js', './manifest.json',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png'
