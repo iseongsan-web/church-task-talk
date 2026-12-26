@@ -19,6 +19,7 @@
   var state = {
     token: '', me: null, members: [], settings: { worshipWindows: [], defaultNotify: {} }, tasks: [], notifications: [], unreadNotif: 0,
     serverTime: '', version: '', cachedAt: 0,
+    outsideWorkHours: false, workHoursLabel: '', nextOpenAt: '',
     view: 'tasks', filter: 'all', targetFilter: '', showArchived: false,
     memberDetailId: null,
     overlayMode: null, openTaskId: null, taskDetail: null, taskLastSeq: 0, taskReturnTo: null, loadingTask: false,
@@ -177,6 +178,7 @@
       try { parsed = JSON.parse(text); } catch (e) { throw makeErr('서버 응답을 해석하지 못했습니다.', 'PARSE'); }
       if (!parsed.ok) {
         var err = makeErr(parsed.error || '요청을 처리하지 못했습니다.', parsed.code || 'ERROR');
+        if (parsed.info) err.info = parsed.info;
         throw err;
       }
       return parsed.data;
@@ -192,7 +194,8 @@
     try {
       var copy = {
         me: data.me, members: data.members, settings: data.settings, tasks: data.tasks, notifications: data.notifications,
-        unreadNotif: data.unreadNotif, serverTime: data.serverTime, version: data.version, __cachedAt: Date.now()
+        unreadNotif: data.unreadNotif, serverTime: data.serverTime, version: data.version, __cachedAt: Date.now(),
+        outsideWorkHours: data.outsideWorkHours, workHoursLabel: data.workHoursLabel, nextOpenAt: data.nextOpenAt
       };
       localStorage.setItem(cacheKey(token), JSON.stringify(copy));
     } catch (e) { /* 용량 초과 등은 무시 */ }
@@ -208,6 +211,60 @@
     state.me = data.me; state.members = data.members || []; state.settings = data.settings || state.settings;
     state.tasks = data.tasks || []; state.notifications = data.notifications || []; state.unreadNotif = Number(data.unreadNotif || 0);
     state.serverTime = data.serverTime || ''; state.version = data.version || ''; state.cachedAt = data.__cachedAt || 0;
+    state.outsideWorkHours = !!data.outsideWorkHours;
+    state.workHoursLabel = data.workHoursLabel || (state.settings && state.settings.workHoursLabel) || '';
+    state.nextOpenAt = data.nextOpenAt || '';
+  }
+
+  /* ---------- 업무 시간 밖 안내 (일반 교역자 차단 / 관리자 배지) ---------- */
+  function isWorkHoursBlocked() {
+    return !!(state.outsideWorkHours && state.me && !state.me.isAdmin);
+  }
+
+  function fmtNextOpenLabel(iso) {
+    if (!iso) return '';
+    var p = kstParts(iso);
+    var hhmm = pad2(p.h) + ':' + pad2(p.mi);
+    var s = kstParts(state.serverTime || new Date().toISOString());
+    if (p.key === s.key) return '오늘 ' + hhmm;
+    var diff = Math.round((Date.UTC(p.y, p.mo - 1, p.d) - Date.UTC(s.y, s.mo - 1, s.d)) / 86400000);
+    if (diff === 1) return '내일(' + WEEKDAYS[p.dow] + ') ' + hhmm;
+    return WEEKDAYS[p.dow] + ' ' + hhmm + ' (' + p.mo + '월 ' + p.d + '일)';
+  }
+
+  function renderWorkHoursNotice() {
+    var label = state.workHoursLabel || '화~토 09:30~18:00 · 주일 08:00~20:00 (월요일 휴무)';
+    var parts = label.split(' · ');
+    var lines = '';
+    for (var i = 0; i < parts.length; i++) lines += '<div>' + esc(parts[i]) + '</div>';
+    var next = fmtNextOpenLabel(state.nextOpenAt);
+    return '<div class="wh-block">' +
+      '<div class="wh-icon" aria-hidden="true">🕐</div>' +
+      '<h2 class="wh-title">지금은 업무 시간이 아니에요</h2>' +
+      '<p class="wh-sub">업무지시는 아래 업무 시간에만 볼 수 있어요.</p>' +
+      '<div class="wh-hours">' + lines + '</div>' +
+      (next ? '<div class="wh-next">다음 업무 시작 <b>' + esc(next) + '</b></div>' : '') +
+      '<p class="wh-note">업무 시간이 되면 이 화면이 자동으로 열리고,<br>받은 업무와 알림을 확인할 수 있어요.</p>' +
+      '</div>';
+  }
+
+  function renderWorkBanner() {
+    var el = $('workBanner'); if (!el) return;
+    var show = !!(state.me && state.me.isAdmin && state.outsideWorkHours);
+    if (!show) { el.classList.add('hidden'); el.innerHTML = ''; return; }
+    var next = fmtNextOpenLabel(state.nextOpenAt);
+    el.innerHTML = '<span class="wb-dot" aria-hidden="true"></span><span>현재 교역자 비업무 시간' + (next ? ' (다음 시작 ' + esc(next) + ')' : '') + ' · 저장된 지시는 다음 업무 시간에 노출·알림 발송</span>';
+    el.classList.remove('hidden');
+  }
+
+  function enforceWorkHoursUi() {
+    if (!isWorkHoursBlocked()) return;
+    if (state.overlayMode) {
+      stopRoomPolling();
+      state.overlayMode = null; state.openTaskId = null; state.taskDetail = null;
+      state.msgDraft = ''; state.msgPendingFiles = []; state.pendingFiles = [];
+      closeSheet(); renderOverlay();
+    }
   }
 
   /* =====================================================================
@@ -330,11 +387,16 @@
       maybeForegroundNotify(data.notifications);
       if (!(opts.noRender)) {
         renderChrome();
-        if (state.view !== 'settings' && state.overlayMode !== 'compose' && state.overlayMode !== 'admin') renderMain();
+        if (isWorkHoursBlocked() || (state.view !== 'settings' && state.overlayMode !== 'compose' && state.overlayMode !== 'admin')) renderMain();
         if (state.overlayMode === 'member') renderOverlay();
       }
     }).catch(function (e) {
       if (e.code === 'AUTH') { toast('로그인이 만료되었습니다.'); logout(); }
+      else if (e.code === 'OUTSIDE_WORK_HOURS' && e.info) {
+        state.outsideWorkHours = true; state.workHoursLabel = e.info.workHoursLabel || state.workHoursLabel; state.nextOpenAt = e.info.nextOpenAt || '';
+        state.tasks = []; state.notifications = []; state.unreadNotif = 0;
+        renderChrome(); renderMain();
+      }
       else if (!opts.silent) toast('동기화 실패: ' + e.message);
     }).then(function () { state.syncing = false; setSyncBadge(''); });
   }
@@ -350,7 +412,9 @@
    * ===================================================================== */
   function renderChrome() {
     if (!state.loggedIn) return;
+    enforceWorkHoursUi();
     renderTopBar();
+    renderWorkBanner();
     renderTabBar();
     renderFab();
     updateDocumentTitle();
@@ -366,6 +430,8 @@
   }
 
   function renderTabBar() {
+    if (isWorkHoursBlocked()) { $('tabBar').innerHTML = ''; $('tabBar').classList.add('hidden'); return; }
+    $('tabBar').classList.remove('hidden');
     var tabs = [
       { view: 'tasks', label: '업무', icon: '<svg viewBox="0 0 24 24"><path d="M21 12a8.5 8.5 0 0 1-12.6 7.4L4 21l1.6-4.1A8.5 8.5 0 1 1 21 12z"/></svg>' },
       { view: 'members', label: '대상자별', icon: '<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3 19.5c0-3.2 2.7-5.3 6-5.3s6 2.1 6 5.3"/><circle cx="17" cy="9" r="2.6"/><path d="M15.5 14.4c2.9-.2 5.5 1.7 5.5 5.1"/></svg>' },
@@ -386,12 +452,17 @@
 
   function renderFab() {
     var fab = $('fab');
-    if (state.view === 'tasks') fab.classList.remove('hidden'); else fab.classList.add('hidden');
+    if (state.view === 'tasks' && !isWorkHoursBlocked()) fab.classList.remove('hidden'); else fab.classList.add('hidden');
   }
 
   function renderMain() {
     if (!state.loggedIn) return;
     var main = $('main');
+    if (isWorkHoursBlocked()) {
+      main.innerHTML = renderWorkHoursNotice();
+      main.scrollTop = 0;
+      return;
+    }
     var keepScroll = main.scrollTop;
     if (state.view === 'tasks') main.innerHTML = renderTasksView();
     else if (state.view === 'members') main.innerHTML = renderMembersTab();
@@ -704,6 +775,13 @@
       }
     }).catch(function (e) {
       state.loadingTask = false;
+      if (e.code === 'OUTSIDE_WORK_HOURS' && e.info) {
+        state.outsideWorkHours = true; state.workHoursLabel = e.info.workHoursLabel || state.workHoursLabel; state.nextOpenAt = e.info.nextOpenAt || '';
+        state.tasks = []; state.notifications = []; state.unreadNotif = 0;
+        closeOverlay(); renderChrome(); renderMain();
+        toast('지금은 업무 시간이 아닙니다.');
+        return;
+      }
       if (first) {
         toast('업무를 불러오지 못했습니다: ' + e.message);
         closeOverlay();

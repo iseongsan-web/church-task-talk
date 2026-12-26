@@ -367,3 +367,24 @@ button { cursor: pointer; }
   /* 사용교역자 폰이 다크 모드여도 카톡형 색감은 유지하되 눈부심만 줄인다 */
   body { background: #1d2126; }
 }
+
+/* ---------- 업무 시간 안내 (비업무 시간 교역자 화면 · 관리자 배지) ---------- */
+.work-banner {
+  flex: 0 0 auto; display: flex; align-items: flex-start; gap: 7px; padding: 8px 14px;
+  background: #fff7d6; border-bottom: 1px solid #f1e08a; color: #6b5200; font-size: 12px; font-weight: 700; line-height: 1.45;
+}
+.work-banner .wb-dot { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; background: var(--amber); margin-top: 5px; }
+.wh-block {
+  margin: 18vh 18px 0; padding: 30px 22px 26px; text-align: center; background: var(--card);
+  border: 1px solid var(--line); border-radius: 20px; box-shadow: var(--shadow);
+}
+.wh-icon { font-size: 44px; line-height: 1; margin-bottom: 12px; }
+.wh-title { font-size: 20px; font-weight: 800; letter-spacing: -.02em; margin: 0 0 8px; }
+.wh-sub { margin: 0 0 16px; font-size: 13.5px; color: var(--sub); }
+.wh-hours {
+  display: inline-block; text-align: left; padding: 12px 16px; border-radius: 14px;
+  background: var(--yellow-soft); color: var(--ink); font-size: 14px; font-weight: 700; line-height: 1.7;
+}
+.wh-next { margin-top: 14px; font-size: 13.5px; color: var(--ink-2); }
+.wh-next b { color: var(--ink); font-weight: 800; }
+.wh-note { margin: 18px 0 0; font-size: 12.5px; color: var(--sub-2); line-height: 1.6; }

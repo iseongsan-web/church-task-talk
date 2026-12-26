@@ -7,6 +7,9 @@
  *  · 업무/대상자/메시지/첨부파일/읽음/알림/푸시구독 시트
  *  · Web Push(VAPID + RFC 8291 aes128gcm)를 순수 자바스크립트(BigInt)로 직접 암호화해 전송
  *  · 방해금지 시간(야간·예배 시간)에는 알림을 대기시켰다가 시간이 지나면 자동 발송(5분 트리거)
+ *  · 업무 시간(Asia/Seoul): 화~토 09:30~18:00 · 주일 08:00~20:00 (월요일 휴무)
+ *    - 일반 교역자(non-admin)는 업무 시간에만 업무를 보고, 비업무 시간에는 알림도 대기시켰다가 업무 시간에 발송
+ *    - 관리자(isAdmin: 'Y' — 복수 관리자 지원)는 업무 시간과 무관하게 항상 사용
  *
  * 공개 저장소에 비밀값(토큰·시트 ID)을 두지 않습니다. 모든 설정은 ScriptProperties 에 저장됩니다.
  */
@@ -14,9 +17,10 @@
 var APP = {
   NAME: '인천성산교회 업무지시',
   CODE: 'church-task-talk',
-  VERSION: '1.0.0',
+  VERSION: '1.1.0',
   TIME_ZONE: 'Asia/Seoul',
   PUBLIC_URL: 'https://iseongsan-web.github.io/church-task-talk/',
+  WORK_HOURS_LABEL: '화~토 09:30~18:00 · 주일 08:00~20:00 (월요일 휴무)',
   MAX_FILE_MB: 10,
   MAX_FILES_PER_MESSAGE: 5,
   MAX_TITLE: 80,
@@ -994,6 +998,87 @@ function computeQuietUntil_(member, now) {
 }
 
 /* =====================================================================
+ * 6-B. 업무 시간 (교역자 업무 노출·알림 시간) — Asia/Seoul 기준
+ *   · 월요일: 종일 휴무
+ *   · 화~토: 09:30 이상 ~ 18:00 미만
+ *   · 주일:   08:00 이상 ~ 20:00 미만
+ *  관리자(isAdmin 'Y', 여러 명일 수 있음)는 업무 시간과 무관하게 항상 사용합니다.
+ * ===================================================================== */
+
+var WORK_HOURS = {
+  weekdayStart: 9 * 60 + 30,   // 화~토 09:30
+  weekdayEnd: 18 * 60,         // 화~토 18:00 (미만)
+  sundayStart: 8 * 60,         // 주일 08:00
+  sundayEnd: 20 * 60           // 주일 20:00 (미만)
+};
+
+function workHoursLabel_() { return APP.WORK_HOURS_LABEL; }
+
+/** 지금이 업무 시간 안인지 (KST). 월요일은 종일 아님. */
+function isWithinWorkHours_(date) {
+  var now = (date instanceof Date) ? date : (parseIso_(date) || new Date());
+  var info = kstInfo_(now);
+  var mins = info.mins;
+  if (info.dow === 1) return false; // 월요일 휴무
+  if (info.dow === 0) return mins >= WORK_HOURS.sundayStart && mins < WORK_HOURS.sundayEnd; // 주일
+  return mins >= WORK_HOURS.weekdayStart && mins < WORK_HOURS.weekdayEnd; // 화~토
+}
+
+/**
+ * 업무 시간이 아닐 때 '다음 업무 시간이 열리는 시각'(Date)을 돌려줍니다. 업무 시간 안이면 null.
+ *  · 월: 항상 → 화 09:30
+ *  · 화~토 09:30 전 → 당일 09:30 / 18:00 이후 → 다음 날(토 18:00 이후는 일 08:00, 나머지는 다음 날 09:30)
+ *  · 일 08:00 전 → 당일 08:00 / 20:00 이후 → 화 09:30 (월요일 건너뜀)
+ */
+function nextWorkHourStart_(date) {
+  var now = (date instanceof Date) ? date : (parseIso_(date) || new Date());
+  if (isWithinWorkHours_(now)) return null;
+  var info = kstInfo_(now);
+  var mins = info.mins;
+  // 오늘 시작 시각이 아직 남아 있으면 오늘 시작 시각 (월요일은 없음)
+  var todayStart = null;
+  if (info.dow === 0) todayStart = WORK_HOURS.sundayStart;
+  else if (info.dow >= 2) todayStart = WORK_HOURS.weekdayStart;
+  if (todayStart !== null && mins < todayStart) {
+    return kstDateAt_(info.y, info.mo, info.d, Math.floor(todayStart / 60), todayStart % 60);
+  }
+  for (var add = 1; add <= 7; add++) {
+    var cal = new Date(Date.UTC(info.y, info.mo - 1, info.d + add));
+    var dow = cal.getUTCDay();
+    if (dow === 1) continue; // 월요일 휴무 → 건너뜀
+    var startMins = dow === 0 ? WORK_HOURS.sundayStart : WORK_HOURS.weekdayStart;
+    return kstDateAt_(cal.getUTCFullYear(), cal.getUTCMonth() + 1, cal.getUTCDate(), Math.floor(startMins / 60), startMins % 60);
+  }
+  return null;
+}
+
+/**
+ * 관리자가 아니고 업무 시간 밖이면 안내 메타(객체)를, 아니면 null 을 돌려줍니다.
+ *  { outsideWorkHours: true, workHoursLabel, nextOpenAt (ISO KST) }
+ */
+function outsideWorkHoursInfo_(me, now) {
+  var at = now || new Date();
+  if (isAdmin_(me)) return null;
+  if (isWithinWorkHours_(at)) return null;
+  var next = nextWorkHourStart_(at);
+  return {
+    outsideWorkHours: true,
+    workHoursLabel: workHoursLabel_(),
+    nextOpenAt: next ? toIsoKst_(next) : ''
+  };
+}
+
+/** 비업무 시간인 일반 교역자의 업무 관련 요청을 막습니다 (관리자는 통과). */
+function requireWorkHoursFor_(me) {
+  var info = outsideWorkHoursInfo_(me, new Date());
+  if (!info) return null;
+  var msg = '지금은 업무 시간이 아닙니다. ' + workHoursLabel_() + '에 다시 이용할 수 있습니다.';
+  var e = appError_(msg, 'OUTSIDE_WORK_HOURS');
+  e.info = info;
+  throw e;
+}
+
+/* =====================================================================
  * 7. Web Push (VAPID + aes128gcm) 전송 및 알림 큐
  * ===================================================================== */
 
@@ -1137,6 +1222,8 @@ function pruneNotifs_() {
 function notifyMembers_(memberIds, info) {
   var now = new Date();
   var nowIso = toIsoKst_(now);
+  var inWorkHours = isWithinWorkHours_(now);
+  var workOpenAt = inWorkHours ? null : nextWorkHourStart_(now);
   var seen = {};
   var created = [];
   for (var i = 0; i < memberIds.length; i++) {
@@ -1157,8 +1244,13 @@ function notifyMembers_(memberIds, info) {
       updateRow_('NOTIFS', notif._row, { status: 'muted' });
       continue;
     }
+    // 방해금지(야간·예배) + 업무 시간 밖(일반 교역자) → 둘 중 더 늦은 시각까지 대기
     var until = computeQuietUntil_(member, now);
-    if (until && until.getTime() > now.getTime()) {
+    if (until && until.getTime() <= now.getTime()) until = null;
+    if (!isAdmin_(member) && !inWorkHours && workOpenAt) {
+      if (!until || workOpenAt.getTime() > until.getTime()) until = workOpenAt;
+    }
+    if (until) {
       updateRow_('NOTIFS', notif._row, { deliverAfter: toIsoKst_(until) });
     } else {
       deliverNotification_(notif.id);
@@ -1168,20 +1260,23 @@ function notifyMembers_(memberIds, info) {
   return created;
 }
 
-/** 5분마다 실행되는 트리거: 방해금지 시간이 끝난 대기 알림을 보냅니다. */
+/** 5분마다 실행되는 트리거: 방해금지 시간·비업무 시간이 끝난 대기 알림을 보냅니다. */
 function flushNotificationQueue() {
   var now = new Date();
   var nowMs = now.getTime();
+  var inWorkHours = isWithinWorkHours_(now);
   var rows = readTable_('NOTIFS');
   var count = 0;
   for (var i = 0; i < rows.length && count < 100; i++) {
     var r = rows[i];
     if (r.status !== PENDING_STATUS) continue;
+    var member = getMemberById_(r.memberId);
+    // 업무 시간 밖에는 일반 교역자 대상 알림을 발송하지 않고 큐에 남겨 둔다 (관리자는 제외).
+    if (member && !isAdmin_(member) && !inWorkHours) continue;
     var due = parseIso_(r.deliverAfter);
     var deliverable = !!(due && due.getTime() <= nowMs);
     if (!deliverable) {
       // 방해금지 구간이 바뀌어 지금은 알림을 보내도 되는 상태인지 다시 확인한다.
-      var member = getMemberById_(r.memberId);
       deliverable = !member || !computeQuietUntil_(member, now);
     }
     if (!deliverable) continue;
@@ -1336,11 +1431,26 @@ function publicSettings_() {
     pushConfigured: pushConfigured_(),
     pushRelay: !!getProp_('WT_PUSH_RELAY_URL'),
     maxFileMB: APP.MAX_FILE_MB,
-    publicUrl: APP.PUBLIC_URL
+    publicUrl: APP.PUBLIC_URL,
+    workHoursLabel: workHoursLabel_()
   };
 }
 
 function apiSync_(me, req) {
+  var nowDate = new Date();
+  // 일반 교역자는 업무 시간 밖에 업무·알림 데이터 없이 안내 메타만 받는다 (관리자는 항상 통과).
+  var whInfo = outsideWorkHoursInfo_(me, nowDate);
+  if (whInfo) {
+    var blockedMe = publicMember_(me, false);
+    blockedMe.notify = parseNotify_(me);
+    var mySubs = readTable_('SUBS').filter(function (s) { return String(s.memberId) === String(me.id) && isY_(s.active); });
+    blockedMe.hasPush = mySubs.length > 0;
+    return {
+      app: APP.CODE, version: APP.VERSION, serverTime: toIsoKst_(nowDate), me: blockedMe, members: [],
+      settings: publicSettings_(), tasks: [], notifications: [], unreadNotif: 0,
+      outsideWorkHours: true, workHoursLabel: whInfo.workHoursLabel, nextOpenAt: whInfo.nextOpenAt
+    };
+  }
   var members = readTable_('MEMBERS');
   var admin = isAdmin_(me);
   var memberList = members.filter(function (m) { return admin ? true : isActive_(m); }).map(function (m) { return publicMember_(m, admin); });
@@ -1381,13 +1491,18 @@ function apiSync_(me, req) {
       updateRow_('MEMBERS', me._row, { lastAccessAt: nowIso_() });
     }
   } catch (e) { /* 기록 실패는 무시 */ }
+  var nowInWork = isWithinWorkHours_(nowDate);
+  var nextOpenIso = '';
+  if (!nowInWork) { var nx = nextWorkHourStart_(nowDate); nextOpenIso = nx ? toIsoKst_(nx) : ''; }
   return {
     app: APP.CODE, version: APP.VERSION, serverTime: nowIso_(), me: meOut, members: memberList,
-    settings: publicSettings_(), tasks: summaries, notifications: myNotifs, unreadNotif: unreadNotif
+    settings: publicSettings_(), tasks: summaries, notifications: myNotifs, unreadNotif: unreadNotif,
+    outsideWorkHours: !nowInWork, workHoursLabel: workHoursLabel_(), nextOpenAt: nextOpenIso
   };
 }
 
 function apiTaskCreate_(me, req) {
+  requireWorkHoursFor_(me);
   var title = cleanText_(req.title, APP.MAX_TITLE);
   var content = cleanText_(req.content, APP.MAX_BODY);
   var attachments = Array.isArray(req.attachments) ? req.attachments.slice(0, APP.MAX_FILES_PER_MESSAGE) : [];
@@ -1421,6 +1536,7 @@ function apiTaskCreate_(me, req) {
 }
 
 function apiTaskGet_(me, req) {
+  requireWorkHoursFor_(me);
   var task = getTaskRow_(req.taskId);
   if (!task) throw appError_('업무를 찾을 수 없습니다.', 'NOT_FOUND');
   var targets = targetsOf_(task.id);
@@ -1470,6 +1586,7 @@ function apiTaskGet_(me, req) {
 }
 
 function apiTaskComment_(me, req) {
+  requireWorkHoursFor_(me);
   var task = getTaskRow_(req.taskId);
   if (!task) throw appError_('업무를 찾을 수 없습니다.', 'NOT_FOUND');
   var targets = targetsOf_(task.id);
@@ -1503,6 +1620,7 @@ function apiTaskComment_(me, req) {
 }
 
 function apiTaskStatus_(me, req) {
+  requireWorkHoursFor_(me);
   var task = getTaskRow_(req.taskId);
   if (!task) throw appError_('업무를 찾을 수 없습니다.', 'NOT_FOUND');
   var targets = targetsOf_(task.id);
@@ -1547,6 +1665,7 @@ function apiTaskStatus_(me, req) {
 }
 
 function apiTaskNudge_(me, req) {
+  requireWorkHoursFor_(me);
   var task = getTaskRow_(req.taskId);
   if (!task) throw appError_('업무를 찾을 수 없습니다.', 'NOT_FOUND');
   if (String(task.createdBy) !== String(me.id) && !isAdmin_(me)) throw appError_('지시자나 관리자만 다시 알릴 수 있습니다.', 'FORBIDDEN');
@@ -1566,6 +1685,7 @@ function apiTaskNudge_(me, req) {
 }
 
 function apiTaskArchive_(me, req) {
+  requireWorkHoursFor_(me);
   var task = getTaskRow_(req.taskId);
   if (!task) throw appError_('업무를 찾을 수 없습니다.', 'NOT_FOUND');
   if (String(task.createdBy) !== String(me.id) && !isAdmin_(me)) throw appError_('지시자나 관리자만 보관할 수 있습니다.', 'FORBIDDEN');
@@ -1575,6 +1695,7 @@ function apiTaskArchive_(me, req) {
 }
 
 function apiTaskDelete_(me, req) {
+  requireWorkHoursFor_(me);
   var task = getTaskRow_(req.taskId);
   if (!task) throw appError_('업무를 찾을 수 없습니다.', 'NOT_FOUND');
   if (String(task.createdBy) !== String(me.id) && !isAdmin_(me)) throw appError_('지시자나 관리자만 삭제할 수 있습니다.', 'FORBIDDEN');
@@ -1675,9 +1796,10 @@ function apiMeUpdate_(me, req) {
   }
   updateRow_('MEMBERS', me._row, patch);
   var updated = getMemberById_(me.id);
-  // 방해금지가 풀렸으면 대기 중이던 내 알림을 바로 보낸다.
-  var quiet = computeQuietUntil_(updated, new Date());
-  if (!quiet) {
+  // 방해금지가 풀렸으면 대기 중이던 내 알림을 바로 보낸다. (일반 교역자는 업무 시간 안일 때만)
+  var checkNow = new Date();
+  var quiet = computeQuietUntil_(updated, checkNow);
+  if (!quiet && (isAdmin_(updated) || isWithinWorkHours_(checkNow))) {
     var rows = readTable_('NOTIFS');
     for (var i = 0; i < rows.length; i++) {
       var r = rows[i];
@@ -1756,6 +1878,7 @@ function apiSettingsUpdate_(me, req) {
 }
 
 function apiFileGet_(me, req) {
+  requireWorkHoursFor_(me);
   var rows = readTable_('FILES');
   var f = null;
   for (var i = 0; i < rows.length; i++) if (String(rows[i].id) === String(req.fileId)) f = rows[i];
@@ -1845,7 +1968,9 @@ function handleApiRequest_(request) {
     var code = (error && error.code) || 'ERROR';
     var message = (error && error.message) || String(error);
     try { console.log('API 오류 [' + action + '] ' + code + ': ' + ((error && error.stack) || message)); } catch (e2) { /* ignore */ }
-    return jsonOutput_({ ok: false, code: code, error: message });
+    var errOut = { ok: false, code: code, error: message };
+    if (error && error.info) errOut.info = error.info;
+    return jsonOutput_(errOut);
   } finally {
     if (lock) { try { lock.releaseLock(); } catch (e3) { /* ignore */ } }
   }

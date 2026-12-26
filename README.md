@@ -25,6 +25,8 @@
 | **파일 저장·NAS 백업 연계** | 첨부파일을 교회 공유드라이브 「인천성산교회 행정 파일 공용」 아래 `업무지시_자료/YYYY/MM/YYYY-MM-DD_<업무ID>_<제목>/파일명` 으로 저장 |
 | **웹 푸시(PWA)** | Service Worker + `PushManager` 구독, Apps Script가 **VAPID(ES256) 서명 + RFC 8291 aes128gcm 암호화**를 직접 계산해 발송 |
 | **방해금지 시간** | 교역자별 야간 억제(기본 22:00~07:00) + 예배 시간 억제(주일 낮·저녁, 수요, 금요 — 관리자가 편집). 억제 중 알림은 대기했다가 시간이 끝나면 5분 주기 트리거가 모아서 발송 |
+| **업무 시간 제한** | `Asia/Seoul` 기준 **화~토 09:30~18:00 · 주일 08:00~20:00 · 월요일 휴무**. 일반 교역자(non-admin)는 업무 시간에만 업무·알림을 보고(시간 밖에는 「지금은 업무 시간이 아니에요」 안내 화면 + 다음 시작 시각), 비업무 시간에 쌓인 알림은 5분 트리거가 업무 시간이 열리면 발송합니다. **관리자(isAdmin)는 업무 시간과 무관하게** 항상 작성·열람 가능(시간 밖에는 상단 안내 배지) |
+| **복수 관리자** | `isAdmin` 교역자는 여러 명일 수 있습니다(관리자 추가·해제, 활성 관리자 최소 1명 보장). 관리자 전원이 전체 업무 작성·열람·상태 변경·관리 기능을 같게 가집니다. |
 | **알림함** | 앱 안 알림 목록(읽음 처리), 앱을 열고 있을 때도 새 알림을 로컬 알림으로 표시(웹 푸시 미지원 브라우저의 대체) |
 | **관리자** | 교역자 추가·초대 링크 복사·카톡용 문구·링크 재발급·이름/직분 수정·비활성화·완전 삭제, 예배 시간 억제 구간 편집, 자료 폴더 이름 변경, VAPID/릴레이 상태 보기 |
 
@@ -124,8 +126,8 @@ Apps Script V8 에는 WebCrypto·Node crypto 가 없지만, `Code.gs` 안에 **�
 ### 알림 흐름과 방해금지
 
 1. 새 업무·댓글·상태 변경·재알림이 생기면 대상자별로 `알림` 시트에 기록합니다.
-2. 각 교역자의 **방해금지(야간) / 예배 시간 억제** 설정을 계산해, 지금이 억제 시간이면 `status=pending`, `deliverAfter=억제 종료 시각`으로 대기시킵니다. 아니면 즉시 발송합니다.
-3. **5분마다 도는 트리거**(`flushNotificationQueue`)가 시간이 지난 대기 알림을 보냅니다. 억제 구간이 바뀌거나 꺼지면 다음 트리거에서 바로 내보냅니다.
+2. 각 교역자의 **방해금지(야간) / 예배 시간 억제** 설정과 **업무 시간**(화~토 09:30~18:00 · 주일 08:00~20:00 · 월 휴무)을 계산해, 지금이 억제·비업무 시간이면 `status=pending`, `deliverAfter=둘 중 더 늦은 시각`으로 대기시킵니다. 아니면 즉시 발송합니다. (관리자 대상 알림은 업무 시간 제한을 받지 않습니다.)
+3. **5분마다 도는 트리거**(`flushNotificationQueue`)가 시간이 지난 대기 알림을 보냅니다. 비업무 시간에는 일반 교역자 대상 알림을 보내지 않고 큐에 남겨 두었다가, 업무 시간이 열린 뒤 첫 트리거에서 발송합니다. 억제 구간이 바뀌거나 꺼지면 다음 트리거에서 바로 내보냅니다.
 4. 교역자의 기기 구독이 없으면 `inapp`(앱 알림함에만 표시)으로 기록하고, 앱을 열고 있을 때의 폴링으로도 새 알림을 로컬 알림으로 띄웁니다.
 
 ### 추후 확장 포인트 (푸시 릴레이 / Google Chat)
@@ -156,13 +158,16 @@ Apps Script V8 에는 WebCrypto·Node crypto 가 없지만, `Code.gs` 안에 **�
 
 - 응답: `{ok:true, data:{…}}` 또는 `{ok:false, code, error}`
 - 인증: 교역자별 토큰. 관리자 전용 API는 `isAdmin` 교역자만.
+- 업무 시간 밖 일반 교역자: `sync` 는 `{outsideWorkHours:true, workHoursLabel, nextOpenAt}` 안내 메타와 빈 목록(`tasks:[]`, `notifications:[]`, `members:[]`)을 돌려주고, `task.*`·`file.get` 은 `code: OUTSIDE_WORK_HOURS` (+ `info:{outsideWorkHours, workHoursLabel, nextOpenAt}`)로 막습니다. 관리자는 항상 통과하며 `outsideWorkHours` 는 지금 시각이 업무 시간 밖인지만 알려 줍니다(배지 표시용).
 - 쓰기 API는 `LockService` 로 직렬화합니다.
 
 ## 9. 검증
 
 ```bash
-python3 tests/run_tests.py          # 백엔드 92개 확인 (QuickJS 모의 Google 환경)
+python3 tests/run_tests.py          # 백엔드 95개 확인 (QuickJS 모의 Google 환경)
+python3 tests/workhours_test.py     # 업무 시간 경계값·차단·알림 큐·방해금지 결합 83개 확인
 python3 tests/ui_test.py            # 모바일 390×844 Playwright UI 44개 확인
+python3 tests/workhours_ui_test.py  # 업무 시간 밖 안내 화면·관리자 배지 UI 17개 확인
 ```
 
 `ui_test.py` 는 같은 백엔드(`Code.gs`)를 QuickJS로 돌려 API 응답을 만들고, Playwright Chromium(390×844)으로 실제 화면을 조작해 검증합니다. 스크린샷은 `downloads/church-task-talk/` 에 저장됩니다.

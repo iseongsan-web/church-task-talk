@@ -33,6 +33,44 @@ MOCK = (ROOT / 'tests' / 'gas_mock.js').read_text(encoding='utf-8')
 KST = timezone(timedelta(hours=9))
 
 
+def is_work_hours_kst(dt):
+    """업무 시간(Asia/Seoul): 월 휴무, 화~토 09:30~18:00, 주일 08:00~20:00."""
+    dow = (dt.weekday() + 1) % 7  # JS getDay: 0=Sun
+    mins = dt.hour * 60 + dt.minute
+    if dow == 1:
+        return False
+    if dow == 0:
+        return 480 <= mins < 1200
+    return 570 <= mins < 1080
+
+
+def kst_now(env):
+    """QuickJS 시계(Date.now)의 현재 시각 — 테스트가 시계를 고정하면 그 시각."""
+    ms = env.ctx.eval('Date.now()')
+    return datetime.fromtimestamp(ms / 1000.0, KST)
+
+
+def set_kst(env, dt):
+    """QuickJS 시계를 dt(KST)로 고정한다."""
+    ms = int(round(dt.timestamp() * 1000))
+    env.ctx.eval(f'__setNowMs({ms})')
+
+
+def ensure_work_hours_clock(env):
+    """지금(실제 시각)이 업무 시간 밖이면 업무 시간 안으로 시계를 옮겨 둔다."""
+    now = kst_now(env)
+    if is_work_hours_kst(now):
+        return now
+    cur = now.replace(second=0, microsecond=0)
+    for _ in range(10 * 24 * 60):
+        cur += timedelta(minutes=1)
+        if is_work_hours_kst(cur):
+            t = cur + timedelta(minutes=10)
+            set_kst(env, t if is_work_hours_kst(t) else cur)
+            return kst_now(env)
+    return now
+
+
 def b64u_decode(s: str) -> bytes:
     s = s.strip()
     return base64.urlsafe_b64decode(s + '=' * (-len(s) % 4))
@@ -191,6 +229,7 @@ def make_file(name, content_bytes, mime='text/plain'):
 
 def main():
     env = Env()
+    ensure_work_hours_clock(env)
     checks = CHECKS
 
     # ---------- 1. 초기 설정 ----------
@@ -383,7 +422,7 @@ def main():
     # ---------- 7. 방해금지 시간 (야간/예배) 대기 + 5분 트리거 발송 ----------
     env.push.requests.clear()
     # A: 지금 시각(KST)을 끼는 방해금지 구간 설정 (자정 넘김 포함)
-    now_kst = datetime.now(KST)
+    now_kst = kst_now(env)
     start_m = now_kst - timedelta(minutes=30)
     end_m = now_kst + timedelta(minutes=30)
     env.ok('me.update', ta, notify={'quietEnabled': True, 'quietStart': start_m.strftime('%H:%M'), 'quietEnd': end_m.strftime('%H:%M'), 'skipWorship': False, 'pushEnabled': True})

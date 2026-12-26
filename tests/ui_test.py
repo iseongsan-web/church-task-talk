@@ -104,6 +104,7 @@ def check(name, cond, detail=''):
 def main():
     server = start_server()
     env = T.Env()
+    T.ensure_work_hours_clock(env)
     ids = seed(env)
 
     def api_handler(route):
@@ -363,7 +364,7 @@ def main():
         admin.locator('[data-action="admin-open"][data-admin="system"]').click()
         admin.wait_for_selector('#systemForm')
         stext2 = admin.inner_text('#overlay')
-        check('시스템 정보: 폴더·VAPID 공개키·버전', '업무지시_자료' in stext2 and '공개키' in stext2 and 'v1.0.0' in stext2)
+        check('시스템 정보: 폴더·VAPID 공개키·버전', '업무지시_자료' in stext2 and '공개키' in stext2 and ('v1.' in stext2))
         shot(admin, '19-admin-system.png')
         admin.locator('[data-action="admin-back"]').click()
         admin.wait_for_selector('#meForm')

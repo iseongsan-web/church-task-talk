@@ -23,6 +23,34 @@ function __resetEnv() {
 
 function __fakeDateNow() { return Date.now() + __env.nowOffsetMs; }
 
+/* ---- 제어 가능한 시계 (업무 시간 경계·비업무 시간 테스트용) ----
+ * __setNowIso('2026-12-29T09:30:00+09:00') / __setNowMs(ms) 로 '지금'을 고정하고,
+ * __setNowMs(null) 로 실제 시계로 되돌립니다. */
+(function (g) {
+  var RealDate = g.Date;
+  var clock = { fakeMs: null, real: RealDate };
+  function FakeDate(y, mo, d, h, mi, s, ms) {
+    if (!(this instanceof FakeDate)) return new RealDate(clock.fakeMs === null ? RealDate.now() : clock.fakeMs).toString();
+    if (arguments.length === 0) return new RealDate(clock.fakeMs === null ? RealDate.now() : clock.fakeMs);
+    if (arguments.length === 1) return new RealDate(y);
+    if (arguments.length === 2) return new RealDate(y, mo);
+    if (arguments.length === 3) return new RealDate(y, mo, d);
+    if (arguments.length === 4) return new RealDate(y, mo, d, h);
+    if (arguments.length === 5) return new RealDate(y, mo, d, h, mi);
+    if (arguments.length === 6) return new RealDate(y, mo, d, h, mi, s);
+    return new RealDate(y, mo, d, h, mi, s, ms);
+  }
+  FakeDate.now = function () { return clock.fakeMs === null ? RealDate.now() : clock.fakeMs; };
+  FakeDate.UTC = RealDate.UTC;
+  FakeDate.parse = RealDate.parse;
+  FakeDate.prototype = RealDate.prototype;
+  g.Date = FakeDate;
+  g.__clock = clock;
+  g.__setNowMs = function (ms) { clock.fakeMs = (ms === null || ms === undefined) ? null : Number(ms); };
+  g.__setNowIso = function (iso) { clock.fakeMs = iso ? RealDate.parse(iso) : null; };
+  g.__realNowMs = function () { return RealDate.now(); };
+})(globalThis);
+
 var Logger = { log: function (v) { __env.logs.push(String(v)); } };
 var console = { log: function (v) { __env.logs.push(String(v)); } };
 var Session = { getEffectiveUser: function () { return { getEmail: function () { return __env.emails[0]; } }; } };
