@@ -8,6 +8,11 @@
  *  · 교역자·직원별 개인 토큰(초대 링크) 인증
  *  · 업무/대상자/메시지/첨부파일/읽음/알림/푸시구독 시트
  *  · Web Push(VAPID + RFC 8291 aes128gcm)를 순수 자바스크립트(BigInt)로 직접 암호화해 전송
+ *  · 이중 파일 업로드(최대 100개 · 파일당 1GB):
+ *      - 소용량(10MB 이하): 브라우저 → Apps Script(upload.simple) → 공유드라이브 「업무지시_자료」 (파일당 1요청)
+ *      - 대용량(10MB 초과 ~ 1GB): Apps Script 가 만든 Drive API v3 Resumable Upload 세션 URL 로
+ *        브라우저가 8MB 청크를 Google 공유드라이브에 직접 PUT → upload.complete 에서 폴더·세션 소유 검증 후 첨부로 연결
+ *      - 브라우저에는 OAuth 토큰을 절대 내려주지 않고, 단일 파일 전용 1회성 세션 URI만 내려준다
  *  · 방해금지 시간(야간·예배 시간)에는 알림을 대기시켰다가 시간이 지나면 자동 발송(5분 트리거)
  *  · 업무 시간(Asia/Seoul): 화~토 09:30~18:00 · 주일 08:00~20:00 (월요일 휴무)
  *    - 일반 교역자·직원(non-admin)은 업무 시간에만 업무를 보고, 비업무 시간에는 알림도 대기시켰다가 업무 시간에 발송
@@ -19,15 +24,21 @@
 var APP = {
   NAME: '인천성산교회 업무지시',
   CODE: 'church-task-talk',
-  VERSION: '1.2.0',
+  VERSION: '1.4.0',
   TIME_ZONE: 'Asia/Seoul',
   PUBLIC_URL: 'https://iseongsan-web.github.io/church-task-talk/',
+  PUBLIC_ORIGIN: 'https://iseongsan-web.github.io',
   WORK_HOURS_LABEL: '화~토 09:30~18:00 · 주일 08:00~20:00 (월요일 휴무)',
-  MAX_FILE_MB: 10,
-  MAX_FILES_PER_MESSAGE: 5,
+  MAX_FILE_MB: 1024,             // 파일당 최대 크기 (대용량 = 공유드라이브 직접 업로드)
+  SMALL_FILE_MB: 10,             // Apps Script 경유(소용량 경로) 파일당 최대
+  DIRECT_THRESHOLD_MB: 10,       // 이 크기 초과 파일은 브라우저가 공유드라이브로 직접 Resumable 업로드
+  DIRECT_CHUNK_SIZE: 8 * 1024 * 1024, // 대용량 직접 업로드 청크 = 8MB (256KB 배수)
+  MAX_FILES_PER_MESSAGE: 100,    // 한 번에(메시지 하나에) 첨부 가능한 최대 개수
   MAX_TITLE: 80,
   MAX_BODY: 5000
 };
+
+var UPLOAD = { PENDING: 'pending', DONE: 'done', FAILED: 'failed' };
 
 var SHEETS = {
   MEMBERS: { name: '교역자', cols: ['id', 'token', 'name', 'role', 'isAdmin', 'active', 'createdAt', 'lastAccessAt', 'notifyJson', 'group'] },
@@ -38,7 +49,8 @@ var SHEETS = {
   READS: { name: '읽음', cols: ['taskId', 'memberId', 'lastReadSeq', 'updatedAt'] },
   SETTINGS: { name: '설정', cols: ['key', 'value'] },
   NOTIFS: { name: '알림', cols: ['id', 'memberId', 'type', 'taskId', 'title', 'body', 'createdAt', 'deliverAfter', 'status', 'channel', 'sentAt', 'readAt', 'error', 'actorId'] },
-  SUBS: { name: '푸시구독', cols: ['id', 'memberId', 'endpoint', 'p256dh', 'auth', 'ua', 'createdAt', 'updatedAt', 'active', 'failCount'] }
+  SUBS: { name: '푸시구독', cols: ['id', 'memberId', 'endpoint', 'p256dh', 'auth', 'ua', 'createdAt', 'updatedAt', 'active', 'failCount'] },
+  UPLOADS: { name: '업로드세션', cols: ['id', 'memberId', 'taskId', 'messageId', 'name', 'mime', 'size', 'folderId', 'drivePath', 'sessionUri', 'status', 'fileId', 'createdAt', 'completedAt'] }
 };
 
 var STATUS = { UNREAD: '미확인', READ: '확인', DOING: '진행중', DONE: '완료' };
@@ -667,6 +679,21 @@ function ss_() {
 
 function invalidate_(key) { delete _tableCache[key]; }
 
+/** 시트를 가져오고, 없으면 머리글까지 새로 만듭니다(업로드세션 등 나중에 추가된 시트 호환). 없던 열은 머리글만 덧붙입니다. */
+function sheetOf_(key) {
+  var def = SHEETS[key];
+  var ss = ss_();
+  var sh = ss.getSheetByName(def.name);
+  if (!sh) {
+    sh = ss.insertSheet(def.name);
+    sh.getRange(1, 1, 1, def.cols.length).setValues([def.cols]);
+    try { sh.setFrozenRows(1); } catch (e) { /* ignore */ }
+    return sh;
+  }
+  ensureSheetColumns_(sh, def);
+  return sh;
+}
+
 /** 새로 추가된 열(group·category 등)이 기존 시트에 없으면 머리글만 덧붙입니다. 기존 행·값은 건드리지 않습니다. */
 function ensureSheetColumns_(sh, def) {
   if (!sh) return;
@@ -682,8 +709,7 @@ function ensureSheetColumns_(sh, def) {
 function readTable_(key) {
   if (_tableCache[key]) return _tableCache[key];
   var def = SHEETS[key];
-  var sh = ss_().getSheetByName(def.name);
-  ensureSheetColumns_(sh, def);
+  var sh = sheetOf_(key);
   var rows = [];
   if (sh && sh.getLastRow() >= 2) {
     var values = sh.getRange(2, 1, sh.getLastRow() - 1, def.cols.length).getValues();
@@ -707,8 +733,7 @@ function readTable_(key) {
 
 function appendRow_(key, obj) {
   var def = SHEETS[key];
-  var sh = ss_().getSheetByName(def.name);
-  ensureSheetColumns_(sh, def);
+  var sh = sheetOf_(key);
   var row = def.cols.map(function (c) {
     var v = obj[c];
     return (v === undefined || v === null) ? '' : v;
@@ -721,8 +746,7 @@ function appendRow_(key, obj) {
 
 function updateRow_(key, rowIndex, patch) {
   var def = SHEETS[key];
-  var sh = ss_().getSheetByName(def.name);
-  ensureSheetColumns_(sh, def);
+  var sh = sheetOf_(key);
   var current = sh.getRange(rowIndex, 1, 1, def.cols.length).getValues()[0];
   var merged = [];
   for (var c = 0; c < def.cols.length; c++) {
@@ -739,7 +763,7 @@ function deleteRowsWhere_(key, predicate) {
   var rows = readTable_(key).filter(predicate);
   if (!rows.length) return 0;
   var rowNums = rows.map(function (r) { return r._row; }).sort(function (a, b) { return b - a; });
-  var sh = ss_().getSheetByName(SHEETS[key].name);
+  var sh = sheetOf_(key);
   for (var i = 0; i < rowNums.length; i++) sh.deleteRow(rowNums[i]);
   invalidate_(key);
   return rowNums.length;
@@ -1433,6 +1457,26 @@ function ensureTaskFolder_(task) {
   return { folder: getOrCreateChildFolder_(monthFolder, taskFolderName), path: getSetting_('driveFolderName', '업무지시_자료') + '/' + info.y + '/' + mm + '/' + taskFolderName };
 }
 
+/* ---------- 이름 중복 방지 (같은 메시지의 대기 중인 대용량 세션 이름까지 고려) ---------- */
+function nameTakenInMessage_(folder, candidate, messageId) {
+  if (folder.getFilesByName(candidate).hasNext()) return true;
+  var ups = readTable_('UPLOADS');
+  for (var i = 0; i < ups.length; i++) {
+    if (String(ups[i].messageId) === String(messageId) && ups[i].status === UPLOAD.PENDING && String(ups[i].name) === candidate) return true;
+  }
+  return false;
+}
+
+function uniqueNameInMessage_(folder, name, messageId) {
+  if (!nameTakenInMessage_(folder, name, messageId)) return name;
+  var dot = name.lastIndexOf('.');
+  var base = dot > 0 ? name.slice(0, dot) : name;
+  var ext = dot > 0 ? name.slice(dot) : '';
+  var n = 2;
+  while (nameTakenInMessage_(folder, base + ' (' + n + ')' + ext, messageId)) n++;
+  return base + ' (' + n + ')' + ext;
+}
+
 function uploadAttachment_(task, messageId, uploaderId, file) {
   file = file || {};
   var name = safeFileName_(file.name || '첨부파일');
@@ -1441,17 +1485,9 @@ function uploadAttachment_(task, messageId, uploaderId, file) {
   if (!b64) throw appError_('첨부파일 내용이 비어 있습니다: ' + name, 'BAD_REQUEST');
   var bytes = CRYPTO.b64Decode(b64);
   if (!bytes.length) throw appError_('첨부파일 내용이 비어 있습니다: ' + name, 'BAD_REQUEST');
-  if (bytes.length > APP.MAX_FILE_MB * 1024 * 1024) throw appError_('파일이 너무 큽니다(최대 ' + APP.MAX_FILE_MB + 'MB): ' + name, 'TOO_LARGE');
+  if (bytes.length > APP.SMALL_FILE_MB * 1024 * 1024) throw appError_('Apps Script 경유 업로드는 파일당 최대 ' + APP.SMALL_FILE_MB + 'MB입니다. 그보다 큰 파일은 공유드라이브 직접 업로드로 보내 주세요: ' + name, 'TOO_LARGE');
   var tf = ensureTaskFolder_(task);
-  var finalName = name;
-  if (tf.folder.getFilesByName(finalName).hasNext()) {
-    var dot = name.lastIndexOf('.');
-    var base = dot > 0 ? name.slice(0, dot) : name;
-    var ext = dot > 0 ? name.slice(dot) : '';
-    var n = 2;
-    while (tf.folder.getFilesByName(base + ' (' + n + ')' + ext).hasNext()) n++;
-    finalName = base + ' (' + n + ')' + ext;
-  }
+  var finalName = uniqueNameInMessage_(tf.folder, name, messageId);
   var blob = Utilities.newBlob(bytes, mime, finalName);
   var created = tf.folder.createFile(blob);
   var row = {
@@ -1460,6 +1496,198 @@ function uploadAttachment_(task, messageId, uploaderId, file) {
   };
   appendRow_('FILES', row);
   return row;
+}
+
+/* ---------- Google Drive API v3 (공유드라이브 지원) — 대용량 직접 업로드 ----------
+ * Apps Script 는 OAuth 토큰을 브라우저에 내려주지 않습니다.
+ * 서버가 단일 파일 전용 Resumable Upload 세션 URI만 만들어 브라우저에 돌려주고,
+ * 브라우저는 그 URI로 8MB 청크를 Google Drive에 직접 PUT 합니다.
+ * 세션은 Origin(https://iseongsan-web.github.io)을 지정해 만들어 CORS 응답 헤더가 붙게 합니다.
+ * 업로드가 끝나면 upload.complete 에서 fileId 가 정말 「업무지시_자료」 안의 그 업무 폴더에
+ * 우리 세션이 만든 파일로 들어왔는지 Drive API로 되확인한 뒤에만 첨부로 연결합니다. */
+
+function driveApiFetch_(method, url, opts) {
+  opts = opts || {};
+  var headers = { 'Authorization': 'Bearer ' + ScriptApp.getOAuthToken() };
+  if (opts.headers) for (var k in opts.headers) if (Object.prototype.hasOwnProperty.call(opts.headers, k)) headers[k] = opts.headers[k];
+  var params = { method: method, headers: headers, muteHttpExceptions: true, followRedirects: false };
+  if (opts.payload !== undefined) { params.payload = opts.payload; params.contentType = opts.contentType || 'application/json; charset=UTF-8'; }
+  return UrlFetchApp.fetch(url, params);
+}
+
+function headerValue_(headers, name) {
+  if (!headers) return '';
+  var want = String(name).toLowerCase();
+  for (var k in headers) {
+    if (String(k).toLowerCase() === want) {
+      var v = headers[k];
+      return Array.isArray(v) ? String(v[0] || '') : String(v || '');
+    }
+  }
+  return '';
+}
+
+function createResumableSession_(meta) {
+  var url = 'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=' +
+    encodeURIComponent('id,name,size,mimeType,webViewLink');
+  var res = driveApiFetch_('post', url, {
+    headers: {
+      'Origin': APP.PUBLIC_ORIGIN,
+      'X-Upload-Content-Type': meta.mime,
+      'X-Upload-Content-Length': String(meta.size)
+    },
+    payload: JSON.stringify({ name: meta.name, parents: [meta.folderId], appProperties: { wtupload: meta.uploadId } })
+  });
+  var code = res.getResponseCode();
+  var loc = headerValue_(res.getAllHeaders(), 'Location');
+  if (code !== 200 || !loc) {
+    var detail = String(res.getContentText() || '').slice(0, 300);
+    throw appError_('공유드라이브 업로드 세션을 만들지 못했습니다. (' + code + ') ' + detail, 'DRIVE_SESSION');
+  }
+  return loc;
+}
+
+function driveFileMeta_(fileId) {
+  var url = 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(fileId) +
+    '?fields=' + encodeURIComponent('id,name,size,mimeType,parents,trashed,appProperties,webViewLink') + '&supportsAllDrives=true';
+  var res = driveApiFetch_('get', url);
+  var code = res.getResponseCode();
+  if (code < 200 || code >= 300) throw appError_('드라이브에 올라간 파일 정보를 확인하지 못했습니다. (' + code + ')', 'DRIVE');
+  try { return JSON.parse(res.getContentText()); } catch (e) { throw appError_('드라이브 응답을 해석하지 못했습니다.', 'DRIVE'); }
+}
+
+function driveViewUrl_(driveId) { return 'https://drive.google.com/file/d/' + encodeURIComponent(driveId) + '/view'; }
+
+/** 첨부 메타(공개용). 10MB 초과(직접 업로드) 파일은 앱이 base64로 내려주지 않고 드라이브 링크로 연다. */
+function publicAttachment_(f) {
+  var size = Number(f.size || 0);
+  var direct = size > APP.DIRECT_THRESHOLD_MB * 1024 * 1024;
+  var o = { id: f.id, name: f.name, mime: f.mime, size: size, direct: direct };
+  if (direct) o.driveUrl = driveViewUrl_(f.driveId);
+  return o;
+}
+
+function messageOfTask_(taskId, messageId) {
+  var msgs = readTable_('MESSAGES');
+  for (var i = 0; i < msgs.length; i++) {
+    if (String(msgs[i].id) === String(messageId) && String(msgs[i].taskId) === String(taskId)) return msgs[i];
+  }
+  return null;
+}
+
+/** 첨부는 메시지를 보낸 사람(지시자) 또는 관리자만 그 메시지에 붙일 수 있습니다. */
+function verifyUploadTarget_(me, taskId, messageId, excludeUploadId) {
+  var task = getTaskRow_(taskId);
+  if (!task) throw appError_('업무를 찾을 수 없습니다.', 'NOT_FOUND');
+  if (!canAccessTask_(me, task, targetsOf_(task.id))) throw appError_('이 업무에 접근할 권한이 없습니다.', 'FORBIDDEN');
+  if (isY_(task.archived)) throw appError_('보관된 업무에는 파일을 첨부할 수 없습니다.', 'BAD_REQUEST');
+  var msg = messageOfTask_(task.id, messageId);
+  if (!msg) throw appError_('첨부할 메시지를 찾을 수 없습니다.', 'NOT_FOUND');
+  if (String(msg.senderId) !== String(me.id) && !isAdmin_(me)) throw appError_('내가 보낸 메시지에만 파일을 첨부할 수 있습니다.', 'FORBIDDEN');
+  messageAttachmentCapacity_(msg.id, 1, excludeUploadId);
+  return { task: task, message: msg };
+}
+
+function messageAttachmentCapacity_(messageId, adding, excludeUploadId) {
+  var files = readTable_('FILES').filter(function (f) { return String(f.messageId) === String(messageId); }).length;
+  var pending = readTable_('UPLOADS').filter(function (u) {
+    return String(u.messageId) === String(messageId) && u.status === UPLOAD.PENDING && String(u.id) !== String(excludeUploadId || '');
+  }).length;
+  if (files + pending + adding > APP.MAX_FILES_PER_MESSAGE) {
+    throw appError_('한 번에 첨부할 수 있는 파일은 최대 ' + APP.MAX_FILES_PER_MESSAGE + '개입니다.', 'BAD_REQUEST');
+  }
+  return true;
+}
+
+function findUploadRow_(uploadId) {
+  var rows = readTable_('UPLOADS');
+  for (var i = 0; i < rows.length; i++) if (String(rows[i].id) === String(uploadId)) return rows[i];
+  return null;
+}
+
+function findFileRowByDriveId_(driveId) {
+  if (!driveId) return null;
+  var rows = readTable_('FILES');
+  for (var i = 0; i < rows.length; i++) if (String(rows[i].driveId) === String(driveId)) return rows[i];
+  return null;
+}
+
+/** 소용량(10MB 이하) 파일 하나를 Apps Script 경유로 저장합니다. 요청당 파일 1개(JSON 50MB 한도 회피). */
+function apiUploadSimple_(me, req) {
+  requireWorkHoursFor_(me);
+  var ctx = verifyUploadTarget_(me, req.taskId, req.messageId, '');
+  var file = req.file || {};
+  var name = safeFileName_(file.name || '첨부파일');
+  var mime = cleanText_(file.mime || 'application/octet-stream', 100) || 'application/octet-stream';
+  var b64 = String(file.data || '').replace(/^data:[^,]*,/, '');
+  if (!b64) throw appError_('첨부파일 내용이 비어 있습니다: ' + name, 'BAD_REQUEST');
+  var bytes = CRYPTO.b64Decode(b64);
+  if (!bytes.length) throw appError_('첨부파일 내용이 비어 있습니다: ' + name, 'BAD_REQUEST');
+  if (bytes.length > APP.SMALL_FILE_MB * 1024 * 1024) throw appError_(APP.SMALL_FILE_MB + 'MB를 넘는 파일은 공유드라이브 직접 업로드(upload.session)로 보내 주세요: ' + name, 'TOO_LARGE');
+  var row = uploadAttachment_(ctx.task, ctx.message.id, me.id, { name: name, mime: mime, data: file.data });
+  return { attachment: publicAttachment_(row) };
+}
+
+/** 대용량(10MB 초과 ~ 1GB) 파일 전용 Resumable Upload 세션을 만들어 돌려줍니다. */
+function apiUploadSession_(me, req) {
+  requireWorkHoursFor_(me);
+  var ctx = verifyUploadTarget_(me, req.taskId, req.messageId, '');
+  var task = ctx.task;
+  var msg = ctx.message;
+  var rawName = safeFileName_(req.name || '첨부파일');
+  var mime = cleanText_(req.mime || 'application/octet-stream', 100) || 'application/octet-stream';
+  var size = Number(req.size);
+  if (!isFinite(size) || Math.floor(size) !== size || size <= 0) throw appError_('파일 크기가 올바르지 않습니다.', 'BAD_REQUEST');
+  var maxBytes = APP.MAX_FILE_MB * 1024 * 1024;
+  var threshold = APP.DIRECT_THRESHOLD_MB * 1024 * 1024;
+  if (size > maxBytes) throw appError_('파일이 너무 큽니다(최대 ' + APP.MAX_FILE_MB + 'MB): ' + rawName, 'TOO_LARGE');
+  if (size <= threshold) throw appError_(APP.DIRECT_THRESHOLD_MB + 'MB 이하 파일은 일반 업로드(upload.simple)로 보내 주세요.', 'BAD_REQUEST');
+  var tf = ensureTaskFolder_(task);
+  var finalName = uniqueNameInMessage_(tf.folder, rawName, msg.id);
+  var uploadId = newId_('up', 6);
+  var sessionUri = createResumableSession_({ name: finalName, mime: mime, size: size, folderId: tf.folder.getId(), uploadId: uploadId });
+  appendRow_('UPLOADS', {
+    id: uploadId, memberId: me.id, taskId: task.id, messageId: msg.id, name: finalName, mime: mime, size: size,
+    folderId: tf.folder.getId(), drivePath: tf.path + '/' + finalName, sessionUri: sessionUri, status: UPLOAD.PENDING,
+    fileId: '', createdAt: nowIso_(), completedAt: ''
+  });
+  return { uploadId: uploadId, uploadUrl: sessionUri, chunkSize: APP.DIRECT_CHUNK_SIZE, name: finalName, mime: mime, size: size, mode: 'direct' };
+}
+
+/** 브라우저가 드라이브에 직접 올린 파일을 확인(폴더·세션·크기)한 뒤 첨부 메타로 연결합니다. */
+function apiUploadComplete_(me, req) {
+  requireWorkHoursFor_(me);
+  var uploadId = cleanText_(req.uploadId, 60);
+  var up = findUploadRow_(uploadId);
+  if (!up) throw appError_('업로드 세션을 찾을 수 없습니다.', 'NOT_FOUND');
+  if (String(up.memberId) !== String(me.id)) throw appError_('이 업로드 세션을 마칠 권한이 없습니다.', 'FORBIDDEN');
+  if (up.status === UPLOAD.DONE) {
+    var prev = findFileRowByDriveId_(up.fileId);
+    if (prev) return { attachment: publicAttachment_(prev), duplicate: true };
+  }
+  if (up.status !== UPLOAD.PENDING) throw appError_('이미 끝난 업로드 세션입니다.', 'BAD_REQUEST');
+  var ctx = verifyUploadTarget_(me, up.taskId, up.messageId, up.id);
+  var task = ctx.task;
+  var fileId = cleanText_(req.fileId, 200);
+  if (!/^[A-Za-z0-9_-]{10,}$/.test(fileId)) throw appError_('드라이브 파일 ID가 올바르지 않습니다.', 'BAD_REQUEST');
+  // 이 업무 폴더가 지금도 「업무지시_자료」 아래(공유드라이브)에 있는지 다시 확인한다.
+  var tf = ensureTaskFolder_(task);
+  if (String(tf.folder.getId()) !== String(up.folderId)) throw appError_('업무 자료 폴더가 바뀌어 업로드를 연결할 수 없습니다. 다시 올려 주세요.', 'DRIVE');
+  var meta = driveFileMeta_(fileId);
+  var parents = Array.isArray(meta.parents) ? meta.parents : [];
+  if (meta.trashed === true) throw appError_('업로드한 파일이 휴지통에 있어 연결할 수 없습니다.', 'DRIVE');
+  if (parents.indexOf(String(up.folderId)) < 0) throw appError_('업로드한 파일이 업무지시_자료 폴더 안에 있지 않아 연결하지 않았습니다.', 'FORBIDDEN');
+  var props = meta.appProperties || {};
+  if (String(props.wtupload || '') !== String(up.id)) throw appError_('업로드 세션과 파일이 일치하지 않아 연결하지 않았습니다.', 'FORBIDDEN');
+  var actualSize = Number(meta.size || 0);
+  if (actualSize !== Number(up.size)) throw appError_('파일 크기가 달라 연결하지 않았습니다. (' + actualSize + ' / ' + up.size + ')', 'BAD_REQUEST');
+  var row = {
+    id: newId_('att', 5), taskId: up.taskId, messageId: up.messageId, name: up.name, mime: up.mime, size: actualSize,
+    driveId: fileId, drivePath: up.drivePath, uploaderId: me.id, createdAt: nowIso_()
+  };
+  appendRow_('FILES', row);
+  updateRow_('UPLOADS', up._row, { status: UPLOAD.DONE, fileId: fileId, completedAt: nowIso_() });
+  return { attachment: publicAttachment_(row) };
 }
 
 /* =====================================================================
@@ -1483,9 +1711,19 @@ function validateAttachments_(list) {
     var b64 = String(f.data || '').replace(/^data:[^,]*,/, '');
     if (!b64) throw appError_('첨부파일 내용이 비어 있습니다.', 'BAD_REQUEST');
     var size = CRYPTO.b64Decode(b64).length;
-    if (size > APP.MAX_FILE_MB * 1024 * 1024) throw appError_('파일이 너무 큽니다(최대 ' + APP.MAX_FILE_MB + 'MB): ' + (f.name || '파일'), 'TOO_LARGE');
+    if (size > APP.SMALL_FILE_MB * 1024 * 1024) throw appError_('Apps Script 경유 첨부는 파일당 최대 ' + APP.SMALL_FILE_MB + 'MB입니다. 그보다 큰 파일은 공유드라이브 직접 업로드로 보내 주세요: ' + (f.name || '파일'), 'TOO_LARGE');
   }
   return list;
+}
+
+/** task.create·task.comment 에서 나중에 파일을 하나씩 올릴 때의 개수(attachmentCount)를 검사한다. */
+function parseAttachmentCount_(value) {
+  if (value === undefined || value === null || value === '') return 0;
+  var n = Number(value);
+  if (!isFinite(n) || n < 0) throw appError_('첨부 개수가 올바르지 않습니다.', 'BAD_REQUEST');
+  n = Math.floor(n);
+  if (n > APP.MAX_FILES_PER_MESSAGE) throw appError_('한 번에 첨부할 수 있는 파일은 최대 ' + APP.MAX_FILES_PER_MESSAGE + '개입니다.', 'BAD_REQUEST');
+  return n;
 }
 
 function publicSettings_() {
@@ -1499,6 +1737,9 @@ function publicSettings_() {
     pushConfigured: pushConfigured_(),
     pushRelay: !!getProp_('WT_PUSH_RELAY_URL'),
     maxFileMB: APP.MAX_FILE_MB,
+    maxFiles: APP.MAX_FILES_PER_MESSAGE,
+    directThresholdMB: APP.DIRECT_THRESHOLD_MB,
+    chunkSizeBytes: APP.DIRECT_CHUNK_SIZE,
     publicUrl: APP.PUBLIC_URL,
     workHoursLabel: workHoursLabel_()
   };
@@ -1573,9 +1814,12 @@ function apiTaskCreate_(me, req) {
   requireWorkHoursFor_(me);
   var title = cleanText_(req.title, APP.MAX_TITLE);
   var content = cleanText_(req.content, APP.MAX_BODY);
-  var attachments = Array.isArray(req.attachments) ? req.attachments.slice(0, APP.MAX_FILES_PER_MESSAGE) : [];
+  var attachments = Array.isArray(req.attachments) ? req.attachments : [];
+  if (attachments.length > APP.MAX_FILES_PER_MESSAGE) throw appError_('한 번에 첨부할 수 있는 파일은 최대 ' + APP.MAX_FILES_PER_MESSAGE + '개입니다.', 'BAD_REQUEST');
+  var attachmentCount = parseAttachmentCount_(req.attachmentCount);
+  if (attachments.length + attachmentCount > APP.MAX_FILES_PER_MESSAGE) throw appError_('한 번에 첨부할 수 있는 파일은 최대 ' + APP.MAX_FILES_PER_MESSAGE + '개입니다.', 'BAD_REQUEST');
   if (!title) throw appError_('업무 제목을 입력하세요.', 'BAD_REQUEST');
-  if (!content && !attachments.length) throw appError_('지시 내용을 입력하세요.', 'BAD_REQUEST');
+  if (!content && !attachments.length && !attachmentCount) throw appError_('지시 내용을 입력하세요.', 'BAD_REQUEST');
   validateAttachments_(attachments);
   var targetIds = uniqueArr_(req.targetIds);
   if (!targetIds.length) throw appError_('업무를 받을 교역자·직원을 한 명 이상 선택하세요.', 'BAD_REQUEST');
@@ -1603,7 +1847,7 @@ function apiTaskCreate_(me, req) {
   var uploaded = [];
   for (var i = 0; i < attachments.length; i++) uploaded.push(uploadAttachment_(task, msgId, me.id, attachments[i]));
   notifyMembers_(targetIds, { type: 'task', taskId: task.id, title: '📌 새 업무: ' + title, body: me.name + ' 님이 업무를 지시했습니다.', actorId: me.id });
-  return { taskId: task.id, attachments: uploaded.length, category: category, categoryLabel: groupLabel_(category) };
+  return { taskId: task.id, messageId: msgId, attachments: uploaded.length, attachmentPending: attachmentCount, category: category, categoryLabel: groupLabel_(category) };
 }
 
 function apiTaskGet_(me, req) {
@@ -1641,7 +1885,7 @@ function apiTaskGet_(me, req) {
     return {
       id: m.id, seq: Number(m.seq), senderId: m.senderId, senderName: m.kind === 'system' ? '' : nameOf_(memberMap, m.senderId),
       kind: m.kind, body: m.body, createdAt: m.createdAt,
-      attachments: (filesByMsg[m.id] || []).map(function (f) { return { id: f.id, name: f.name, mime: f.mime, size: Number(f.size || 0) }; })
+      attachments: (filesByMsg[m.id] || []).map(publicAttachment_)
     };
   });
   var targetList = targets.map(function (t) {
@@ -1667,8 +1911,11 @@ function apiTaskComment_(me, req) {
   if (!canAccessTask_(me, task, targets)) throw appError_('이 업무에 접근할 권한이 없습니다.', 'FORBIDDEN');
   if (isY_(task.archived)) throw appError_('보관된 업무에는 메시지를 보낼 수 없습니다.', 'BAD_REQUEST');
   var body = cleanText_(req.body, APP.MAX_BODY);
-  var attachments = Array.isArray(req.attachments) ? req.attachments.slice(0, APP.MAX_FILES_PER_MESSAGE) : [];
-  if (!body && !attachments.length) throw appError_('메시지 내용을 입력하세요.', 'BAD_REQUEST');
+  var attachments = Array.isArray(req.attachments) ? req.attachments : [];
+  if (attachments.length > APP.MAX_FILES_PER_MESSAGE) throw appError_('한 번에 첨부할 수 있는 파일은 최대 ' + APP.MAX_FILES_PER_MESSAGE + '개입니다.', 'BAD_REQUEST');
+  var attachmentCount = parseAttachmentCount_(req.attachmentCount);
+  if (attachments.length + attachmentCount > APP.MAX_FILES_PER_MESSAGE) throw appError_('한 번에 첨부할 수 있는 파일은 최대 ' + APP.MAX_FILES_PER_MESSAGE + '개입니다.', 'BAD_REQUEST');
+  if (!body && !attachments.length && !attachmentCount) throw appError_('메시지 내용을 입력하세요.', 'BAD_REQUEST');
   validateAttachments_(attachments);
   var msgs = messagesOf_(task.id);
   var seq = msgs.length ? Number(msgs[msgs.length - 1].seq) + 1 : 1;
@@ -1685,10 +1932,10 @@ function apiTaskComment_(me, req) {
   var preview = body ? (body.length > 60 ? body.slice(0, 60) + '…' : body) : '📎 ' + (uploaded[0] ? uploaded[0].name : '파일');
   notifyMembers_(recipients, { type: 'comment', taskId: task.id, title: me.name + ' · ' + task.title, body: preview, actorId: me.id });
   return {
-    seq: seq,
+    seq: seq, messageId: msgId, attachmentPending: attachmentCount,
     message: {
       id: msgId, seq: seq, senderId: me.id, senderName: me.name, kind: 'comment', body: body, createdAt: nowIso,
-      attachments: uploaded.map(function (f) { return { id: f.id, name: f.name, mime: f.mime, size: Number(f.size || 0) }; })
+      attachments: uploaded.map(publicAttachment_)
     }
   };
 }
@@ -1783,6 +2030,7 @@ function apiTaskDelete_(me, req) {
   deleteRowsWhere_('TARGETS', function (r) { return String(r.taskId) === tid; });
   deleteRowsWhere_('READS', function (r) { return String(r.taskId) === tid; });
   deleteRowsWhere_('NOTIFS', function (r) { return String(r.taskId) === tid; });
+  deleteRowsWhere_('UPLOADS', function (r) { return String(r.taskId) === tid; });
   deleteRowsWhere_('TASKS', function (r) { return String(r.id) === tid; });
   return { deleted: true };
 }
@@ -1974,6 +2222,11 @@ function apiFileGet_(me, req) {
   var task = getTaskRow_(f.taskId);
   if (!task) throw appError_('업무를 찾을 수 없습니다.', 'NOT_FOUND');
   if (!canAccessTask_(me, task, targetsOf_(task.id))) throw appError_('이 파일에 접근할 권한이 없습니다.', 'FORBIDDEN');
+  if (Number(f.size || 0) > APP.DIRECT_THRESHOLD_MB * 1024 * 1024) {
+    var tooBig = appError_('이 파일은 ' + APP.DIRECT_THRESHOLD_MB + 'MB를 넘어 앱에서 바로 내려받을 수 없습니다. Google 드라이브에서 열어 주세요.', 'TOO_LARGE');
+    tooBig.info = { driveUrl: driveViewUrl_(f.driveId), name: f.name, size: Number(f.size || 0) };
+    throw tooBig;
+  }
   var bytes = DriveApp.getFileById(f.driveId).getBlob().getBytes();
   return { id: f.id, name: f.name, mime: f.mime, size: bytes.length, data: CRYPTO.b64Encode(bytes) };
 }
@@ -2006,6 +2259,9 @@ var API_ACTIONS = {
   'push.test': { write: true, fn: apiPushTest_ },
   'settings.update': { write: true, fn: apiSettingsUpdate_ },
   'file.get': { write: false, fn: apiFileGet_ },
+  'upload.simple': { write: true, fn: apiUploadSimple_ },
+  'upload.session': { write: true, fn: apiUploadSession_ },
+  'upload.complete': { write: true, fn: apiUploadComplete_ },
   'notif.readAll': { write: true, fn: apiNotifReadAll_ }
 };
 

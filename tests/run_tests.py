@@ -12,6 +12,7 @@ import hmac as hmac_mod
 import json
 import os
 import pathlib
+import re
 import sys
 import time
 import uuid
@@ -179,10 +180,86 @@ class PushService:
             return {'code': 400, 'text': rec['error']}
 
 
+class DriveMock:
+    """Google Drive API v3 모의 서버 — 대용량 직접(Resumable) 업로드 세션 생성과 파일 메타 조회.
+    브라우저가 세션 URL로 청크를 PUT 하는 부분은 simulate_put() 으로 흉내 낸다."""
+
+    def __init__(self):
+        self.sessions = {}
+        self.files = {}
+        self.requests = []
+        self.seq = 0
+        self.env = None
+
+    def handle(self, url: str, params: dict):
+        rec = {'url': url, 'params': params, 'ok': False}
+        self.requests.append(rec)
+        headers = {str(k).lower(): v for k, v in (params.get('headers') or {}).items()}
+        if url.startswith('https://www.googleapis.com/upload/drive/v3/files'):
+            if not str(headers.get('authorization', '')).startswith('Bearer mock-oauth-token'):
+                rec['error'] = 'no bearer'
+                return {'code': 401, 'text': '{"error":{"code":401}}', 'headers': {}}
+            if str(params.get('method', 'get')).lower() != 'post':
+                return {'code': 405, 'text': 'method', 'headers': {}}
+            body = json.loads(params.get('payload') or '{}')
+            self.seq += 1
+            sid = f'sess{self.seq}'
+            sess = {
+                'id': sid, 'name': body.get('name'), 'parents': body.get('parents') or [],
+                'appProperties': body.get('appProperties') or {},
+                'mime': headers.get('x-upload-content-type'), 'size': int(headers.get('x-upload-content-length') or 0),
+                'origin': headers.get('origin'), 'fileId': '', 'received': 0, 'done': False,
+            }
+            self.sessions[sid] = sess
+            rec['ok'] = True
+            rec['session'] = sess
+            rec['query'] = url
+            return {'code': 200, 'text': '', 'headers': {
+                'Location': f'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&upload_id={sid}',
+                'X-GUploader-UploadID': sid,
+            }}
+        m = re.match(r'https://www\.googleapis\.com/drive/v3/files/([^?]+)\?', url)
+        if m:
+            fid = m.group(1)
+            rec['fileId'] = fid
+            rec['query'] = url
+            item = self.files.get(fid)
+            if not item:
+                return {'code': 404, 'text': '{"error":{"code":404,"message":"File not found"}}', 'headers': {}}
+            meta = {
+                'id': fid, 'name': item['name'], 'size': str(item.get('size', 0)), 'mimeType': item.get('mime', ''),
+                'parents': item.get('parents', []), 'trashed': bool(item.get('trashed')),
+                'appProperties': item.get('appProperties', {}),
+                'webViewLink': 'https://drive.google.com/file/d/' + fid + '/view',
+            }
+            rec['ok'] = True
+            return {'code': 200, 'text': json.dumps(meta), 'headers': {}}
+        return {'code': 400, 'text': 'unexpected drive api url ' + url, 'headers': {}}
+
+    def simulate_put(self, session_id: str, file_id: str = '', parent: str = None, app_props: dict = None,
+                     size: int = None, name: str = None, trashed: bool = False):
+        """브라우저가 세션 URL에 모든 청크를 PUT 해 Google Drive에 파일이 만들어진 상태를 만든다."""
+        s = self.sessions[session_id]
+        fid = file_id or f'drvFileId{len(self.files) + 1:012d}'
+        par = parent if parent is not None else s['parents'][0]
+        props = app_props if app_props is not None else s['appProperties']
+        sz = size if size is not None else s['size']
+        nm = name or s['name']
+        self.files[fid] = {'name': nm, 'size': sz, 'mime': s['mime'] or 'application/octet-stream', 'parents': [par], 'trashed': trashed, 'appProperties': props}
+        if self.env is not None:
+            self.env.ctx.eval('__env.items[%s] = {kind:"file", id:%s, name:%s, parentId:%s, trashed:%s, bytes:[], mime:%s};' % (
+                json.dumps(fid), json.dumps(fid), json.dumps(nm), json.dumps(par), 'true' if trashed else 'false', json.dumps(s['mime'] or '')))
+        s['fileId'] = fid
+        s['done'] = True
+        return fid
+
+
 class Env:
     def __init__(self):
         self.ctx = quickjs.Context()
         self.push = PushService()
+        self.drive = DriveMock()
+        self.drive.env = self
         self.ctx.add_callable('__pyUuid', lambda: str(uuid.uuid4()))
         self.ctx.add_callable('__pyFetch', self._py_fetch)
         self.ctx.eval(MOCK)
@@ -190,6 +267,8 @@ class Env:
 
     def _py_fetch(self, url, params_json):
         params = json.loads(params_json)
+        if url.startswith('https://www.googleapis.com/'):
+            return json.dumps(self.drive.handle(url, params))
         res = self.push.handle(url, params)
         return json.dumps(res)
 

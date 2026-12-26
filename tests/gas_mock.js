@@ -8,7 +8,8 @@ var __env = {
   triggers: [],
   logs: [],
   emails: ['iseongsan@i-seongsan.or.kr'],
-  nowOffsetMs: 0
+  nowOffsetMs: 0,
+  oauthSeq: 1
 };
 
 function __resetEnv() {
@@ -232,6 +233,7 @@ var ContentService = {
   }
 };
 var ScriptApp = {
+  getOAuthToken: function () { return 'mock-oauth-token-' + __env.oauthSeq; },
   getProjectTriggers: function () { return __env.triggers.slice(); },
   deleteTrigger: function (t) { var i = __env.triggers.indexOf(t); if (i >= 0) __env.triggers.splice(i, 1); },
   newTrigger: function (handler) {
@@ -255,7 +257,9 @@ var UrlFetchApp = {
     return {
       getResponseCode: function () { return res.code; },
       getContentText: function () { return res.text === undefined ? '' : res.text; },
-      getContent: function () { return res.text || ''; }
+      getContent: function () { return res.text || ''; },
+      getAllHeaders: function () { return res.headers || {}; },
+      getHeaders: function () { return res.headers || {}; }
     };
   }
 };
