@@ -1,14 +1,16 @@
 /**
  * 교회 업무지시 API — Apps Script 백엔드 (단일 파일, V8)
  *
- * 인천성산교회 교역자용 「업무지시 메신저(PWA)」 백엔드입니다.
+ * 인천성산교회 교역자·직원용 「업무지시 메신저(PWA)」 백엔드입니다.
  *  · 새 스프레드시트 DB + 교회 공유드라이브 「업무지시_자료」 폴더 사용 (기존 행정 도우미와 완전 분리)
- *  · 교역자별 개인 토큰(초대 링크) 인증
+ *  · 직군: 교역자(pastor) · 사무직원(office) · 관리직원(facility). 업무 분류: 교역자·사무직원·관리직원·공통(common)
+ *    - 기존 교역자 시트의 group 값이 비어 있으면 교역자(pastor)로 자동 호환, 기존 업무의 category 가 비어 있으면 공통(common)
+ *  · 교역자·직원별 개인 토큰(초대 링크) 인증
  *  · 업무/대상자/메시지/첨부파일/읽음/알림/푸시구독 시트
  *  · Web Push(VAPID + RFC 8291 aes128gcm)를 순수 자바스크립트(BigInt)로 직접 암호화해 전송
  *  · 방해금지 시간(야간·예배 시간)에는 알림을 대기시켰다가 시간이 지나면 자동 발송(5분 트리거)
  *  · 업무 시간(Asia/Seoul): 화~토 09:30~18:00 · 주일 08:00~20:00 (월요일 휴무)
- *    - 일반 교역자(non-admin)는 업무 시간에만 업무를 보고, 비업무 시간에는 알림도 대기시켰다가 업무 시간에 발송
+ *    - 일반 교역자·직원(non-admin)은 업무 시간에만 업무를 보고, 비업무 시간에는 알림도 대기시켰다가 업무 시간에 발송
  *    - 관리자(isAdmin: 'Y' — 복수 관리자 지원)는 업무 시간과 무관하게 항상 사용
  *
  * 공개 저장소에 비밀값(토큰·시트 ID)을 두지 않습니다. 모든 설정은 ScriptProperties 에 저장됩니다.
@@ -17,7 +19,7 @@
 var APP = {
   NAME: '인천성산교회 업무지시',
   CODE: 'church-task-talk',
-  VERSION: '1.1.0',
+  VERSION: '1.2.0',
   TIME_ZONE: 'Asia/Seoul',
   PUBLIC_URL: 'https://iseongsan-web.github.io/church-task-talk/',
   WORK_HOURS_LABEL: '화~토 09:30~18:00 · 주일 08:00~20:00 (월요일 휴무)',
@@ -28,8 +30,8 @@ var APP = {
 };
 
 var SHEETS = {
-  MEMBERS: { name: '교역자', cols: ['id', 'token', 'name', 'role', 'isAdmin', 'active', 'createdAt', 'lastAccessAt', 'notifyJson'] },
-  TASKS: { name: '업무', cols: ['id', 'title', 'content', 'createdBy', 'createdAt', 'updatedAt', 'dueDate', 'archived', 'archivedAt'] },
+  MEMBERS: { name: '교역자', cols: ['id', 'token', 'name', 'role', 'isAdmin', 'active', 'createdAt', 'lastAccessAt', 'notifyJson', 'group'] },
+  TASKS: { name: '업무', cols: ['id', 'title', 'content', 'createdBy', 'createdAt', 'updatedAt', 'dueDate', 'archived', 'archivedAt', 'category'] },
   TARGETS: { name: '대상자', cols: ['id', 'taskId', 'memberId', 'status', 'assignedAt', 'readAt', 'startedAt', 'doneAt'] },
   MESSAGES: { name: '메시지', cols: ['id', 'taskId', 'seq', 'senderId', 'kind', 'body', 'createdAt'] },
   FILES: { name: '첨부파일', cols: ['id', 'taskId', 'messageId', 'name', 'mime', 'size', 'driveId', 'drivePath', 'uploaderId', 'createdAt'] },
@@ -41,6 +43,52 @@ var SHEETS = {
 
 var STATUS = { UNREAD: '미확인', READ: '확인', DOING: '진행중', DONE: '완료' };
 var PENDING_STATUS = 'pending';
+
+/* 직군(group)과 업무 분류(category). 기존 데이터 호환을 위해 빈 값은 기본값으로 읽습니다. */
+var GROUPS = { PASTOR: 'pastor', OFFICE: 'office', FACILITY: 'facility', COMMON: 'common' };
+var MEMBER_GROUPS = [GROUPS.PASTOR, GROUPS.OFFICE, GROUPS.FACILITY];
+var TASK_CATEGORIES = [GROUPS.PASTOR, GROUPS.OFFICE, GROUPS.FACILITY, GROUPS.COMMON];
+var GROUP_LABELS = { pastor: '교역자', office: '사무직원', facility: '관리직원', common: '공통' };
+
+function parseGroupCode_(value) {
+  var s = String(value == null ? '' : value).trim();
+  if (!s) return '';
+  var low = s.toLowerCase();
+  var map = {
+    'pastor': 'pastor', '교역자': 'pastor',
+    'office': 'office', '사무직원': 'office',
+    'facility': 'facility', '관리직원': 'facility',
+    'common': 'common', '공통': 'common', '전체': 'common'
+  };
+  if (map[low]) return map[low];
+  if (map[s]) return map[s];
+  return '';
+}
+
+/** 교역자·직원의 직군. 값이 비어 있거나(기존 교역자) 알 수 없으면 교역자로 봅니다. */
+function memberGroup_(m) {
+  var g = parseGroupCode_(m && m.group);
+  return (g === GROUPS.OFFICE || g === GROUPS.FACILITY) ? g : GROUPS.PASTOR;
+}
+
+/** 업무 분류. 값이 비어 있으면(기존 업무) 공통으로 봅니다. */
+function taskCategory_(t) {
+  var c = parseGroupCode_(t && t.category);
+  return (c === GROUPS.PASTOR || c === GROUPS.OFFICE || c === GROUPS.FACILITY) ? c : GROUPS.COMMON;
+}
+
+function groupLabel_(code) { return GROUP_LABELS[code] || ''; }
+
+/** 대상자들의 직군을 보고 업무 분류를 정합니다(한 직군이면 그 직군, 섞이면 공통). */
+function deriveCategoryFromTargets_(targetIds) {
+  var seen = {};
+  for (var i = 0; i < targetIds.length; i++) {
+    var m = getMemberById_(targetIds[i]);
+    if (m) seen[memberGroup_(m)] = true;
+  }
+  var keys = Object.keys(seen);
+  return keys.length === 1 ? keys[0] : GROUPS.COMMON;
+}
 var MAX_NOTIF_ROWS = 800;
 
 /* =====================================================================
@@ -619,10 +667,23 @@ function ss_() {
 
 function invalidate_(key) { delete _tableCache[key]; }
 
+/** 새로 추가된 열(group·category 등)이 기존 시트에 없으면 머리글만 덧붙입니다. 기존 행·값은 건드리지 않습니다. */
+function ensureSheetColumns_(sh, def) {
+  if (!sh) return;
+  var lastCol = 0;
+  try { lastCol = sh.getLastColumn(); } catch (e) { lastCol = def.cols.length; }
+  if (lastCol >= def.cols.length) return;
+  var header = lastCol > 0 ? sh.getRange(1, 1, 1, lastCol).getValues()[0] : [];
+  for (var c = 0; c < def.cols.length; c++) {
+    if (String(header[c] || '').trim() !== def.cols[c]) sh.getRange(1, c + 1).setValue(def.cols[c]);
+  }
+}
+
 function readTable_(key) {
   if (_tableCache[key]) return _tableCache[key];
   var def = SHEETS[key];
   var sh = ss_().getSheetByName(def.name);
+  ensureSheetColumns_(sh, def);
   var rows = [];
   if (sh && sh.getLastRow() >= 2) {
     var values = sh.getRange(2, 1, sh.getLastRow() - 1, def.cols.length).getValues();
@@ -647,6 +708,7 @@ function readTable_(key) {
 function appendRow_(key, obj) {
   var def = SHEETS[key];
   var sh = ss_().getSheetByName(def.name);
+  ensureSheetColumns_(sh, def);
   var row = def.cols.map(function (c) {
     var v = obj[c];
     return (v === undefined || v === null) ? '' : v;
@@ -660,6 +722,7 @@ function appendRow_(key, obj) {
 function updateRow_(key, rowIndex, patch) {
   var def = SHEETS[key];
   var sh = ss_().getSheetByName(def.name);
+  ensureSheetColumns_(sh, def);
   var current = sh.getRange(rowIndex, 1, 1, def.cols.length).getValues()[0];
   var merged = [];
   for (var c = 0; c < def.cols.length; c++) {
@@ -797,7 +860,7 @@ function isActive_(m) { return !!m && isY_(m.active); }
 
 function requireMember_(token) {
   token = String(token || '').trim();
-  if (!token) throw appError_('로그인이 필요합니다. 교역자 초대 링크로 다시 접속해 주세요.', 'AUTH');
+  if (!token) throw appError_('로그인이 필요합니다. 교역자·직원 초대 링크로 다시 접속해 주세요.', 'AUTH');
   var members = readTable_('MEMBERS');
   for (var i = 0; i < members.length; i++) {
     if (String(members[i].token) === token) {
@@ -814,7 +877,8 @@ function requireAdmin_(m) {
 }
 
 function publicMember_(m, includeToken) {
-  var o = { id: m.id, name: m.name, role: m.role, isAdmin: isY_(m.isAdmin), active: isY_(m.active), createdAt: m.createdAt, lastAccessAt: m.lastAccessAt };
+  var g = memberGroup_(m);
+  var o = { id: m.id, name: m.name, role: m.role, group: g, groupLabel: groupLabel_(g), isAdmin: isY_(m.isAdmin), active: isY_(m.active), createdAt: m.createdAt, lastAccessAt: m.lastAccessAt };
   if (includeToken) o.token = m.token;
   return o;
 }
@@ -907,8 +971,10 @@ function buildTaskSummary_(me, task, ctx) {
     if (counts[t.status] === undefined) counts[t.status] = 0;
     counts[t.status]++;
     if (String(t.memberId) === String(me.id)) myTarget = t;
+    var tm = memberMap[t.memberId] || {};
+    var tg = memberGroup_(tm);
     targetList.push({
-      memberId: t.memberId, name: nameOf_(memberMap, t.memberId), role: (memberMap[t.memberId] || {}).role || '',
+      memberId: t.memberId, name: nameOf_(memberMap, t.memberId), role: tm.role || '', group: tg, groupLabel: groupLabel_(tg),
       status: t.status, assignedAt: t.assignedAt, readAt: t.readAt, startedAt: t.startedAt, doneAt: t.doneAt
     });
   }
@@ -922,8 +988,10 @@ function buildTaskSummary_(me, task, ctx) {
       preview: preview, kind: last.kind, createdAt: last.createdAt, hasAttachments: !!ctx.fileMsgIds[last.id]
     };
   }
+  var category = taskCategory_(task);
   return {
     id: task.id, title: task.title, createdBy: task.createdBy, createdByName: nameOf_(memberMap, task.createdBy),
+    category: category, categoryLabel: groupLabel_(category),
     createdAt: task.createdAt, updatedAt: task.updatedAt, dueDate: normDate_(task.dueDate),
     archived: isY_(task.archived), archivedAt: task.archivedAt || '',
     targetCount: targets.length, targets: targetList, statusCounts: counts,
@@ -1510,11 +1578,14 @@ function apiTaskCreate_(me, req) {
   if (!content && !attachments.length) throw appError_('지시 내용을 입력하세요.', 'BAD_REQUEST');
   validateAttachments_(attachments);
   var targetIds = uniqueArr_(req.targetIds);
-  if (!targetIds.length) throw appError_('업무를 받을 교역자를 한 명 이상 선택하세요.', 'BAD_REQUEST');
+  if (!targetIds.length) throw appError_('업무를 받을 교역자·직원을 한 명 이상 선택하세요.', 'BAD_REQUEST');
   var memberMap = memberNameMap_();
   targetIds.forEach(function (id) {
-    if (!memberMap[id] || !isActive_(memberMap[id])) throw appError_('대상자에 비활성 교역자가 포함되어 있습니다.', 'BAD_REQUEST');
+    if (!memberMap[id] || !isActive_(memberMap[id])) throw appError_('대상자에 비활성 교역자·직원이 포함되어 있습니다.', 'BAD_REQUEST');
   });
+  // 업무 분류: 요청 값이 올바르면 그대로, 없거나 알 수 없으면 대상자 직군에서 정한다(한 직군 → 그 직군, 섞이면 공통).
+  var category = parseGroupCode_(req.category);
+  if (TASK_CATEGORIES.indexOf(category) < 0) category = deriveCategoryFromTargets_(targetIds);
   var dueDate = cleanText_(req.dueDate, 10);
   if (dueDate && !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) dueDate = '';
   var now = new Date();
@@ -1522,7 +1593,7 @@ function apiTaskCreate_(me, req) {
   var info = kstInfo_(now);
   var stamp = 't' + info.y + pad2_(info.mo) + pad2_(info.d) + '-' + randomHex_(2);
   while (getTaskRow_(stamp)) stamp = 't' + info.y + pad2_(info.mo) + pad2_(info.d) + '-' + randomHex_(2);
-  var task = { id: stamp, title: title, content: content, createdBy: me.id, createdAt: nowIso, updatedAt: nowIso, dueDate: dueDate, archived: 'N', archivedAt: '' };
+  var task = { id: stamp, title: title, content: content, createdBy: me.id, createdAt: nowIso, updatedAt: nowIso, dueDate: dueDate, archived: 'N', archivedAt: '', category: category };
   appendRow_('TASKS', task);
   targetIds.forEach(function (tid) {
     appendRow_('TARGETS', { id: newId_('a', 5), taskId: task.id, memberId: tid, status: STATUS.UNREAD, assignedAt: nowIso, readAt: '', startedAt: '', doneAt: '' });
@@ -1532,7 +1603,7 @@ function apiTaskCreate_(me, req) {
   var uploaded = [];
   for (var i = 0; i < attachments.length; i++) uploaded.push(uploadAttachment_(task, msgId, me.id, attachments[i]));
   notifyMembers_(targetIds, { type: 'task', taskId: task.id, title: '📌 새 업무: ' + title, body: me.name + ' 님이 업무를 지시했습니다.', actorId: me.id });
-  return { taskId: task.id, attachments: uploaded.length };
+  return { taskId: task.id, attachments: uploaded.length, category: category, categoryLabel: groupLabel_(category) };
 }
 
 function apiTaskGet_(me, req) {
@@ -1574,11 +1645,14 @@ function apiTaskGet_(me, req) {
     };
   });
   var targetList = targets.map(function (t) {
-    return { id: t.id, memberId: t.memberId, name: nameOf_(memberMap, t.memberId), role: (memberMap[t.memberId] || {}).role || '', status: t.status, assignedAt: t.assignedAt, readAt: t.readAt || '', startedAt: t.startedAt || '', doneAt: t.doneAt || '' };
+    var tm = memberMap[t.memberId] || {};
+    var tg = memberGroup_(tm);
+    return { id: t.id, memberId: t.memberId, name: nameOf_(memberMap, t.memberId), role: tm.role || '', group: tg, groupLabel: groupLabel_(tg), status: t.status, assignedAt: t.assignedAt, readAt: t.readAt || '', startedAt: t.startedAt || '', doneAt: t.doneAt || '' };
   });
   var author = memberMap[task.createdBy];
+  var category = taskCategory_(task);
   return {
-    task: { id: task.id, title: task.title, content: task.content, createdBy: task.createdBy, createdByName: author ? author.name : '', createdAt: task.createdAt, updatedAt: task.updatedAt, dueDate: normDate_(task.dueDate), archived: isY_(task.archived), lastSeq: maxSeq },
+    task: { id: task.id, title: task.title, content: task.content, createdBy: task.createdBy, createdByName: author ? author.name : '', category: category, categoryLabel: groupLabel_(category), createdAt: task.createdAt, updatedAt: task.updatedAt, dueDate: normDate_(task.dueDate), archived: isY_(task.archived), lastSeq: maxSeq },
     targets: targetList, messages: outMsgs,
     me: { id: me.id, isAdmin: isAdmin_(me), isAuthor: String(task.createdBy) === String(me.id), isTarget: !!meTarget, myStatus: meTarget ? meTarget.status : '', myReadAt: meTarget ? (meTarget.readAt || '') : '' },
     addedSystem: addedSystem, serverTime: nowIso_
@@ -1634,7 +1708,7 @@ function apiTaskStatus_(me, req) {
   if (!target) throw appError_('이 업무의 대상자가 아닙니다.', 'BAD_REQUEST');
   var self = memberId === String(me.id);
   var isAuthor = String(task.createdBy) === String(me.id);
-  if (!self && !isAuthor && !isAdmin_(me)) throw appError_('다른 교역자의 상태는 지시자나 관리자만 바꿀 수 있습니다.', 'FORBIDDEN');
+  if (!self && !isAuthor && !isAdmin_(me)) throw appError_('다른 교역자·직원의 상태는 지시자나 관리자만 바꿀 수 있습니다.', 'FORBIDDEN');
   var from = target.status;
   if (from === status) return { unchanged: true, status: status };
   var nowIso = nowIso_();
@@ -1713,15 +1787,24 @@ function apiTaskDelete_(me, req) {
   return { deleted: true };
 }
 
+function parseMemberGroupInput_(value) {
+  var raw = String(value == null ? '' : value).trim();
+  if (!raw) return GROUPS.PASTOR; // 직군을 보내지 않으면 교역자(기존 호환)
+  var g = parseGroupCode_(raw);
+  if (MEMBER_GROUPS.indexOf(g) < 0) throw appError_('직군은 교역자·사무직원·관리직원 중에서 선택하세요.', 'BAD_REQUEST');
+  return g;
+}
+
 function apiMemberAdd_(me, req) {
   requireAdmin_(me);
   var name = cleanText_(req.name, 20);
   var role = cleanText_(req.role, 20);
   if (!name) throw appError_('이름을 입력하세요.', 'BAD_REQUEST');
+  var group = parseMemberGroupInput_(req.group);
   var nowIso = nowIso_();
   var id;
   do { id = newId_('u', 4); } while (getMemberById_(id));
-  var member = { id: id, token: newToken_(), name: name, role: role, isAdmin: isY_(req.isAdmin) ? 'Y' : 'N', active: 'Y', createdAt: nowIso, lastAccessAt: '', notifyJson: '' };
+  var member = { id: id, token: newToken_(), name: name, role: role, isAdmin: isY_(req.isAdmin) ? 'Y' : 'N', active: 'Y', createdAt: nowIso, lastAccessAt: '', notifyJson: '', group: group };
   appendRow_('MEMBERS', member);
   return { member: publicMember_(member, true) };
 }
@@ -1735,10 +1818,15 @@ function countActiveAdmins_(members, excludeId) {
 function apiMemberUpdate_(me, req) {
   requireAdmin_(me);
   var target = getMemberById_(req.memberId);
-  if (!target) throw appError_('교역자를 찾을 수 없습니다.', 'NOT_FOUND');
+  if (!target) throw appError_('교역자·직원을 찾을 수 없습니다.', 'NOT_FOUND');
   var patch = {};
   if (req.name !== undefined) { var name = cleanText_(req.name, 20); if (!name) throw appError_('이름을 입력하세요.', 'BAD_REQUEST'); patch.name = name; }
   if (req.role !== undefined) patch.role = cleanText_(req.role, 20);
+  if (req.group !== undefined) {
+    var rawGroup = String(req.group == null ? '' : req.group).trim();
+    if (!rawGroup) throw appError_('직군은 교역자·사무직원·관리직원 중에서 선택하세요.', 'BAD_REQUEST');
+    patch.group = parseMemberGroupInput_(rawGroup);
+  }
   if (req.isAdmin !== undefined) patch.isAdmin = isY_(req.isAdmin) ? 'Y' : 'N';
   if (req.active !== undefined) patch.active = isY_(req.active) ? 'Y' : 'N';
   var members = readTable_('MEMBERS');
@@ -1756,7 +1844,7 @@ function apiMemberUpdate_(me, req) {
 function apiMemberReissue_(me, req) {
   requireAdmin_(me);
   var target = getMemberById_(req.memberId);
-  if (!target) throw appError_('교역자를 찾을 수 없습니다.', 'NOT_FOUND');
+  if (!target) throw appError_('교역자·직원을 찾을 수 없습니다.', 'NOT_FOUND');
   var token = newToken_();
   updateRow_('MEMBERS', target._row, { token: token });
   var updated = getMemberById_(target.id);
@@ -1766,7 +1854,7 @@ function apiMemberReissue_(me, req) {
 function apiMemberDelete_(me, req) {
   requireAdmin_(me);
   var target = getMemberById_(req.memberId);
-  if (!target) throw appError_('교역자를 찾을 수 없습니다.', 'NOT_FOUND');
+  if (!target) throw appError_('교역자·직원을 찾을 수 없습니다.', 'NOT_FOUND');
   if (String(target.id) === String(me.id)) throw appError_('자기 자신은 삭제할 수 없습니다.', 'BAD_REQUEST');
   if (isActive_(target)) throw appError_('먼저 비활성화한 뒤 삭제할 수 있습니다.', 'BAD_REQUEST');
   var id = String(target.id);
@@ -2000,7 +2088,7 @@ function firstSetup() {
   var adminName = getProp_('WT_ADMIN_NAME') || '관리자';
   var adminRole = getProp_('WT_ADMIN_ROLE') || '관리자';
   var nowIso = nowIso_();
-  var admin = { id: 'u' + randomHex_(4), token: newToken_(), name: adminName, role: adminRole, isAdmin: 'Y', active: 'Y', createdAt: nowIso, lastAccessAt: '', notifyJson: JSON.stringify(defaultNotify_()) };
+  var admin = { id: 'u' + randomHex_(4), token: newToken_(), name: adminName, role: adminRole, isAdmin: 'Y', active: 'Y', createdAt: nowIso, lastAccessAt: '', notifyJson: JSON.stringify(defaultNotify_()), group: GROUPS.PASTOR };
   appendRow_('MEMBERS', admin);
   var folderInfo = '';
   try { var root = ensureRootFolder_(); folderInfo = root.getName() + ' (' + root.getId() + ')'; } catch (e) { folderInfo = '폴더 연결 보류: ' + e.message; }

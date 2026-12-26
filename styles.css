@@ -388,3 +388,36 @@ button { cursor: pointer; }
 .wh-next { margin-top: 14px; font-size: 13.5px; color: var(--ink-2); }
 .wh-next b { color: var(--ink); font-weight: 800; }
 .wh-note { margin: 18px 0 0; font-size: 12.5px; color: var(--sub-2); line-height: 1.6; }
+
+/* ---------- 직군(교역자 · 사무직원 · 관리직원) 필터 · 분류 ---------- */
+.group-bar { padding-top: 0; padding-bottom: 6px; }
+.gchip {
+  display: inline-flex; align-items: center; gap: 4px; padding: 7px 12px; border-radius: 999px;
+  border: 1.5px solid var(--line); background: #fff; font-size: 13px; font-weight: 700; color: var(--ink-2); white-space: nowrap;
+}
+.gchip .cnt { font-size: 11px; font-weight: 700; opacity: .6; }
+.gchip.active { background: #eef4ff; border-color: #9db8f0; color: #1e4eb5; }
+.gchip.active .cnt { opacity: .75; }
+.pill.gpill { background: #f1f3f6; color: var(--ink-2); }
+.pill.gp-pastor { background: #eef2f8; color: #34507a; }
+.pill.gp-office { background: #eaf7ee; color: #146c33; }
+.pill.gp-facility { background: #fff3e2; color: #8a5a00; }
+.pill.gp-common { background: #f1f3f6; color: var(--ink-2); }
+.target-picks { display: flex; flex-direction: column; gap: 12px; }
+.group-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.group-title { font-size: 12.5px; font-weight: 800; color: var(--ink-2); }
+.group-count { font-size: 11.5px; font-weight: 700; color: var(--sub-2); margin-left: 2px; }
+.gselect {
+  border: 1.5px solid var(--line); background: #fff; border-radius: 999px; padding: 5px 10px;
+  font-size: 11.5px; font-weight: 800; color: var(--ink-2); white-space: nowrap;
+}
+.gselect.on { background: var(--ink); border-color: var(--ink); color: #fff; }
+.cat-row { display: flex; flex-wrap: wrap; gap: 7px; }
+.cat-chip {
+  border: 1.5px solid var(--line); background: #fff; border-radius: 999px; padding: 7px 12px;
+  font-size: 13px; font-weight: 700; color: var(--ink-2);
+}
+.cat-chip.on { background: var(--yellow); border-color: #e3c800; color: var(--ink); }
+.admin-member .row > .select { flex: 0 0 104px; width: 104px; padding-left: 9px; padding-right: 6px; }
+.member-edit-form { margin-top: 10px; padding: 10px; border-radius: 12px; background: #f7f8fa; border: 1px solid var(--line); }
+.member-edit-form .row > .input { flex: 1 1 0; min-width: 0; }

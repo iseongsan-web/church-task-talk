@@ -122,7 +122,7 @@ def main():
         check('관리자 비업무 시간: 상단 안내 배지 표시', padm.is_visible('#workBanner'), padm.inner_text('#workBanner'))
         bt = padm.inner_text('#workBanner') if padm.is_visible('#workBanner') else ''
         check('관리자 배지 문구: 비업무 시간·다음 시작·노출/알림 발송 안내',
-              '현재 교역자 비업무 시간' in bt and '내일(수요일) 09:30' in bt and '저장된 지시는 다음 업무 시간에 노출·알림 발송' in bt, bt)
+              '현재 교역자·직원 비업무 시간' in bt and '내일(수요일) 09:30' in bt and '저장된 지시는 다음 업무 시간에 노출·알림 발송' in bt, bt)
         check('관리자 비업무 시간: ＋ 버튼·탭바 표시', padm.is_visible('#fab') and padm.is_visible('#tabBar'))
         padm.screenshot(path=str(SHOTS / 'workhours-02-admin-offhours.png'))
         # 관리자 새 업무 작성 화면까지 열림

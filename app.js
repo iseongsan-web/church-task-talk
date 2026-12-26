@@ -12,6 +12,17 @@
   var LS_NOTIF_SEEN = 'wt_notif_seen_v1';
   var STATUS = { UNREAD: '미확인', READ: '확인', DOING: '진행중', DONE: '완료' };
   var STATUS_ORDER = ['미확인', '확인', '진행중', '완료'];
+  /* 직군(group): 교역자(pastor) · 사무직원(office) · 관리직원(facility) / 업무 분류(category)는 여기에 공통(common)을 더합니다. */
+  var GROUP_LABELS = { pastor: '교역자', office: '사무직원', facility: '관리직원', common: '공통' };
+  var MEMBER_GROUPS = ['pastor', 'office', 'facility'];
+  var TASK_CATEGORIES = ['pastor', 'office', 'facility', 'common'];
+  var GROUP_FILTERS = [
+    { key: 'all', label: '전체' },
+    { key: 'pastor', label: '교역자' },
+    { key: 'office', label: '사무직원' },
+    { key: 'facility', label: '관리직원' }
+  ];
+  var ROLE_SUGGESTIONS = ['담임목사', '목사', '전도사', '사무직원', '관리직원', '권사', '집사', '간사']; 
   var DAY_NAMES = ['일', '월', '화', '수', '목', '금', '토'];
   var WEEKDAYS = ['일요일', '월요일', '화요일', '수요일', '목요일', '금요일', '토요일'];
   var AVATAR_COLORS = ['#5b8def', '#e6a23c', '#56b883', '#b37feb', '#f56c6c', '#3aa6b9', '#8a7ff0', '#d48a5f', '#6f9c5a', '#c75d9b'];
@@ -20,8 +31,8 @@
     token: '', me: null, members: [], settings: { worshipWindows: [], defaultNotify: {} }, tasks: [], notifications: [], unreadNotif: 0,
     serverTime: '', version: '', cachedAt: 0,
     outsideWorkHours: false, workHoursLabel: '', nextOpenAt: '',
-    view: 'tasks', filter: 'all', targetFilter: '', showArchived: false,
-    memberDetailId: null,
+    view: 'tasks', filter: 'all', groupFilter: 'all', targetFilter: '', showArchived: false,
+    memberDetailId: null, memberEditId: null,
     overlayMode: null, openTaskId: null, taskDetail: null, taskLastSeq: 0, taskReturnTo: null, loadingTask: false,
     compose: null, pendingFiles: [], msgPendingFiles: [], msgDraft: '', fileTarget: '',
     adminView: null, sheetOpen: false, sheetKind: '',
@@ -132,6 +143,24 @@
   function memberById(id) { for (var i = 0; i < state.members.length; i++) if (String(state.members[i].id) === String(id)) return state.members[i]; return null; }
   function memberName(id) { var m = memberById(id); return m ? m.name : '알 수 없음'; }
   function activeMembers() { return state.members.filter(function (m) { return m.active; }); }
+  function memberGroup(m) { var g = m && m.group; return (g === 'office' || g === 'facility') ? g : 'pastor'; }
+  function taskCategory(t) { var c = t && t.category; return (c === 'pastor' || c === 'office' || c === 'facility') ? c : 'common'; }
+  function groupLabel(g) { return GROUP_LABELS[g] || GROUP_LABELS.pastor; }
+  function groupPillHtml(g, cls) { return '<span class="pill gpill gp-' + esc(g) + (cls ? ' ' + cls : '') + '">' + esc(groupLabel(g)) + '</span>'; }
+  function roleDatalistHtml(id) {
+    var opts = ROLE_SUGGESTIONS.map(function (r) { return '<option value="' + esc(r) + '"></option>'; }).join('');
+    return '<datalist id="' + esc(id || 'roleOptions') + '">' + opts + '</datalist>';
+  }
+  function groupSelectOptions(selected) {
+    return MEMBER_GROUPS.map(function (g) {
+      return '<option value="' + g + '"' + (selected === g ? ' selected' : '') + '>' + esc(GROUP_LABELS[g]) + '</option>';
+    }).join('');
+  }
+  function matchesGroup(t, g) {
+    if (!g || g === 'all') return true;
+    var c = taskCategory(t);
+    return c === g || c === 'common';
+  }
   function copyText(text) {
     if (navigator.clipboard && navigator.clipboard.writeText) {
       return navigator.clipboard.writeText(text).catch(function () { return fallbackCopy(text); });
@@ -253,7 +282,7 @@
     var show = !!(state.me && state.me.isAdmin && state.outsideWorkHours);
     if (!show) { el.classList.add('hidden'); el.innerHTML = ''; return; }
     var next = fmtNextOpenLabel(state.nextOpenAt);
-    el.innerHTML = '<span class="wb-dot" aria-hidden="true"></span><span>현재 교역자 비업무 시간' + (next ? ' (다음 시작 ' + esc(next) + ')' : '') + ' · 저장된 지시는 다음 업무 시간에 노출·알림 발송</span>';
+    el.innerHTML = '<span class="wb-dot" aria-hidden="true"></span><span>현재 교역자·직원 비업무 시간' + (next ? ' (다음 시작 ' + esc(next) + ')' : '') + ' · 저장된 지시는 다음 업무 시간에 노출·알림 발송</span>';
     el.classList.remove('hidden');
   }
 
@@ -472,19 +501,20 @@
     if (state.view === 'settings') refreshPushStatus();
   }
 
+  function taskBaseMatch(t) {
+    if (t.archived && !state.showArchived) return false;
+    if (state.targetFilter) {
+      var has = (t.targets || []).some(function (x) { return String(x.memberId) === String(state.targetFilter); });
+      if (!has) return false;
+    }
+    if (state.filter === 'mine') return t.my.isTarget;
+    if (state.filter === 'sent') return t.my.isAuthor;
+    if (state.filter === 'unread') return t.hasUnreadTarget;
+    return true;
+  }
+
   function filteredTasks() {
-    var list = state.tasks.filter(function (t) {
-      if (t.archived && !state.showArchived) return false;
-      if (state.targetFilter) {
-        var has = (t.targets || []).some(function (x) { return String(x.memberId) === String(state.targetFilter); });
-        if (!has) return false;
-      }
-      if (state.filter === 'mine') return t.my.isTarget;
-      if (state.filter === 'sent') return t.my.isAuthor;
-      if (state.filter === 'unread') return t.hasUnreadTarget;
-      return true;
-    });
-    return list;
+    return state.tasks.filter(function (t) { return taskBaseMatch(t) && matchesGroup(t, state.groupFilter); });
   }
 
   function renderTaskItem(t) {
@@ -506,6 +536,8 @@
     var due = '';
     if (t.dueDate && !t.archived) due = '<span class="task-due">' + esc(fmtDueLeft(t.dueDate)) + '</span>';
     var badges = '';
+    var cat = taskCategory(t);
+    if (cat !== 'common') badges += groupPillHtml(cat);
     if (t.my.isTarget && t.my.status === '미확인') badges += '<span class="pill r">내게 미확인</span>';
     if (t.archived) badges += '<span class="pill">보관됨</span>';
     if (t.my.isAuthor && !t.archived) badges += '<span class="pill">내가 지시</span>';
@@ -537,6 +569,14 @@
       html += '<button type="button" class="chip' + (state.filter === f.key ? ' active' : '') + '" data-action="set-filter" data-filter="' + f.key + '" title="' + esc(f.full) + '" aria-label="' + esc(f.full) + '">' + esc(f.label) + ' <span class="cnt">' + f.cnt + '</span></button>';
     });
     html += '</div>';
+    // 직군별 보기 (공통 업무는 모든 직군에 함께 보입니다)
+    var baseForGroup = state.tasks.filter(taskBaseMatch);
+    html += '<div class="filter-bar group-bar" role="tablist" aria-label="직군별 필터">';
+    GROUP_FILTERS.forEach(function (g) {
+      var cnt = baseForGroup.filter(function (t) { return matchesGroup(t, g.key); }).length;
+      html += '<button type="button" class="gchip' + (state.groupFilter === g.key ? ' active' : '') + '" data-action="set-group-filter" data-group="' + g.key + '" aria-label="' + esc(g.label) + ' 업무만 보기">' + esc(g.label) + ' <span class="cnt">' + cnt + '</span></button>';
+    });
+    html += '</div>';
     if (state.targetFilter) {
       var tm = memberById(state.targetFilter);
       html += '<div class="filter-summary"><span>대상자: <b>' + esc(tm ? tm.name : state.targetFilter) + '</b> 님의 업무만 보는 중</span><button type="button" class="link-btn" data-action="clear-target-filter">필터 해제</button></div>';
@@ -550,6 +590,7 @@
       if (state.filter === 'mine') msg = '내게 온 업무가 없습니다.';
       else if (state.filter === 'sent') msg = '내가 지시한 업무가 없습니다.<br>오른쪽 아래 ＋ 버튼으로 첫 업무를 지시해 보세요.';
       else if (state.filter === 'unread') msg = '미확인 업무가 없습니다. 모두 확인했어요!';
+      else if (state.groupFilter && state.groupFilter !== 'all') msg = esc(groupLabel(state.groupFilter)) + ' 업무가 없습니다.';
       else msg = '아직 업무가 없습니다.<br>오른쪽 아래 ＋ 버튼으로 첫 업무를 지시해 보세요.';
       html += '<div class="empty"><span class="big">💬</span>' + msg + '</div>';
     } else {
@@ -585,12 +626,12 @@
 
   function renderMembersTab() {
     var members = activeMembers();
-    var html = '<div class="section"><p class="card-sub" style="margin:0 4px 10px">교역자를 눌러 그 사람에게 지시된 업무를 상태별로 모아 볼 수 있어요.</p>';
+    var html = '<div class="section"><p class="card-sub" style="margin:0 4px 10px">교역자·직원을 눌러 그 사람에게 지시된 업무를 상태별로 모아 볼 수 있어요.</p>';
     members.forEach(function (m) {
       var stats = memberTaskStats(m.id);
       html += '<button type="button" class="member-card" data-action="open-member" data-id="' + esc(m.id) + '">' +
         avatarHtml(m.name, m.id, 'lg') +
-        '<div class="grow"><div><span class="member-name">' + esc(m.name) + '</span>' + (m.role ? '<span class="member-role">' + esc(m.role) + '</span>' : '') +
+        '<div class="grow"><div><span class="member-name">' + esc(m.name) + '</span>' + (m.role ? '<span class="member-role">' + esc(m.role) + '</span>' : '') + ' ' + groupPillHtml(memberGroup(m)) +
         (m.isAdmin ? ' <span class="pill y">관리자</span>' : '') + (String(m.id) === String(state.me.id) ? ' <span class="pill">나</span>' : '') + '</div>' +
         renderCountPills(stats) + '</div><span class="chev">›</span></button>';
     });
@@ -674,7 +715,7 @@
     var ps = state.pushStatus;
     var html = '<div class="section">';
     html += '<div class="card"><div class="card-title">내 정보</div>' +
-      '<div class="row">' + avatarHtml(me.name, me.id, 'lg') + '<div class="grow"><div class="member-name">' + esc(me.name) + '</div><div class="member-role" style="margin-left:0">' + esc(me.role || '직분 없음') + (me.isAdmin ? ' · 관리자' : '') + '</div></div></div>' +
+      '<div class="row">' + avatarHtml(me.name, me.id, 'lg') + '<div class="grow"><div class="member-name">' + esc(me.name) + '</div><div class="member-role" style="margin-left:0">' + esc(groupLabel(memberGroup(me))) + ' · ' + esc(me.role || '직분 없음') + (me.isAdmin ? ' · 관리자' : '') + '</div></div></div>' +
       '<form id="meForm" class="row" style="margin-top:12px; align-items:stretch">' +
       '<input class="input" id="meName" value="' + esc(me.name) + '" placeholder="이름" maxlength="20" aria-label="이름">' +
       '<input class="input" id="meRole" value="' + esc(me.role || '') + '" placeholder="직분" maxlength="20" aria-label="직분">' +
@@ -702,7 +743,7 @@
 
     if (me.isAdmin) {
       html += '<div class="card"><div class="card-title">관리자</div><div class="menu-list">' +
-        '<button type="button" class="menu-item" data-action="admin-open" data-admin="members">👥 교역자 관리 · 초대 링크 <span class="chev">›</span></button>' +
+        '<button type="button" class="menu-item" data-action="admin-open" data-admin="members">👥 교역자·직원 관리 · 초대 링크 <span class="chev">›</span></button>' +
         '<button type="button" class="menu-item" data-action="admin-open" data-admin="worship">⏰ 예배 시간 알림 억제 구간 <span class="chev">›</span></button>' +
         '<button type="button" class="menu-item" data-action="admin-open" data-admin="system">🗂 자료 폴더 · 시스템 정보 <span class="chev">›</span></button>' +
         '</div></div>';
@@ -840,6 +881,8 @@
       var bits = [];
       if (d.task.dueDate) bits.push('마감 ' + fmtDue(d.task.dueDate));
       bits.push('지시 ' + (d.task.createdByName || ''));
+      var dcat = taskCategory(d.task);
+      if (dcat !== 'common') bits.push(groupLabel(dcat));
       sub = bits.join(' · ');
       if (d.task.archived) sub = '보관된 업무 · ' + sub;
     }
@@ -1033,7 +1076,7 @@
       var canManage = canManageAny || self;
       if (t.status === '미확인') anyUnread++;
       html += '<div class="target-row">' + avatarHtml(t.name, t.memberId) +
-        '<div class="target-info"><div class="target-name">' + esc(t.name) + (t.role ? '<span class="member-role">' + esc(t.role) + '</span>' : '') + (self ? ' <span class="pill b">나</span>' : '') + '</div>' +
+        '<div class="target-info"><div class="target-name">' + esc(t.name) + (t.role ? '<span class="member-role">' + esc(t.role) + '</span>' : '') + ' ' + groupPillHtml(memberGroup({ group: t.group })) + (self ? ' <span class="pill b">나</span>' : '') + '</div>' +
         '<div class="target-times">' + esc(targetTimesText(t)) + '</div>';
       if (canManage && !d.task.archived) {
         var btns = '';
@@ -1065,7 +1108,7 @@
       return (t.targets || []).some(function (x) { return String(x.memberId) === String(m.id); });
     });
     var html = '<div class="overlay-head"><button type="button" class="icon-btn" data-action="close-overlay" aria-label="뒤로">←</button>' +
-      '<div class="overlay-title">' + esc(m.name) + '<span class="overlay-sub">' + esc(m.role || '직분 없음') + ' · 받은 업무 ' + stats.total + '건</span></div></div>';
+      '<div class="overlay-title">' + esc(m.name) + '<span class="overlay-sub">' + esc(groupLabel(memberGroup(m))) + ' · ' + esc(m.role || '직분 없음') + ' · 받은 업무 ' + stats.total + '건</span></div></div>';
     html += '<div class="overlay-body"><div class="section">';
     html += '<div class="card"><div class="card-title">상태별 현황</div>' + renderCountPills(stats) + '</div>';
     html += '<div style="margin-top:12px"></div>';
@@ -1089,32 +1132,59 @@
 
   /* ---------- 새 업무 작성 ---------- */
   function openCompose() {
-    state.compose = { title: '', body: '', targetIds: [], dueDate: '' };
+    state.compose = { title: '', body: '', targetIds: [], dueDate: '', category: 'common', categoryAuto: true };
     state.pendingFiles = [];
     state.overlayMode = 'compose';
     state.adminView = null;
     renderOverlay();
   }
 
+  function deriveCategory(ids) {
+    if (!ids || !ids.length) return 'common';
+    var seen = {};
+    ids.forEach(function (id) { var m = memberById(id); if (m) seen[memberGroup(m)] = true; });
+    var keys = Object.keys(seen);
+    return keys.length === 1 ? keys[0] : 'common';
+  }
+
+  function recomputeComposeCategory() {
+    if (state.compose && state.compose.categoryAuto) state.compose.category = deriveCategory(state.compose.targetIds);
+  }
+
   function renderCompose() {
-    var c = state.compose || { title: '', body: '', targetIds: [], dueDate: '' };
+    var c = state.compose || { title: '', body: '', targetIds: [], dueDate: '', category: 'common', categoryAuto: true };
+    if (!c.category) { c.category = 'common'; c.categoryAuto = true; }
     var members = activeMembers().filter(function (m) { return String(m.id) !== String(state.me.id); });
-    var picks = members.map(function (m) {
-      var on = c.targetIds.indexOf(m.id) >= 0;
-      return '<button type="button" class="pick-chip' + (on ? ' on' : '') + '" data-action="toggle-target" data-id="' + esc(m.id) + '">' +
-        avatarHtml(m.name, m.id) + esc(m.name) + (m.role ? ' <small>' + esc(m.role) + '</small>' : '') + '</button>';
+    var picks = '';
+    MEMBER_GROUPS.forEach(function (g) {
+      var list = members.filter(function (m) { return memberGroup(m) === g; });
+      if (!list.length) return;
+      var allOn = list.every(function (m) { return c.targetIds.indexOf(m.id) >= 0; });
+      var chips = list.map(function (m) {
+        var on = c.targetIds.indexOf(m.id) >= 0;
+        return '<button type="button" class="pick-chip' + (on ? ' on' : '') + '" data-action="toggle-target" data-id="' + esc(m.id) + '">' +
+          avatarHtml(m.name, m.id) + esc(m.name) + (m.role ? ' <small>' + esc(m.role) + '</small>' : '') + '</button>';
+      }).join('');
+      picks += '<div class="group-block" data-group="' + g + '">' +
+        '<div class="group-head"><span class="group-title">' + esc(GROUP_LABELS[g]) + ' <span class="group-count">' + list.length + '명</span></span>' +
+        '<button type="button" class="gselect' + (allOn ? ' on' : '') + '" data-action="toggle-group-targets" data-group="' + g + '">' + (allOn ? '전체 해제' : esc(GROUP_LABELS[g]) + ' 전체') + '</button></div>' +
+        '<div class="pick-grid">' + chips + '</div></div>';
+    });
+    if (!picks) picks = '<p class="card-sub">아직 추가된 교역자·직원이 없습니다. 관리자 메뉴의 「교역자·직원 관리」에서 초대 링크를 만들어 주세요.</p>';
+    var catChips = TASK_CATEGORIES.map(function (k) {
+      return '<button type="button" class="cat-chip' + (c.category === k ? ' on' : '') + '" data-action="set-compose-category" data-category="' + k + '">' + esc(GROUP_LABELS[k]) + '</button>';
     }).join('');
-    if (!picks) picks = '<p class="card-sub">아직 추가된 교역자가 없습니다. 관리자 메뉴의 「교역자 관리」에서 초대 링크를 만들어 주세요.</p>';
     var filesHtml = state.pendingFiles.map(function (f, i) {
       return '<span class="file-chip">📎 ' + esc(f.name) + ' <small style="opacity:.6">' + fmtSize(f.size) + '</small> <button type="button" data-action="remove-pending-file" data-idx="' + i + '" aria-label="첨부 삭제">✕</button></span>';
     }).join('');
     $('overlay').innerHTML =
       '<div class="overlay-head"><button type="button" class="icon-btn" data-action="close-overlay" aria-label="뒤로">←</button>' +
-      '<div class="overlay-title">새 업무 지시<span class="overlay-sub">여러 교역자에게 한 번에 지시할 수 있어요</span></div></div>' +
+      '<div class="overlay-title">새 업무 지시<span class="overlay-sub">여러 교역자·직원에게 한 번에 지시할 수 있어요</span></div></div>' +
       '<div class="overlay-body"><form id="composeForm" class="form">' +
       '<div><div class="field-label">제목 <span class="hint">' + c.title.length + '/' + 80 + '</span></div><input class="input" id="composeTitle" maxlength="80" placeholder="예: 주일 2부 예배 안내문 제작" value="' + esc(c.title) + '"></div>' +
       '<div><div class="field-label">지시 내용 <span class="hint">첫 말풍선으로 표시됩니다</span></div><textarea class="textarea" id="composeBody" maxlength="5000" placeholder="무엇을, 언제까지, 어떻게 해 주면 되는지 적어 주세요.">' + esc(c.body) + '</textarea></div>' +
-      '<div><div class="field-label">대상자 <span class="hint">' + c.targetIds.length + '명 선택</span></div><div class="pick-grid" id="targetPicks">' + picks + '</div></div>' +
+      '<div><div class="field-label">대상자 <span class="hint">' + c.targetIds.length + '명 선택</span></div><div id="targetPicks" class="target-picks">' + picks + '</div></div>' +
+      '<div><div class="field-label">업무 분류 <span class="hint">' + (c.categoryAuto ? '대상자 직군에 맞춰 자동' : '직접 선택') + '</span></div><div class="cat-row" id="composeCategories">' + catChips + '</div></div>' +
       '<div><div class="field-label">마감일 <span class="hint">선택</span></div><input class="input" type="date" id="composeDue" value="' + esc(c.dueDate) + '"></div>' +
       '<div><div class="field-label">파일 첨부 <span class="hint">최대 ' + (state.settings.maxFileMB || 10) + 'MB · 5개</span></div>' +
       '<div class="attach-row"><button type="button" class="btn btn-soft" data-action="pick-file" data-target="compose">📎 파일 선택</button>' + (filesHtml ? '<div class="compose-files">' + filesHtml + '</div>' : '') + '</div></div>' +
@@ -1130,11 +1200,11 @@
     var body = (c.body || '').trim();
     if (!title) { toast('업무 제목을 입력하세요.'); var ti = $('composeTitle'); if (ti) ti.focus(); return; }
     if (!body && !state.pendingFiles.length) { toast('지시 내용을 입력하세요.'); var bi = $('composeBody'); if (bi) bi.focus(); return; }
-    if (!c.targetIds.length) { toast('업무를 받을 교역자를 선택하세요.'); return; }
+    if (!c.targetIds.length) { toast('업무를 받을 교역자·직원을 선택하세요.'); return; }
     state.sendingTask = true;
     var btn = $('composeSubmit'); if (btn) { btn.disabled = true; btn.textContent = '지시 보내는 중…'; }
     api('task.create', {
-      title: title, content: body, targetIds: c.targetIds.slice(), dueDate: c.dueDate || '', attachments: state.pendingFiles.slice()
+      title: title, content: body, targetIds: c.targetIds.slice(), dueDate: c.dueDate || '', category: c.category || 'common', attachments: state.pendingFiles.slice()
     }, { timeoutMs: 120000 }).then(function (res) {
       state.sendingTask = false;
       state.overlayMode = null; state.compose = null; state.pendingFiles = [];
@@ -1152,6 +1222,7 @@
   /* ---------- 관리자 ---------- */
   function openAdmin(view) {
     state.adminView = view;
+    state.memberEditId = null;
     state.overlayMode = 'admin';
     renderOverlay();
   }
@@ -1162,31 +1233,40 @@
     return renderAdminSystem();
   }
 
+  function memberEditFormHtml(m) {
+    return '<form id="memberEditForm" class="member-edit-form" data-member="' + esc(m.id) + '">' +
+      '<div class="row"><input class="input" id="editName" value="' + esc(m.name) + '" maxlength="20" placeholder="이름" aria-label="이름">' +
+      '<select class="select" id="editGroup" aria-label="직군">' + groupSelectOptions(memberGroup(m)) + '</select></div>' +
+      '<div class="row" style="margin-top:8px"><input class="input" id="editRole" list="roleOptions" value="' + esc(m.role || '') + '" maxlength="20" placeholder="직분 (예: 권사·집사·목사)" aria-label="직분">' +
+      '<button type="submit" class="btn btn-yellow btn-sm">저장</button><button type="button" class="btn btn-ghost btn-sm" data-action="member-edit-cancel">취소</button></div>' +
+      '</form>';
+  }
+
   function renderAdminMembers() {
     var members = state.members.slice().sort(function (a, b) { return (b.active ? 1 : 0) - (a.active ? 1 : 0) || String(a.createdAt).localeCompare(String(b.createdAt)); });
     var html = '<div class="overlay-head"><button type="button" class="icon-btn" data-action="admin-back" aria-label="뒤로">←</button>' +
-      '<div class="overlay-title">교역자 관리<span class="overlay-sub">초대 링크를 카톡으로 보내면 한 번 눌러 자동 로그인됩니다</span></div></div>' +
+      '<div class="overlay-title">교역자·직원 관리<span class="overlay-sub">초대 링크를 카톡으로 보내면 한 번 눌러 자동 로그인됩니다</span></div></div>' +
       '<div class="overlay-body"><form id="adminAddForm" class="section" style="padding-bottom:0">' +
-      '<div class="card"><div class="card-title">새 교역자 추가</div>' +
-      '<div class="row"><input class="input" id="newName" placeholder="이름" maxlength="20" aria-label="이름"><input class="input" id="newRole" placeholder="직분 (예: 목사)" maxlength="20" aria-label="직분"></div>' +
+      '<div class="card"><div class="card-title">새 교역자·직원 추가</div>' +
+      '<div class="row"><input class="input" id="newName" placeholder="이름" maxlength="20" aria-label="이름"><select class="select" id="newGroup" aria-label="직군">' + groupSelectOptions('pastor') + '</select></div>' +
+      '<div class="row" style="margin-top:8px"><input class="input" id="newRole" list="roleOptions" placeholder="직분 (예: 목사·전도사·사무직원)" maxlength="20" aria-label="직분">' + roleDatalistHtml('roleOptions') + '</div>' +
       '<label class="switch-row" style="margin-top:8px"><span class="switch-label" style="font-size:13px">관리자 권한 부여</span><span class="switch"><input type="checkbox" id="newIsAdmin"><span class="slider"></span></span></label>' +
       '<button type="submit" class="btn btn-yellow btn-block" style="margin-top:8px">추가하고 초대 링크 만들기</button></div></form>' +
-      '<div class="section"><div class="card"><div class="card-title">교역자 ' + members.length + '명</div>';
+      '<div class="section"><div class="card"><div class="card-title">교역자·직원 ' + members.length + '명</div>';
     members.forEach(function (m) {
       var self = String(m.id) === String(state.me.id);
-      var url = inviteUrl(m.token || '');
       html += '<div class="admin-member">' + avatarHtml(m.name, m.id) +
-        '<div class="grow"><div class="admin-member-name">' + esc(m.name) + (m.role ? '<span class="member-role">' + esc(m.role) + '</span>' : '') +
+        '<div class="grow"><div class="admin-member-name">' + esc(m.name) + (m.role ? '<span class="member-role">' + esc(m.role) + '</span>' : '') + ' ' + groupPillHtml(memberGroup(m)) +
         (m.isAdmin ? ' <span class="pill y">관리자</span>' : '') + (self ? ' <span class="pill b">나</span>' : '') + (!m.active ? ' <span class="pill r">비활성</span>' : '') + '</div>' +
         '<div class="admin-member-sub">' + (m.lastAccessAt ? '최근 접속 ' + esc(fmtDateShort(m.lastAccessAt)) + ' ' + esc(fmtClock(m.lastAccessAt)) : '아직 접속 전') + '</div>' +
         '<div class="admin-actions">' +
         '<button type="button" class="btn btn-soft btn-sm" data-action="copy-invite" data-member="' + esc(m.id) + '">🔗 초대 링크 복사</button>' +
         (m.active && m.token ? '<button type="button" class="btn btn-soft btn-sm" data-action="copy-invite-text" data-member="' + esc(m.id) + '">카톡용 문구</button>' : '') +
-        '<button type="button" class="btn btn-ghost btn-sm" data-action="member-rename" data-member="' + esc(m.id) + '">이름 수정</button>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-action="member-edit" data-member="' + esc(m.id) + '">정보 수정</button>' +
         (self ? '' : '<button type="button" class="btn btn-ghost btn-sm" data-action="member-reissue" data-member="' + esc(m.id) + '">링크 재발급</button>') +
         (self ? '' : '<button type="button" class="btn ' + (m.active ? 'btn-danger' : 'btn-soft') + ' btn-sm" data-action="member-toggle" data-member="' + esc(m.id) + '">' + (m.active ? '비활성화' : '다시 활성화') + '</button>') +
         ((!m.active && !self) ? '<button type="button" class="btn btn-danger btn-sm" data-action="member-delete" data-member="' + esc(m.id) + '">완전 삭제</button>' : '') +
-        '</div></div></div>';
+        '</div>' + (state.memberEditId === m.id ? memberEditFormHtml(m) : '') + '</div></div>';
     });
     html += '</div><p class="card-sub" style="padding:4px 4px 24px">초대 링크를 가진 사람은 그 링크로 로그인할 수 있습니다. 링크가 새어 나갔다면 「링크 재발급」으로 이전 링크를 무효화하세요.</p></div></div>';
     $('overlay').innerHTML = html;
@@ -1203,7 +1283,7 @@
       '<textarea class="textarea" id="worshipText" rows="7" spellcheck="false" style="min-height:150px; font-family:ui-monospace,Menlo,Consolas,monospace; font-size:13px">' + esc(text) + '</textarea>' +
       '<p class="card-sub">형식: <b>요일 시각-시각 이름</b> (요일은 일·월·화·수·목·금·토, 여러 요일은 쉼표)<br>예) <code>일 08:30-12:30 주일 낮예배</code><br>예) <code>일,수 18:30-20:30 저녁예배</code></p></div>' +
       '<button type="submit" class="btn btn-yellow btn-block">예배 시간 저장</button>' +
-      '<p class="card-sub">비워 두고 저장하면 예배 시간 억제 구간이 없어집니다. (각 교역자의 「예배 시간 알림 억제」 스위치가 켜져 있을 때만 적용)</p>' +
+      '<p class="card-sub">비워 두고 저장하면 예배 시간 억제 구간이 없어집니다. (각 교역자·직원의 「예배 시간 알림 억제」 스위치가 켜져 있을 때만 적용)</p>' +
       '</form></div>';
   }
 
@@ -1617,6 +1697,21 @@
     switch (action) {
       case 'switch-tab': switchTab(t.getAttribute('data-view')); break;
       case 'set-filter': state.filter = t.getAttribute('data-filter'); renderMain(); break;
+      case 'set-group-filter': state.groupFilter = t.getAttribute('data-group') || 'all'; renderMain(); break;
+      case 'set-compose-category':
+        if (state.compose) { state.compose.category = t.getAttribute('data-category') || 'common'; state.compose.categoryAuto = false; syncComposeStateFromInputs(); renderCompose(); }
+        break;
+      case 'toggle-group-targets': {
+        if (!state.compose) break;
+        var gsel = t.getAttribute('data-group');
+        var gids = activeMembers().filter(function (m) { return String(m.id) !== String(state.me.id) && memberGroup(m) === gsel; }).map(function (m) { return m.id; });
+        var allOn = gids.length > 0 && gids.every(function (id) { return state.compose.targetIds.indexOf(id) >= 0; });
+        if (allOn) state.compose.targetIds = state.compose.targetIds.filter(function (id) { return gids.indexOf(id) < 0; });
+        else gids.forEach(function (id) { if (state.compose.targetIds.indexOf(id) < 0) state.compose.targetIds.push(id); });
+        recomputeComposeCategory();
+        syncComposeStateFromInputs(); renderCompose();
+        break;
+      }
       case 'clear-target-filter': state.targetFilter = ''; renderMain(); break;
       case 'toggle-archived': state.showArchived = !state.showArchived; renderMain(); break;
       case 'open-task': openTask(t.getAttribute('data-id'), { fromMember: t.getAttribute('data-from-member') === '1' }); break;
@@ -1647,6 +1742,7 @@
         var id = t.getAttribute('data-id');
         var pos = state.compose.targetIds.indexOf(id);
         if (pos >= 0) state.compose.targetIds.splice(pos, 1); else state.compose.targetIds.push(id);
+        recomputeComposeCategory();
         syncComposeStateFromInputs(); renderCompose();
         break;
       }
@@ -1657,7 +1753,7 @@
       case 'test-push': testPush(); break;
       case 'install-app': doInstall(); break;
       case 'admin-open': openAdmin(t.getAttribute('data-admin')); break;
-      case 'admin-back': state.adminView = null; state.overlayMode = null; renderOverlay(); break;
+      case 'admin-back': state.adminView = null; state.memberEditId = null; state.overlayMode = null; renderOverlay(); break;
       case 'copy-invite': {
         var m = memberById(t.getAttribute('data-member'));
         if (!m || !m.token) { toast('초대 링크를 찾을 수 없습니다. 「링크 재발급」을 눌러 새로 만들어 주세요.'); break; }
@@ -1673,7 +1769,8 @@
       }
       case 'member-reissue': reissueMember(t.getAttribute('data-member')); break;
       case 'member-toggle': toggleMemberActive(t.getAttribute('data-member')); break;
-      case 'member-rename': renameMember(t.getAttribute('data-member')); break;
+      case 'member-edit': state.memberEditId = t.getAttribute('data-member'); if (state.overlayMode === 'admin') renderOverlay(); break;
+      case 'member-edit-cancel': state.memberEditId = null; if (state.overlayMode === 'admin') renderOverlay(); break;
       case 'member-delete': deleteMember(t.getAttribute('data-member')); break;
       case 'logout': if (window.confirm('로그아웃할까요? 다시 들어오려면 초대 링크가 필요합니다.')) logout(); break;
       default: break;
@@ -1698,9 +1795,10 @@
   function addMember() {
     var name = ($('newName') ? $('newName').value : '').trim();
     var role = ($('newRole') ? $('newRole').value : '').trim();
+    var group = $('newGroup') ? $('newGroup').value : 'pastor';
     var isAdmin = !!($('newIsAdmin') && $('newIsAdmin').checked);
     if (!name) { toast('이름을 입력하세요.'); return; }
-    api('member.add', { name: name, role: role, isAdmin: isAdmin }).then(function (res) {
+    api('member.add', { name: name, role: role, group: group, isAdmin: isAdmin }).then(function (res) {
       var link = inviteUrl(res.member.token);
       copyText(link);
       toast(res.member.name + ' 님을 추가했어요. 초대 링크를 복사해 두었습니다. 카톡으로 보내 주세요.', 4200);
@@ -1731,16 +1829,15 @@
     }).catch(function (e) { toast(e.message); });
   }
 
-  function renameMember(memberId) {
+  function saveMemberEdit(memberId) {
     var m = memberById(memberId); if (!m) return;
-    var name = window.prompt('이름을 입력하세요.', m.name);
-    if (name === null) return;
-    name = name.trim();
-    if (!name) { toast('이름이 비어 있습니다.'); return; }
-    var role = window.prompt('직분을 입력하세요. (비워도 됩니다)', m.role || '');
-    if (role === null) return;
-    api('member.update', { memberId: memberId, name: name, role: role.trim() }).then(function (res) {
-      m.name = res.member.name; m.role = res.member.role;
+    var name = ($('editName') ? $('editName').value : '').trim();
+    var role = ($('editRole') ? $('editRole').value : '').trim();
+    var group = $('editGroup') ? $('editGroup').value : memberGroup(m);
+    if (!name) { toast('이름을 입력하세요.'); return; }
+    api('member.update', { memberId: memberId, name: name, role: role, group: group }).then(function (res) {
+      m.name = res.member.name; m.role = res.member.role; m.group = res.member.group; m.groupLabel = res.member.groupLabel;
+      state.memberEditId = null;
       toast('저장했어요.');
       adminRefresh();
     }).catch(function (e) { toast(e.message); });
@@ -1809,6 +1906,7 @@
       if (form.id === 'meForm') { ev.preventDefault(); saveMe(); return; }
       if (form.id === 'notifyForm') { ev.preventDefault(); saveNotify(); return; }
       if (form.id === 'adminAddForm') { ev.preventDefault(); addMember(); return; }
+      if (form.id === 'memberEditForm') { ev.preventDefault(); saveMemberEdit(form.getAttribute('data-member')); return; }
       if (form.id === 'worshipForm') { ev.preventDefault(); saveWorship(); return; }
       if (form.id === 'systemForm') { ev.preventDefault(); saveSystem(); return; }
     });

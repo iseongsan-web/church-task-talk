@@ -76,11 +76,13 @@ function __sheet(name) {
     getName: function () { return this.name; },
     setName: function (n) { this.name = n; },
     getLastRow: function () { return this.rows.length; },
+    getLastColumn: function () { var max = 0; for (var i = 0; i < this.rows.length; i++) if (this.rows[i].length > max) max = this.rows[i].length; return max; },
     setFrozenRows: function () {},
     appendRow: function (arr) { this.rows.push(arr.slice()); },
     deleteRow: function (idx1) { this.rows.splice(idx1 - 1, 1); },
     getRange: function (r, c, nr, nc) {
       var sh = this;
+      nr = nr || 1; nc = nc || 1;
       return {
         getValues: function () {
           var out = [];
@@ -98,6 +100,16 @@ function __sheet(name) {
             var line = sh.rows[r - 1 + i].slice();
             while (line.length < c - 1 + nc) line.push('');
             for (var j = 0; j < nc; j++) line[c - 1 + j] = vals[i][j];
+            sh.rows[r - 1 + i] = line;
+          }
+          return this;
+        },
+        setValue: function (v) {
+          for (var i = 0; i < nr; i++) {
+            while (sh.rows.length < r + i) sh.rows.push([]);
+            var line = sh.rows[r - 1 + i].slice();
+            while (line.length < c - 1 + nc) line.push('');
+            line[c - 1] = v;
             sh.rows[r - 1 + i] = line;
           }
           return this;

@@ -1,13 +1,13 @@
 # 인천성산교회 업무지시 (교회 카톡형 업무지시 앱)
 
-인천성산교회 교역자 전용 **모바일 카톡형 업무지시 메신저(PWA)** 입니다.
+인천성산교회 교역자·직원(사무직원·관리직원)용 **모바일 카톡형 업무지시 메신저(PWA)** 입니다.
 «교회 행정 도우미»(`iseongsan-web/church-admin-helper`)와는 **완전히 분리된** 새 저장소·새 시트 DB·새 Apps Script 프로젝트로 동작하며, 기존 행정 도우미는 건드리지 않습니다.
 
 - **화면(공개 저장소)**: https://iseongsan-web.github.io/church-task-talk/
 - **저장소**: https://github.com/iseongsan-web/church-task-talk (공개)
 - **백엔드(Apps Script)**: 교회 Workspace 계정 `iseongsan@i-seongsan.or.kr` 프로젝트 「교회 업무지시 API」, 웹앱 `…/exec` 주소는 `app.js` 의 `DEFAULT_API_URL` 에 내장(공개 엔드포인트)
 - **구성**: GitHub Pages 정적 PWA + Apps Script JSON API + Google 스프레드시트 DB(「교회 업무지시 DB」) + 교회 공유드라이브 첨부파일 폴더(`업무지시_자료`)
-- 공개 저장소에는 **비밀 토큰·교역자 실명·시트 ID·폴더 ID·관리자 토큰이 들어 있지 않습니다.**
+- 공개 저장소에는 **비밀 토큰·교역자·직원 실명·시트 ID·폴더 ID·관리자 토큰이 들어 있지 않습니다.**
 - 운영 데이터(관리자 초대 링크·DB ID·폴더 ID·VAPID 키)는 저장소가 아닌 Apps Script ScriptProperties 와 `work/church-task-talk-deployment-2026-12-21.md` 에만 있습니다.
 
 ---
@@ -20,15 +20,16 @@
 | **카톡형 업무 목록** | 말풍선 대화 스레드(업무별), 안 읽음 배지, 첨부파일 주고받기(파일 카드·이미지 썸네일·다운로드) |
 | **대상자별 상태 추적** | 업무 지시 시 대상자 **다중 선택**. 대상자마다 `미확인 → 확인(읽음) → 진행중 → 완료`. 대상자가 업무를 열면 **자동으로 확인 처리**되고 읽은 시각이 남습니다. |
 | **상태 이력** | 확인·진행·완료 시각, 시스템 메시지("김은혜 님이 업무를 완료했습니다.")가 대화방에 남습니다. 지시자/관리자는 다른 교역자의 상태를 되돌리거나 바꿀 수 있습니다. |
-| **필터·조회** | `전체` · `내게 온 업무` · `내가 지시한 업무` · `미확인만 보기`, **대상자별 현황 탭**(교역자별 상태 카운트 + 받은 업무 모아보기) |
+| **직군·업무 분류 (v1.2.0)** | 직군 `교역자(pastor)` · `사무직원(office)` · `관리직원(facility)`. 업무 분류는 `교역자` · `사무직원` · `관리직원` · `공통(common)`(분류를 고르지 않으면 대상자 직군에 맞춰 자동, 섞이면 공통). 기존에 등록된 교역자(`group` 빈 값)·기존 업무(`category` 빈 값)는 각각 교역자·공통으로 자동 호환 |
+| **필터·조회** | `전체` · `내게 온 업무` · `내가 지시한 업무` · `미확인만 보기`, **직군 필터**(`전체` · `교역자` · `사무직원` · `관리직원`, 공통 업무는 모든 직군에 함께 표시), **대상자별 현황 탭**(교역자·직원별 상태 카운트 + 받은 업무 모아보기) |
 | **재알림** | 미확인 대상자에게 한 명씩 또는 모두에게 다시 알림(`task.nudge`) |
 | **파일 저장·NAS 백업 연계** | 첨부파일을 교회 공유드라이브 「인천성산교회 행정 파일 공용」 아래 `업무지시_자료/YYYY/MM/YYYY-MM-DD_<업무ID>_<제목>/파일명` 으로 저장 |
 | **웹 푸시(PWA)** | Service Worker + `PushManager` 구독, Apps Script가 **VAPID(ES256) 서명 + RFC 8291 aes128gcm 암호화**를 직접 계산해 발송 |
 | **방해금지 시간** | 교역자별 야간 억제(기본 22:00~07:00) + 예배 시간 억제(주일 낮·저녁, 수요, 금요 — 관리자가 편집). 억제 중 알림은 대기했다가 시간이 끝나면 5분 주기 트리거가 모아서 발송 |
-| **업무 시간 제한** | `Asia/Seoul` 기준 **화~토 09:30~18:00 · 주일 08:00~20:00 · 월요일 휴무**. 일반 교역자(non-admin)는 업무 시간에만 업무·알림을 보고(시간 밖에는 「지금은 업무 시간이 아니에요」 안내 화면 + 다음 시작 시각), 비업무 시간에 쌓인 알림은 5분 트리거가 업무 시간이 열리면 발송합니다. **관리자(isAdmin)는 업무 시간과 무관하게** 항상 작성·열람 가능(시간 밖에는 상단 안내 배지) |
+| **업무 시간 제한** | `Asia/Seoul` 기준 **화~토 09:30~18:00 · 주일 08:00~20:00 · 월요일 휴무**. 일반 교역자·직원(non-admin — 직군과 무관하게 교역자·사무직원·관리직원 모두)은 업무 시간에만 업무·알림을 보고(시간 밖에는 「지금은 업무 시간이 아니에요」 안내 화면 + 다음 시작 시각), 비업무 시간에 쌓인 알림은 5분 트리거가 업무 시간이 열리면 발송합니다. **관리자(isAdmin)는 업무 시간과 무관하게** 항상 작성·열람 가능(시간 밖에는 상단 안내 배지) |
 | **복수 관리자** | `isAdmin` 교역자는 여러 명일 수 있습니다(관리자 추가·해제, 활성 관리자 최소 1명 보장). 관리자 전원이 전체 업무 작성·열람·상태 변경·관리 기능을 같게 가집니다. |
 | **알림함** | 앱 안 알림 목록(읽음 처리), 앱을 열고 있을 때도 새 알림을 로컬 알림으로 표시(웹 푸시 미지원 브라우저의 대체) |
-| **관리자** | 교역자 추가·초대 링크 복사·카톡용 문구·링크 재발급·이름/직분 수정·비활성화·완전 삭제, 예배 시간 억제 구간 편집, 자료 폴더 이름 변경, VAPID/릴레이 상태 보기 |
+| **관리자** | 교역자·직원 추가(이름·직군·직분·관리자 권한)·초대 링크 복사·카톡용 문구·링크 재발급·정보(이름/직군/직분) 수정·비활성화·완전 삭제, 예배 시간 억제 구간 편집, 자료 폴더 이름 변경, VAPID/릴레이 상태 보기 |
 
 ## 2. 폴더 구조
 
@@ -142,8 +143,8 @@ Apps Script V8 에는 WebCrypto·Node crypto 가 없지만, `Code.gs` 안에 **�
 
 | 시트 | 열 |
 | --- | --- |
-| `교역자` | id, token, name, role, isAdmin, active, createdAt, lastAccessAt, notifyJson |
-| `업무` | id, title, content, createdBy, createdAt, updatedAt, dueDate, archived, archivedAt |
+| `교역자` | id, token, name, role, isAdmin, active, createdAt, lastAccessAt, notifyJson, group(pastor·office·facility — 빈 값은 교역자) |
+| `업무` | id, title, content, createdBy, createdAt, updatedAt, dueDate, archived, archivedAt, category(pastor·office·facility·common — 빈 값은 공통) |
 | `대상자` | id, taskId, memberId, status, assignedAt, readAt, startedAt, doneAt |
 | `메시지` | id, taskId, seq, senderId, kind(instruction·comment·system), body, createdAt |
 | `첨부파일` | id, taskId, messageId, name, mime, size, driveId, drivePath, uploaderId, createdAt |
@@ -157,8 +158,10 @@ Apps Script V8 에는 WebCrypto·Node crypto 가 없지만, `Code.gs` 안에 **�
 `ping` · `sync` · `task.create` · `task.get` · `task.comment` · `task.status` · `task.nudge` · `task.archive` · `task.delete` · `member.add` · `member.update` · `member.reissue` · `member.delete` · `me.update` · `push.subscribe` · `push.unsubscribe` · `push.test` · `settings.update` · `file.get` · `notif.readAll`
 
 - 응답: `{ok:true, data:{…}}` 또는 `{ok:false, code, error}`
-- 인증: 교역자별 토큰. 관리자 전용 API는 `isAdmin` 교역자만.
-- 업무 시간 밖 일반 교역자: `sync` 는 `{outsideWorkHours:true, workHoursLabel, nextOpenAt}` 안내 메타와 빈 목록(`tasks:[]`, `notifications:[]`, `members:[]`)을 돌려주고, `task.*`·`file.get` 은 `code: OUTSIDE_WORK_HOURS` (+ `info:{outsideWorkHours, workHoursLabel, nextOpenAt}`)로 막습니다. 관리자는 항상 통과하며 `outsideWorkHours` 는 지금 시각이 업무 시간 밖인지만 알려 줍니다(배지 표시용).
+- 인증: 교역자·직원별 토큰. 관리자 전용 API는 `isAdmin` 교역자·직원만.
+- 직군·분류 필드: `member.add`·`member.update` 는 `group`(`pastor`·`office`·`facility`, 한글 이름 허용, 생략 시 교역자)을 받고 멤버 응답에는 `group`·`groupLabel` 이 있습니다. `task.create` 는 `category`(`pastor`·`office`·`facility`·`common`, 생략/알 수 없는 값이면 대상자 직군에서 자동 결정)를 받으며, `sync` 목록·`task.get` 응답에 `category`·`categoryLabel` 과 대상자별 `group`·`groupLabel` 이 들어갑니다.
+- 기존 시트에 새 열(`교역자.group`, `업무.category`)이 없으면 서버가 머리글만 자동으로 덧붙이며 기존 행·토큰은 바뀌지 않습니다.
+- 업무 시간 밖 일반 교역자·직원: `sync` 는 `{outsideWorkHours:true, workHoursLabel, nextOpenAt}` 안내 메타와 빈 목록(`tasks:[]`, `notifications:[]`, `members:[]`)을 돌려주고, `task.*`·`file.get` 은 `code: OUTSIDE_WORK_HOURS` (+ `info:{outsideWorkHours, workHoursLabel, nextOpenAt}`)로 막습니다. 관리자는 항상 통과하며 `outsideWorkHours` 는 지금 시각이 업무 시간 밖인지만 알려 줍니다(배지 표시용).
 - 쓰기 API는 `LockService` 로 직렬화합니다.
 
 ## 9. 검증
@@ -166,8 +169,10 @@ Apps Script V8 에는 WebCrypto·Node crypto 가 없지만, `Code.gs` 안에 **�
 ```bash
 python3 tests/run_tests.py          # 백엔드 95개 확인 (QuickJS 모의 Google 환경)
 python3 tests/workhours_test.py     # 업무 시간 경계값·차단·알림 큐·방해금지 결합 83개 확인
+python3 tests/groups_test.py        # 직군(교역자·사무직원·관리직원)·업무 분류·기존 데이터 호환·직군별 업무 시간 43개 확인
 python3 tests/ui_test.py            # 모바일 390×844 Playwright UI 44개 확인
 python3 tests/workhours_ui_test.py  # 업무 시간 밖 안내 화면·관리자 배지 UI 17개 확인
+python3 tests/groups_ui_test.py     # 직군 필터·직군별 전체 선택·업무 분류·관리자 직군 수정 UI 37개 확인
 ```
 
 `ui_test.py` 는 같은 백엔드(`Code.gs`)를 QuickJS로 돌려 API 응답을 만들고, Playwright Chromium(390×844)으로 실제 화면을 조작해 검증합니다. 스크린샷은 `downloads/church-task-talk/` 에 저장됩니다.
