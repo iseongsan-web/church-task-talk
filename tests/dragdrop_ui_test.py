@@ -8,10 +8,10 @@
  · dragenter/dragover → .drag-over 하이라이트, dragleave → 해제
  · drop 으로 파일 추가 → 누적(두 번째 drop 에도 기존 목록 유지), 중복 파일은 건너뜀
  · 개별 삭제(×), 드롭존을 눌러 파일 선택(<input type=file multiple>) 창 연동 → 누적
- · 최대 5개 제한, 5개 초과분 제외 안내
+ · 최대 100개 제한(v1.4.0), 100개 초과분 제외 안내
  · 업무 상세 댓글 창(.composer)에도 끌어다 놓기로 첨부 추가
  · 데스크톱(1280×900): 레이아웃(최대 520px 가운데 정렬) 유지·넘침 없음·드롭 동작
- · 콘솔·페이지 오류 0건, sw.js 캐시 버전 v4, 테스트 중 실제 업무 생성 없음(DB 건수 불변)
+ · 콘솔·페이지 오류 0건, sw.js 캐시 버전 v5, 테스트 중 실제 업무 생성 없음(DB 건수 불변)
 
 사용: python3 tests/dragdrop_ui_test.py
 스크린샷: /workspace/downloads/church-task-talk/dragdrop-*.png
@@ -123,7 +123,7 @@ def main():
             page.on('pageerror', lambda e: errors.append(f'{tag} pageerror: {e}'))
             page.on('console', lambda m: errors.append(f'{tag} console.error: {m.text}') if m.type == 'error' else None)
 
-        check('sw.js 캐시 버전 v4', "CACHE_NAME = 'church-task-talk-v4'" in sw_text, sw_text[:120])
+        check('sw.js 캐시 버전 v5', "CACHE_NAME = 'church-task-talk-v5'" in sw_text, sw_text[:120])
 
         # ================= 모바일 390×844 =================
         c1 = new_ctx(mobile=True)
@@ -165,7 +165,7 @@ def main():
               dz_box and dz_box['x'] >= 0 and dz_box['x'] + dz_box['width'] <= 390
               and admin.evaluate('document.documentElement.scrollWidth <= 390'),
               (dz_box, admin.evaluate('document.documentElement.scrollWidth')))
-        check('파일 첨부 안내: 최대 용량·개수·현재 0/5', '최대 10MB' in admin.inner_text('#composeForm') and '0/5' in admin.inner_text('#composeForm'))
+        check('파일 첨부 안내: 최대 용량·개수·현재 0/100', '최대 1GB' in admin.inner_text('#composeForm') and '0/100' in admin.inner_text('#composeForm'))
         admin.screenshot(path=str(SHOTS / 'dragdrop-01-compose-mobile.png'))
 
         # ---------- 2. dragenter/dragover 하이라이트 → dragleave 해제 ----------
@@ -187,8 +187,8 @@ def main():
         c = chips(admin)
         check('drop: 파일 1개 첨부 + 하이라이트 해제', len(c) == 1 and '안내문_초안.txt' in c[0]
               and not admin.evaluate("document.getElementById('composeDropzone').classList.contains('drag-over')"), c)
-        check('drop 후: 안내 문구·개수 표시(1개 첨부됨·1/5)',
-              '1개 첨부됨' in admin.inner_text('#composeDropzone') and '1/5' in admin.inner_text('#composeForm'),
+        check('drop 후: 안내 문구·개수 표시(1개 첨부됨·1/100)',
+              '1개 첨부됨' in admin.inner_text('#composeDropzone') and '1/100' in admin.inner_text('#composeForm'),
               admin.inner_text('#composeDropzone'))
 
         # ---------- 4. drop 2회차: 기존 목록 유지 + 누적 ----------
@@ -198,7 +198,7 @@ def main():
         c = chips(admin)
         check('drop 두 번째: 기존 1개 유지 + 2개 누적(총 3개)',
               len(c) == 3 and all(k in ' '.join(c) for k in ['안내문_초안.txt', '주보_시안.txt', '예배_순서.txt']), c)
-        check('누적 후 개수 표시(3개 첨부됨·3/5)', '3개 첨부됨' in admin.inner_text('#composeDropzone') and '3/5' in admin.inner_text('#composeForm'))
+        check('누적 후 개수 표시(3개 첨부됨·3/100)', '3개 첨부됨' in admin.inner_text('#composeDropzone') and '3/100' in admin.inner_text('#composeForm'))
         admin.screenshot(path=str(SHOTS / 'dragdrop-03-compose-files-added.png'))
 
         # ---------- 5. 중복 파일은 건너뜀 ----------
@@ -239,16 +239,31 @@ def main():
               len(c) == 4 and any('_클릭선택.txt' in x for x in c), c)
         check('파일 입력: multiple 속성 유지', admin.evaluate("document.getElementById('fileInput').multiple === true"))
 
-        # ---------- 9. 최대 5개 제한 ----------
+        # ---------- 9. 최대 100개 제한 ----------
+        # 4개가 붙어 있는 상태에서 95개를 한 번에 더해 99개로 만들고, 그 뒤 2개를 drop해 100개에서 1개가 빠지는지 본다
+        many = [(f'일괄_{i:02d}.txt', f'파일 {i}', 'text/plain') for i in range(1, 96)]
+        dt_many = make_dt(admin, many)
+        admin.dispatch_event('#composeDropzone', 'drop', {'dataTransfer': dt_many})
+        admin.wait_for_function("document.querySelectorAll('#composeFiles .file-chip').length === 99", timeout=15000)
+        check('99개 누적: 개수 안내 99/100', '99/100' in admin.inner_text('#composeForm'))
+        check('100개 목록: 목록 영역 max-height + 스크롤',
+              admin.evaluate("(() => { const el = document.getElementById('composeFiles'); const cs = getComputedStyle(el); return el.scrollHeight > el.clientHeight && cs.overflowY === 'auto'; })()"))
+        box = admin.evaluate("(() => { const r = document.getElementById('composeForm').getBoundingClientRect(); return r.height; })()")
+        check('100개 목록: 폼이 끝없이 길어지지 않음(목록이 스크롤로 잘림)', box < 1400, box)
+        check('목록 요약: 총 개수·용량 + 전체 비우기 버튼', '총 99개' in admin.inner_text('#composeFilesSummary') and admin.locator('#composeForm [data-action="clear-pending-files"]').count() == 1)
         dt_over = make_dt(admin, [('추가_파일1.txt', '추가 1', 'text/plain'), ('추가_파일2.txt', '추가 2', 'text/plain')])
         admin.dispatch_event('#composeDropzone', 'drop', {'dataTransfer': dt_over})
-        admin.wait_for_function("document.querySelectorAll('#composeFiles .file-chip').length === 5")
+        admin.wait_for_function("document.querySelectorAll('#composeFiles .file-chip').length === 100")
         c = chips(admin)
-        check('최대 5개: 4개 상태에서 2개 drop → 1개만 붙고 1개 제외 안내',
-              len(c) == 5 and '추가_파일1.txt' in ' '.join(c) and '추가_파일2.txt' not in ' '.join(c)
-              and '빼고' in admin.inner_text('#toast'), (c, admin.inner_text('#toast')))
-        check('5/5 표시', '5/5' in admin.inner_text('#composeForm'))
-        admin.screenshot(path=str(SHOTS / 'dragdrop-04-compose-5files.png'))
+        check('최대 100개: 99개 상태에서 2개 drop → 1개만 붙고 1개 제외 안내',
+              len(c) == 100 and '추가_파일1.txt' in ' '.join(c) and '추가_파일2.txt' not in ' '.join(c)
+              and '빼고' in admin.inner_text('#toast'), (len(c), admin.inner_text('#toast')))
+        check('100/100 표시', '100/100' in admin.inner_text('#composeForm'))
+        admin.screenshot(path=str(SHOTS / 'dragdrop-04-compose-100files.png'))
+        # 전체 비우기 버튼
+        admin.locator('#composeForm [data-action="clear-pending-files"]').click()
+        admin.wait_for_function("document.querySelectorAll('#composeFiles .file-chip').length === 0")
+        check('전체 비우기: 첨부 목록 0개·목록 상자 숨김', '0/100' in admin.inner_text('#composeForm') and admin.evaluate("document.getElementById('composeFilesBox').classList.contains('hidden')"))
 
         # ---------- 10. 업무 상세 댓글 창(.composer)에 끌어다 놓기 ----------
         admin.locator('[data-action="close-overlay"]').click()

@@ -5,6 +5,8 @@ tests/workhours_ui_report.json
 tests/groups_report.json
 tests/groups_ui_report.json
 tests/dragdrop_ui_report.json
+tests/upload_report.json
+tests/upload_ui_report.json
 __pycache__/
 node_modules/
 .DS_Store

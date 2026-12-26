@@ -35,6 +35,7 @@
     memberDetailId: null, memberEditId: null,
     overlayMode: null, openTaskId: null, taskDetail: null, taskLastSeq: 0, taskReturnTo: null, loadingTask: false,
     compose: null, pendingFiles: [], msgPendingFiles: [], msgDraft: '', fileTarget: '',
+    composeCreatedTaskId: '', upload: null, uploadJob: null,
     adminView: null, sheetOpen: false, sheetKind: '',
     syncing: false, loggedIn: false, sendingMsg: false, sendingTask: false, statusBusy: false,
     installPrompt: null, pushStatus: null, pushBusy: false,
@@ -118,8 +119,22 @@
     var n = Number(bytes || 0);
     if (n < 1024) return n + 'B';
     if (n < 1024 * 1024) return (n / 1024).toFixed(n < 10240 ? 1 : 0) + 'KB';
-    return (n / 1024 / 1024).toFixed(1) + 'MB';
+    if (n < 1024 * 1024 * 1024) return (n / 1024 / 1024).toFixed(1) + 'MB';
+    return (n / 1024 / 1024 / 1024).toFixed(2) + 'GB';
   }
+  /* ---------- 첨부 한도(서버 설정값) : 최대 100개 · 파일당 1GB · 10MB 초과는 공유드라이브 직접 업로드 ---------- */
+  function maxFileBytes() { return Number((state.settings && state.settings.maxFileMB) || 1024) * 1024 * 1024; }
+  function maxFilesPerMessage() { return Number((state.settings && state.settings.maxFiles) || 100); }
+  function directThresholdBytes() { return Number((state.settings && state.settings.directThresholdMB) || 10) * 1024 * 1024; }
+  function uploadChunkBytes() { return Number((state.settings && state.settings.chunkSizeBytes) || (8 * 1024 * 1024)); }
+  function maxMBLabel() {
+    var mb = Number((state.settings && state.settings.maxFileMB) || 1024);
+    if (mb >= 1024) return (mb % 1024 === 0 ? (mb / 1024) : (mb / 1024).toFixed(1)) + 'GB';
+    return mb + 'MB';
+  }
+  function thresholdLabel() { return Number((state.settings && state.settings.directThresholdMB) || 10) + 'MB'; }
+  function isDirectItem(f) { return !!(f && (f.kind === 'direct' || Number(f.size || 0) > directThresholdBytes())); }
+  function pendingTotalSize(list) { var t = 0; (list || []).forEach(function (f) { t += Number(f.size || 0); }); return t; }
   function initialOf(name) {
     var s = String(name || '?').trim();
     if (!s) return '?';
@@ -292,6 +307,7 @@
       stopRoomPolling();
       state.overlayMode = null; state.openTaskId = null; state.taskDetail = null;
       state.msgDraft = ''; state.msgPendingFiles = []; state.pendingFiles = [];
+      state.compose = null; state.composeCreatedTaskId = ''; state.upload = null; state.uploadJob = null; state.sendingTask = false; state.sendingMsg = false;
       closeSheet(); renderOverlay();
     }
   }
@@ -772,9 +788,16 @@
   }
 
   function closeOverlay() {
+    // 업로드 중에 닫거나 뒤로 가면 먼저 확인한다(남은 파일은 전송되지 않음).
+    if (state.upload && state.upload.active) {
+      if (!window.confirm('파일을 업로드하는 중입니다.\n지금 닫으면 남은 파일은 전송되지 않습니다. 그래도 닫을까요?')) return;
+      if (state.uploadJob) state.uploadJob.cancelled = true;
+      state.upload = null; state.uploadJob = null; state.sendingTask = false; state.sendingMsg = false;
+    }
     if (state.overlayMode === 'task') {
       stopRoomPolling();
       state.openTaskId = null; state.taskDetail = null; state.msgDraft = ''; state.msgPendingFiles = [];
+      if (state.uploadJob && state.uploadJob.context === 'msg') { state.upload = null; state.uploadJob = null; }
       closeSheet();
       if (state.taskReturnTo === 'member' && state.memberDetailId) {
         state.overlayMode = 'member'; state.taskReturnTo = null; renderOverlay();
@@ -784,11 +807,19 @@
       syncNow({ silent: true, badge: false });
       return;
     }
+    if (state.overlayMode === 'compose') {
+      // 업무는 이미 만들어졌고 일부 파일만 못 올린 상태면 → 대화방으로 이동
+      if (state.composeCreatedTaskId) { openTaskFromCompose(state.composeCreatedTaskId); return; }
+      state.compose = null; state.pendingFiles = []; state.upload = null; state.uploadJob = null; state.sendingTask = false;
+      state.overlayMode = null; closeSheet(); renderOverlay(); return;
+    }
     state.overlayMode = null; closeSheet(); renderOverlay();
   }
 
   function openTask(taskId, opts) {
     opts = opts || {};
+    if (state.upload && state.upload.active && state.uploadJob) state.uploadJob.cancelled = true;
+    state.upload = null; state.uploadJob = null; state.sendingTask = false; state.sendingMsg = false;
     state.openTaskId = taskId; state.taskDetail = null; state.taskLastSeq = 0; state.msgDraft = ''; state.msgPendingFiles = [];
     state.overlayMode = 'task';
     state.taskReturnTo = opts.fromMember ? 'member' : null;
@@ -932,6 +963,11 @@
 
   function attachmentHtml(a, mine) {
     var mime = String(a.mime || '');
+    // 10MB 초과(대용량 직접 업로드) 파일은 앱이 base64로 내려받지 않고 Google 드라이브 링크로 연다.
+    if (a.direct) {
+      return '<a class="att-file att-direct" href="' + esc(a.driveUrl || '#') + '" target="_blank" rel="noopener">' +
+        '<span class="att-icon">📄</span><span style="min-width:0"><span class="att-name" style="display:block">' + esc(a.name) + '</span><span class="att-size">' + fmtSize(a.size) + ' · Google 드라이브에서 열기</span></span></a>';
+    }
     if (/^image\//.test(mime) && mime !== 'image/svg+xml') {
       return '<img class="att-img" data-att-id="' + esc(a.id) + '" data-att-name="' + esc(a.name) + '" data-att-mime="' + esc(mime) + '" alt="' + esc(a.name) + '">';
     }
@@ -994,18 +1030,23 @@
       return;
     }
     var filesHtml = '';
-    if (state.msgPendingFiles.length) {
-      filesHtml = '<div class="compose-files">' + state.msgPendingFiles.map(function (f, i) {
-        return '<span class="file-chip">📎 ' + esc(f.name) + ' <button type="button" data-action="remove-msg-file" data-idx="' + i + '" aria-label="첨부 삭제">✕</button></span>';
-      }).join('') + '</div>';
+    var msgFileCount = state.msgPendingFiles.length;
+    if (msgFileCount) {
+      var msgChips = state.msgPendingFiles.map(function (f, i) {
+        return '<span class="file-chip' + (isDirectItem(f) ? ' direct' : '') + '">📎 <span class="file-chip-name">' + esc(f.name) + '</span> <small style="opacity:.6">' + fmtSize(f.size) + '</small>' + (isDirectItem(f) ? ' <em class="chip-direct">드라이브 직접</em>' : '') + ' <button type="button" data-action="remove-msg-file" data-idx="' + i + '" aria-label="첨부 삭제">✕</button></span>';
+      }).join('');
+      filesHtml = '<div class="compose-files-box"><div class="files-summary"><span>총 ' + msgFileCount + '개 · ' + fmtSize(pendingTotalSize(state.msgPendingFiles)) + '</span><button type="button" class="link-btn" data-action="clear-msg-files">전체 비우기</button></div><div class="compose-files" id="msgComposeFiles">' + msgChips + '</div></div>';
     }
+    var busy = !!(state.upload && state.upload.active);
     foot.innerHTML = '<div class="composer" data-dropzone="msg">' + filesHtml +
+      '<div class="upload-progress hidden" id="msgUploadProgress" data-upload-progress="msg"></div>' +
       '<div class="composer-row">' +
-      '<button type="button" class="paperclip" data-action="pick-file" data-target="msg" aria-label="파일 첨부">📎</button>' +
-      '<textarea id="msgInput" rows="1" placeholder="메시지 입력" aria-label="메시지 입력">' + esc(state.msgDraft) + '</textarea>' +
-      '<button type="button" class="send-btn" data-action="send-msg" aria-label="보내기"><svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2.5-6.5L4 12z"/></svg></button>' +
+      '<button type="button" class="paperclip" data-action="pick-file" data-target="msg" aria-label="파일 첨부"' + (busy ? ' disabled' : '') + '>📎</button>' +
+      '<textarea id="msgInput" rows="1" placeholder="메시지 입력" aria-label="메시지 입력"' + (busy ? ' disabled' : '') + '>' + esc(state.msgDraft) + '</textarea>' +
+      '<button type="button" class="send-btn" data-action="send-msg" aria-label="보내기"' + (busy || state.sendingMsg ? ' disabled' : '') + '><svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2.5-6.5L4 12z"/></svg></button>' +
       '</div></div>';
     autoGrow($('msgInput'));
+    renderUploadProgress();
   }
 
   function autoGrow(ta) {
@@ -1134,6 +1175,8 @@
   function openCompose() {
     state.compose = { title: '', body: '', targetIds: [], dueDate: '', category: 'common', categoryAuto: true };
     state.pendingFiles = [];
+    state.composeCreatedTaskId = '';
+    state.upload = null; state.uploadJob = null;
     state.overlayMode = 'compose';
     state.adminView = null;
     renderOverlay();
@@ -1175,60 +1218,334 @@
       return '<button type="button" class="cat-chip' + (c.category === k ? ' on' : '') + '" data-action="set-compose-category" data-category="' + k + '">' + esc(GROUP_LABELS[k]) + '</button>';
     }).join('');
     var fileCount = state.pendingFiles.length;
-    var maxMB = state.settings.maxFileMB || 10;
+    var maxFiles = maxFilesPerMessage();
     var filesHtml = state.pendingFiles.map(function (f, i) {
-      return '<span class="file-chip">📎 ' + esc(f.name) + ' <small style="opacity:.6">' + fmtSize(f.size) + '</small> <button type="button" data-action="remove-pending-file" data-idx="' + i + '" aria-label="첨부 삭제">✕</button></span>';
+      return '<span class="file-chip' + (isDirectItem(f) ? ' direct' : '') + '">📎 <span class="file-chip-name">' + esc(f.name) + '</span> <small style="opacity:.6">' + fmtSize(f.size) + '</small>' + (isDirectItem(f) ? ' <em class="chip-direct">드라이브 직접</em>' : '') + ' <button type="button" data-action="remove-pending-file" data-idx="' + i + '" aria-label="첨부 삭제">✕</button></span>';
     }).join('');
     var prevScroller = document.querySelector('#overlay .overlay-body');
     var prevScroll = (prevScroller && prevScroller.querySelector('#composeForm')) ? prevScroller.scrollTop : 0;
+    var composeBusy = !!(state.upload && state.upload.active);
     $('overlay').innerHTML =
       '<div class="overlay-head"><button type="button" class="icon-btn" data-action="close-overlay" aria-label="뒤로">←</button>' +
       '<div class="overlay-title">새 업무 지시<span class="overlay-sub">여러 교역자·직원에게 한 번에 지시할 수 있어요</span></div></div>' +
       '<div class="overlay-body"><form id="composeForm" class="form">' +
       '<div><div class="field-label">제목 <span class="hint">' + c.title.length + '/' + 80 + '</span></div><input class="input" id="composeTitle" maxlength="80" placeholder="예: 주일 2부 예배 안내문 제작" value="' + esc(c.title) + '"></div>' +
       '<div><div class="field-label">지시 내용 <span class="hint">첫 말풍선으로 표시됩니다</span></div><textarea class="textarea" id="composeBody" maxlength="5000" placeholder="무엇을, 언제까지, 어떻게 해 주면 되는지 적어 주세요.">' + esc(c.body) + '</textarea></div>' +
-      '<div class="attach-field"><div class="field-label">파일 첨부 <span class="hint">최대 ' + maxMB + 'MB · 5개 · ' + fileCount + '/5</span></div>' +
+      '<div class="attach-field"><div class="field-label">파일 첨부 <span class="hint" id="composeFileHint">최대 ' + maxMBLabel() + ' · ' + maxFiles + '개 · ' + fileCount + '/' + maxFiles + '</span></div>' +
       '<button type="button" class="dropzone' + (fileCount ? ' has-files' : '') + '" id="composeDropzone" data-action="pick-file" data-target="compose" data-dropzone="compose" aria-label="파일을 여기에 끌어다 놓거나 눌러서 선택하세요">' +
       '<span class="dz-icon" aria-hidden="true">📎</span>' +
       '<span class="dz-main">파일을 여기에 <b>끌어다 놓거나</b> 눌러서 선택하세요</span>' +
-      '<span class="dz-sub">' + (fileCount ? (fileCount + '개 첨부됨 · 더 끌어다 놓거나 눌러서 추가할 수 있어요') : '여러 파일 선택 가능 · 나누어 여러 번 놓아도 돼요') + '</span>' +
+      '<span class="dz-sub">' + (fileCount ? (fileCount + '개 첨부됨 · 더 끌어다 놓거나 눌러서 추가할 수 있어요') : '여러 파일 선택 가능 · 나누어 여러 번 놓아도 돼요 · ' + thresholdLabel() + ' 초과는 공유드라이브 직접 업로드') + '</span>' +
       '</button>' +
-      '<div class="compose-files' + (filesHtml ? '' : ' hidden') + '" id="composeFiles">' + filesHtml + '</div></div>' +
+      '<div class="compose-files-box' + (filesHtml ? '' : ' hidden') + '" id="composeFilesBox">' +
+      '<div class="files-summary"><span id="composeFilesSummary">총 ' + fileCount + '개 · ' + fmtSize(pendingTotalSize(state.pendingFiles)) + '</span><button type="button" class="link-btn" data-action="clear-pending-files">전체 비우기</button></div>' +
+      '<div class="compose-files" id="composeFiles">' + filesHtml + '</div></div></div>' +
       '<div><div class="field-label">대상자 <span class="hint">' + c.targetIds.length + '명 선택</span></div><div id="targetPicks" class="target-picks">' + picks + '</div></div>' +
       '<div><div class="field-label">업무 분류 <span class="hint">' + (c.categoryAuto ? '대상자 직군에 맞춰 자동' : '직접 선택') + '</span></div><div class="cat-row" id="composeCategories">' + catChips + '</div></div>' +
       '<div><div class="field-label">마감일 <span class="hint">선택</span></div><input class="input" type="date" id="composeDue" value="' + esc(c.dueDate) + '"></div>' +
-      '<button type="submit" class="btn btn-yellow btn-block" id="composeSubmit" style="margin-top:4px">' + (state.sendingTask ? '지시 보내는 중…' : '지시 보내기') + '</button>' +
+      '<div class="upload-progress hidden" id="uploadProgress" data-upload-progress="compose"></div>' +
+      '<button type="submit" class="btn btn-yellow btn-block" id="composeSubmit" style="margin-top:4px"' + ((state.sendingTask || composeBusy) ? ' disabled' : '') + '>' + (state.sendingTask ? '지시 보내는 중…' : (state.composeCreatedTaskId ? '대화방 보기' : '지시 보내기')) + '</button>' +
       '<p class="card-sub">지시하면 대상자에게 알림이 가고, 각 대상자별로 <b>미확인 → 확인 → 진행중 → 완료</b> 상태가 추적됩니다.</p>' +
       '</form></div>';
     if (prevScroll) {
       var nextScroller = document.querySelector('#overlay .overlay-body');
       if (nextScroller) nextScroller.scrollTop = prevScroll;
     }
+    renderUploadProgress();
+    if (state.upload && state.upload.active) {
+      var upEl = $('uploadProgress');
+      if (upEl && upEl.scrollIntoView) { try { upEl.scrollIntoView({ block: 'nearest' }); } catch (e) { /* ignore */ } }
+    }
+  }
+
+  /* ---------- 업로드 진행률·이중 업로드 엔진 ----------
+   * 소용량(임계치 이하): 파일마다 upload.simple 요청 1개로 Apps Script 경유 저장(파일별 순차 → 50MB 요청 한도 회피)
+   * 대용량(임계치 초과~최대 1GB): upload.session 으로 받은 Google Drive Resumable 세션 URL에
+   *   브라우저가 8MB 청크를 직접 PUT(실패 시 최대 3회 재시도, 어디까지 받았는지 먼저 확인) → upload.complete 로 연결 */
+  function renderUploadProgress() {
+    var u = state.upload;
+    var els = document.querySelectorAll('[data-upload-progress]');
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      if (!u) { el.classList.add('hidden'); el.innerHTML = ''; continue; }
+      var pct = Math.max(0, Math.min(100, Math.round(Number(u.percent || 0))));
+      var html = '<div class="up-row"><span class="up-label">' + esc(u.label || '업로드 준비 중…') + '</span><span class="up-percent">' + pct + '%</span></div>' +
+        '<div class="up-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + pct + '"><span style="width:' + pct + '%"></span></div>';
+      if (u.error) {
+        html += '<div class="up-error">' + esc(u.error) + '</div>';
+        if (u.canRetry) html += '<button type="button" class="btn btn-yellow btn-sm" data-action="retry-upload">남은 파일 다시 시도 (' + Number(u.remaining || 0) + '개)</button>';
+      }
+      el.innerHTML = html;
+      el.classList.remove('hidden');
+    }
+  }
+
+  function setUploadProgress(index, totalCount, bytesDone, totalBytes, labelSuffix) {
+    if (!state.upload) return;
+    var pct = totalBytes > 0 ? Math.floor(bytesDone / totalBytes * 100) : 0;
+    if (pct > 99 && index >= totalCount) pct = 100;
+    if (pct < 0) pct = 0;
+    state.upload.index = index; state.upload.percent = pct;
+    state.upload.label = '파일 ' + index + '/' + totalCount + ' · ' + pct + '% · ' + labelSuffix;
+    renderUploadProgress();
+  }
+
+  function waitMs(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); }
+
+  /* 소용량 파일 1개를 dataURL 로 읽는다(기존 규칙: 500KB 넘는 jpeg/png/webp 는 1600px JPEG 0.82로 압축). */
+  function prepareSmallPayload(item) {
+    var file = item.file;
+    var compress = /^image\/(jpeg|png|webp)$/.test(file.type) && file.size > 500 * 1024;
+    return new Promise(function (resolve, reject) {
+      if (!compress) {
+        var fr = new FileReader();
+        fr.onload = function () { resolve({ name: item.name, mime: item.mime || 'application/octet-stream', data: String(fr.result) }); };
+        fr.onerror = function () { reject(new Error('파일을 읽지 못했습니다: ' + item.name)); };
+        fr.readAsDataURL(file);
+        return;
+      }
+      var url = URL.createObjectURL(file);
+      var img = new Image();
+      img.onload = function () {
+        try {
+          var maxDim = 1600; var scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+          var w = Math.max(1, Math.round(img.width * scale)), h = Math.max(1, Math.round(img.height * scale));
+          var canvas = document.createElement('canvas'); canvas.width = w; canvas.height = h;
+          var ctx = canvas.getContext('2d'); ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, w, h); ctx.drawImage(img, 0, 0, w, h);
+          var dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+          URL.revokeObjectURL(url);
+          resolve({ name: item.name.replace(/\.[^.]+$/, '') + '.jpg', mime: 'image/jpeg', data: dataUrl });
+        } catch (e) { URL.revokeObjectURL(url); reject(e); }
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('이미지를 읽지 못했습니다: ' + item.name)); };
+      img.src = url;
+    });
+  }
+
+  function uploadOneFile(item, ctx, onProgress) {
+    if (isDirectItem(item)) return uploadDirectFile(item, ctx, onProgress);
+    onProgress(0);
+    return prepareSmallPayload(item).then(function (payload) {
+      return api('upload.simple', { taskId: ctx.taskId, messageId: ctx.messageId, file: { name: payload.name, mime: payload.mime, data: payload.data } }, { timeoutMs: 180000 });
+    }).then(function (res) {
+      onProgress(Number(item.size || 0));
+      return res.attachment;
+    });
+  }
+
+  function parseRangeEnd(rangeHeader) {
+    var m = /bytes=(\d+)-(\d+)/.exec(String(rangeHeader || ''));
+    return m ? Number(m[2]) : -1;
+  }
+
+  function putChunkOnce(uploadUrl, blob, start, end, total) {
+    return fetch(uploadUrl, {
+      method: 'PUT', cache: 'no-store',
+      headers: { 'Content-Range': 'bytes ' + start + '-' + end + '/' + total },
+      body: blob
+    }).then(function (res) {
+      if (res.status === 308) {
+        var rng = res.headers.get('Range') || res.headers.get('range') || '';
+        var re = parseRangeEnd(rng);
+        return { file: null, next: re >= 0 ? re + 1 : end + 1, range: rng };
+      }
+      if (res.status === 200 || res.status === 201) {
+        return res.json().then(function (j) { return { file: j, next: null }; }, function () { throw makeErr('드라이브 응답을 읽지 못했습니다.', 'PARSE'); });
+      }
+      var err = makeErr('드라이브 업로드 오류 (' + res.status + ')', 'HTTP_' + res.status);
+      err.status = res.status;
+      err.retryable = res.status >= 500 || res.status === 429 || res.status === 408;
+      throw err;
+    }, function () {
+      var ne = makeErr('네트워크 오류로 업로드가 끊겼습니다.', 'NETWORK');
+      ne.retryable = true;
+      throw ne;
+    });
+  }
+
+  /* 지금 어디까지 받았는지 Google Drive에 물어본다(Content-Range: bytes 별표/총량). */
+  function queryUploadStatus(uploadUrl, total) {
+    return fetch(uploadUrl, { method: 'PUT', cache: 'no-store', headers: { 'Content-Range': 'bytes */' + total }, body: null }).then(function (res) {
+      if (res.status === 308) { var re = parseRangeEnd(res.headers.get('Range') || res.headers.get('range')); return { file: null, next: re >= 0 ? re + 1 : -1 }; }
+      if (res.status === 200 || res.status === 201) return res.json().then(function (j) { return { file: j, next: null }; }, function () { return { file: null, next: -1 }; });
+      return { file: null, next: -1 };
+    }).catch(function () { return { file: null, next: -1 }; });
+  }
+
+  /* 청크 1개 전송 + 일시 오류(네트워크·5xx·429) 시 최대 3회 재시도. 재시도 전에 서버가 어디까지 받았는지 먼저 확인한다. */
+  function putChunkWithRetry(uploadUrl, blob, start, end, total) {
+    var attempt = 0;
+    function tryOnce() {
+      return putChunkOnce(uploadUrl, blob, start, end, total).then(function (r) { return r; }, function (err) {
+        if (!err || !err.retryable || attempt >= 3) throw err;
+        attempt++;
+        return waitMs(900 * attempt).then(function () { return queryUploadStatus(uploadUrl, total); }).then(function (st) {
+          if (st.file) return st;
+          if (st.next === total) return queryUploadStatus(uploadUrl, total);
+          if (st.next > end) return { file: null, next: st.next };
+          return tryOnce();
+        });
+      });
+    }
+    return tryOnce();
+  }
+
+  function uploadDirectFile(item, ctx, onProgress) {
+    var file = item.file;
+    var total = Number(file.size);
+    var chunkSize = uploadChunkBytes();
+    var uploadId = '';
+    return api('upload.session', { taskId: ctx.taskId, messageId: ctx.messageId, name: item.name, mime: item.mime || 'application/octet-stream', size: total }, { timeoutMs: 60000 }).then(function (sess) {
+      if (!sess || !sess.uploadUrl || !sess.uploadId) throw makeErr('업로드 세션을 받지 못했습니다.', 'SESSION');
+      uploadId = sess.uploadId;
+      if (sess.chunkSize) chunkSize = Number(sess.chunkSize);
+      var uploadUrl = sess.uploadUrl;
+      var sent = 0;
+      function next() {
+        if (sent >= total) return queryUploadStatus(uploadUrl, total).then(function (st) { if (st.file) return st.file; throw makeErr('업로드가 끝나지 않았습니다. 다시 시도해 주세요.', 'UPLOAD'); });
+        var end = Math.min(sent + chunkSize, total) - 1;
+        var blob = file.slice(sent, end + 1);
+        return putChunkWithRetry(uploadUrl, blob, sent, end, total).then(function (r) {
+          if (r.file) { onProgress(total); return r.file; }
+          var nextStart = (r.next === null || r.next === undefined) ? (end + 1) : r.next;
+          if (nextStart <= sent) nextStart = end + 1;
+          sent = nextStart;
+          onProgress(Math.min(sent, total));
+          return next();
+        });
+      }
+      return next();
+    }).then(function (driveFile) {
+      if (!driveFile || !driveFile.id) throw makeErr('드라이브가 파일 ID를 돌려주지 않았습니다.', 'UPLOAD');
+      return api('upload.complete', { uploadId: uploadId, fileId: driveFile.id }, { timeoutMs: 60000 });
+    }).then(function (res) { return res.attachment; });
+  }
+
+  /* job = { context:'compose'|'msg', taskId, messageId, files, nextIndex, results, onAttachment } — 실패하면 nextIndex 부터 재시도 */
+  function runUploadJob(job) {
+    var totalCount = job.files.length;
+    var totalBytes = pendingTotalSize(job.files);
+    var doneBefore = 0;
+    for (var k = 0; k < job.nextIndex; k++) doneBefore += Number(job.files[k].size || 0);
+    job.totalBytes = totalBytes;
+    state.uploadJob = job;
+    state.upload = { context: job.context, active: true, index: job.nextIndex, percent: totalBytes ? Math.floor(doneBefore / totalBytes * 100) : 0, label: '업로드 준비 중…', error: '', canRetry: false, remaining: totalCount - job.nextIndex };
+    renderUploadProgress();
+    function step(i, doneBytes) {
+      if (job.cancelled) return Promise.reject(makeErr('업로드를 멈췄습니다.', 'CANCELLED'));
+      if (i >= totalCount) return Promise.resolve(job.results.slice());
+      var item = job.files[i];
+      var direct = isDirectItem(item);
+      var suffix = direct ? '공유드라이브 직접 업로드 중' : '업로드 중';
+      setUploadProgress(i + 1, totalCount, doneBytes, totalBytes, suffix);
+      return uploadOneFile(item, { taskId: job.taskId, messageId: job.messageId }, function (fileDone) {
+        var b = doneBytes + Math.max(0, Math.min(Number(item.size || 0), Number(fileDone || 0)));
+        setUploadProgress(i + 1, totalCount, b, totalBytes, suffix);
+      }).then(function (att) {
+        job.results.push(att);
+        job.nextIndex = i + 1;
+        if (job.onAttachment) { try { job.onAttachment(att, i); } catch (e) { /* ignore */ } }
+        return step(i + 1, doneBytes + Number(item.size || 0));
+      });
+    }
+    return step(job.nextIndex, doneBefore).then(function (list) {
+      if (state.upload) { state.upload.active = false; state.upload.percent = 100; state.upload.label = '파일 ' + totalCount + '/' + totalCount + ' · 100% · 업로드 완료'; }
+      renderUploadProgress();
+      return list;
+    }, function (err) {
+      if (state.upload) {
+        state.upload.active = false;
+        state.upload.error = '파일 ' + Math.min(job.nextIndex + 1, totalCount) + '/' + totalCount + '에서 멈췄어요: ' + ((err && err.message) || err);
+        state.upload.canRetry = job.nextIndex < totalCount;
+        state.upload.remaining = totalCount - job.nextIndex;
+      }
+      renderUploadProgress();
+      throw err;
+    });
+  }
+
+  function openTaskFromCompose(taskId) {
+    state.compose = null; state.pendingFiles = []; state.composeCreatedTaskId = '';
+    state.upload = null; state.uploadJob = null; state.sendingTask = false;
+    openTask(taskId);
+  }
+
+  function finishComposeSuccess(taskId) {
+    state.sendingTask = false;
+    state.composeCreatedTaskId = '';
+    state.upload = null; state.uploadJob = null;
+    state.overlayMode = null; state.compose = null; state.pendingFiles = [];
+    renderOverlay();
+    toast('업무를 지시했어요. 대상자에게 알림을 보냈습니다.');
+    openTask(taskId);
+    syncNow({ silent: true, badge: false });
+  }
+
+  function retryUpload() {
+    var job = state.uploadJob;
+    if (!job) return;
+    if (state.upload && state.upload.active) return;
+    job.cancelled = false;
+    if (job.context === 'compose') {
+      state.sendingTask = true;
+      state.upload = { context: 'compose', active: true, index: job.nextIndex, percent: 0, label: '업로드 준비 중…', error: '', canRetry: false, remaining: job.files.length - job.nextIndex };
+      renderCompose();
+      runUploadJob(job).then(function () {
+        finishComposeSuccess(job.taskId);
+      }).catch(function (e) {
+        state.sendingTask = false;
+        if (e && e.code === 'CANCELLED') { renderCompose(); return; }
+        renderCompose();
+        toast('파일을 올리다 또 멈췄어요: ' + e.message, 3500);
+      });
+      return;
+    }
+    state.sendingMsg = true;
+    state.upload = { context: 'msg', active: true, index: job.nextIndex, percent: 0, label: '업로드 준비 중…', error: '', canRetry: false, remaining: job.files.length - job.nextIndex };
+    renderRoomFoot();
+    runUploadJob(job).then(function () {
+      state.sendingMsg = false; state.upload = null; state.uploadJob = null;
+      renderRoomFoot(); updateRoomDynamic();
+      toast('남은 파일을 모두 보냈어요.');
+      syncNow({ silent: true, badge: false, noRender: true }).then(function () { renderChrome(); });
+    }).catch(function (e) {
+      state.sendingMsg = false;
+      if (e && e.code === 'CANCELLED') { renderRoomFoot(); return; }
+      renderRoomFoot();
+      toast('파일을 올리다 또 멈췄어요: ' + e.message, 3500);
+    });
   }
 
   function submitCompose() {
     if (state.sendingTask) return;
     var c = state.compose;
+    if (!c) return;
+    if (state.composeCreatedTaskId) { openTaskFromCompose(state.composeCreatedTaskId); return; }
+    if (state.upload && state.upload.active) return;
     var title = (c.title || '').trim();
     var body = (c.body || '').trim();
     if (!title) { toast('업무 제목을 입력하세요.'); var ti = $('composeTitle'); if (ti) ti.focus(); return; }
     if (!body && !state.pendingFiles.length) { toast('지시 내용을 입력하세요.'); var bi = $('composeBody'); if (bi) bi.focus(); return; }
     if (!c.targetIds.length) { toast('업무를 받을 교역자·직원을 선택하세요.'); return; }
     state.sendingTask = true;
-    var btn = $('composeSubmit'); if (btn) { btn.disabled = true; btn.textContent = '지시 보내는 중…'; }
+    var files = state.pendingFiles.slice();
+    renderCompose();
     api('task.create', {
-      title: title, content: body, targetIds: c.targetIds.slice(), dueDate: c.dueDate || '', category: c.category || 'common', attachments: state.pendingFiles.slice()
-    }, { timeoutMs: 120000 }).then(function (res) {
-      state.sendingTask = false;
-      state.overlayMode = null; state.compose = null; state.pendingFiles = [];
-      renderOverlay();
-      toast('업무를 지시했어요. 대상자에게 알림을 보냈습니다.');
-      openTask(res.taskId);
-      syncNow({ silent: true, badge: false });
+      title: title, content: body, targetIds: c.targetIds.slice(), dueDate: c.dueDate || '', category: c.category || 'common', attachmentCount: files.length
+    }, { timeoutMs: 90000 }).then(function (res) {
+      state.composeCreatedTaskId = res.taskId;
+      if (!files.length) { finishComposeSuccess(res.taskId); return null; }
+      state.upload = { context: 'compose', active: true, index: 0, percent: 0, label: '업로드 준비 중…', error: '', canRetry: false, remaining: files.length };
+      renderCompose();
+      return runUploadJob({ context: 'compose', taskId: res.taskId, messageId: res.messageId, files: files, nextIndex: 0, results: [] }).then(function () {
+        finishComposeSuccess(res.taskId);
+      });
     }).catch(function (e) {
       state.sendingTask = false;
-      if (btn) { btn.disabled = false; btn.textContent = '지시 보내기'; }
-      toast('지시를 보내지 못했습니다: ' + e.message);
+      if (e && e.code === 'CANCELLED') { renderCompose(); return; }
+      renderCompose();
+      if (state.composeCreatedTaskId) toast('업무는 저장됐지만 파일을 올리다 멈췄어요: ' + e.message, 4000);
+      else toast('지시를 보내지 못했습니다: ' + e.message);
     });
   }
 
@@ -1344,7 +1661,7 @@
       '<p class="card-sub" style="word-break:break-all">공개키: <code>' + esc(s.vapidPublicKey || '-') + '</code></p>' +
       '<p class="card-sub">내장 전송은 Apps Script에서 VAPID 서명(ES256)과 aes128gcm 암호화를 직접 계산해 발송합니다. 별도 릴레이 서버를 두려면 스크립트 속성 <code>WT_PUSH_RELAY_URL</code>·<code>WT_PUSH_RELAY_KEY</code>를 설정하세요.</p></div>' +
       '<div class="card"><div class="card-title">연결 정보</div>' +
-      '<div class="card-sub">서버 버전: <b>v' + esc(state.version || '') + '</b><br>서버 시각: ' + esc(state.serverTime ? fmtDateShort(state.serverTime) + ' ' + fmtClock(state.serverTime) : '-') + '<br>파일 최대 크기: ' + (s.maxFileMB || 10) + 'MB · 한 번에 5개<br>앱 주소: ' + esc(location.origin + location.pathname) + '</div></div>' +
+      '<div class="card-sub">서버 버전: <b>v' + esc(state.version || '') + '</b><br>서버 시각: ' + esc(state.serverTime ? fmtDateShort(state.serverTime) + ' ' + fmtClock(state.serverTime) : '-') + '<br>파일 최대 크기: ' + maxMBLabel() + ' · 한 번에 최대 ' + maxFilesPerMessage() + '개<br>' + thresholdLabel() + ' 초과 파일은 브라우저가 공유드라이브로 직접 업로드(8MB 청크)<br>앱 주소: ' + esc(location.origin + location.pathname) + '</div></div>' +
       '</div></div>';
   }
 
@@ -1423,26 +1740,60 @@
 
   function sendMessage() {
     if (state.sendingMsg || !state.taskDetail) return;
+    if (state.upload && state.upload.active) return;
     var body = (state.msgDraft || '').trim();
     var files = state.msgPendingFiles.slice();
     if (!body && !files.length) return;
+    if (state.uploadJob && state.uploadJob.context === 'msg' && state.upload && state.upload.canRetry) {
+      toast('먼저 「남은 파일 다시 시도」를 눌러 주세요.');
+      return;
+    }
     state.sendingMsg = true;
-    api('task.comment', { taskId: state.taskDetail.task.id, body: body, attachments: files }, { timeoutMs: 120000 }).then(function (res) {
-      state.sendingMsg = false;
+    var d = state.taskDetail;
+    api('task.comment', { taskId: d.task.id, body: body, attachments: [], attachmentCount: files.length }, { timeoutMs: 90000 }).then(function (res) {
       state.msgDraft = ''; state.msgPendingFiles = [];
-      var d = state.taskDetail;
-      if (d && state.openTaskId === d.task.id) {
-        if (!d.messages.some(function (m) { return m.id === res.message.id; })) d.messages.push(res.message);
-        d.messages.sort(function (a, b) { return Number(a.seq) - Number(b.seq); });
+      var dd = state.taskDetail;
+      if (dd && state.openTaskId === d.task.id) {
+        if (!dd.messages.some(function (m) { return m.id === res.message.id; })) dd.messages.push(res.message);
+        dd.messages.sort(function (a, b) { return Number(a.seq) - Number(b.seq); });
         state.taskLastSeq = Math.max(state.taskLastSeq, Number(res.seq));
         updateRoomDynamic();
         renderRoomFoot();
         scrollRoomToBottom();
       }
-      syncNow({ silent: true, badge: false, noRender: true }).then(function () { renderChrome(); });
+      if (!files.length) {
+        state.sendingMsg = false; renderRoomFoot();
+        syncNow({ silent: true, badge: false, noRender: true }).then(function () { renderChrome(); });
+        return null;
+      }
+      var job = {
+        context: 'msg', taskId: d.task.id, messageId: res.message.id, files: files, nextIndex: 0, results: [],
+        onAttachment: function (att) {
+          var ddd = state.taskDetail;
+          if (!ddd) return;
+          for (var i = 0; i < ddd.messages.length; i++) {
+            if (String(ddd.messages[i].id) === String(res.message.id)) {
+              ddd.messages[i].attachments = (ddd.messages[i].attachments || []).concat([att]);
+              break;
+            }
+          }
+          updateRoomDynamic();
+        }
+      };
+      state.upload = { context: 'msg', active: true, index: 0, percent: 0, label: '업로드 준비 중…', error: '', canRetry: false, remaining: files.length };
+      renderRoomFoot();
+      return runUploadJob(job).then(function () {
+        state.sendingMsg = false; state.upload = null; state.uploadJob = null;
+        renderRoomFoot();
+        toast(files.length + '개 파일을 보냈어요.');
+        syncNow({ silent: true, badge: false, noRender: true }).then(function () { renderChrome(); });
+      });
     }).catch(function (e) {
       state.sendingMsg = false;
-      toast('메시지를 보내지 못했습니다: ' + e.message);
+      if (e && e.code === 'CANCELLED') { renderRoomFoot(); return; }
+      renderRoomFoot();
+      if (state.uploadJob && state.uploadJob.context === 'msg') toast('메시지는 전송됐지만 파일을 올리다 멈췄어요: ' + e.message, 4000);
+      else toast('메시지를 보내지 못했습니다: ' + e.message);
     });
   }
 
@@ -1612,34 +1963,20 @@
     } catch (e) { /* ignore */ }
   }
 
-  /* ---------- 첨부파일 ---------- */
+  /* ---------- 첨부파일 ----------
+   * 파일은 목록에 File 객체만 보관한다(100개를 한꺼번에 base64로 메모리에 올리지 않는다).
+   * 전송할 때 한 파일씩: 임계치 이하 → prepareSmallPayload(upload.simple), 임계치 초과 → uploadDirectFile(공유드라이브 직접). */
   function readFilePrepared(file) {
-    var maxMB = state.settings.maxFileMB || 10;
+    var maxBytes = maxFileBytes();
+    var threshold = directThresholdBytes();
     return new Promise(function (resolve, reject) {
-      if (file.size > maxMB * 1024 * 1024) { reject(new Error('파일이 너무 큽니다(최대 ' + maxMB + 'MB): ' + file.name)); return; }
-      var compress = /^image\/(jpeg|png|webp)$/.test(file.type) && file.size > 500 * 1024;
-      if (!compress) {
-        var fr = new FileReader();
-        fr.onload = function () { resolve({ name: file.name, mime: file.type || 'application/octet-stream', size: file.size, data: String(fr.result) }); };
-        fr.onerror = function () { reject(new Error('파일을 읽지 못했습니다: ' + file.name)); };
-        fr.readAsDataURL(file);
+      if (file.size > maxBytes) { reject(new Error('파일이 너무 큽니다(최대 ' + maxMBLabel() + '): ' + file.name)); return; }
+      var mime = file.type || 'application/octet-stream';
+      if (file.size > threshold) {
+        resolve({ name: file.name, mime: mime, size: file.size, kind: 'direct', file: file });
         return;
       }
-      var url = URL.createObjectURL(file);
-      var img = new Image();
-      img.onload = function () {
-        try {
-          var maxDim = 1600; var scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-          var w = Math.max(1, Math.round(img.width * scale)), h = Math.max(1, Math.round(img.height * scale));
-          var canvas = document.createElement('canvas'); canvas.width = w; canvas.height = h;
-          var ctx = canvas.getContext('2d'); ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, w, h); ctx.drawImage(img, 0, 0, w, h);
-          var dataUrl = canvas.toDataURL('image/jpeg', 0.82);
-          URL.revokeObjectURL(url);
-          resolve({ name: file.name.replace(/\.[^.]+$/, '') + '.jpg', mime: 'image/jpeg', size: Math.round(dataUrl.length * 3 / 4), data: dataUrl });
-        } catch (e) { URL.revokeObjectURL(url); reject(e); }
-      };
-      img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('이미지를 읽지 못했습니다: ' + file.name)); };
-      img.src = url;
+      resolve({ name: file.name, mime: mime, size: file.size, kind: 'small', file: file });
     });
   }
 
@@ -1648,11 +1985,14 @@
   }
 
   function addFiles(fileList, forTarget) {
+    if (state.upload && state.upload.active) return;
+    if (state.uploadJob && state.upload && state.upload.canRetry) { toast('남은 파일을 먼저 다시 시도하거나 대화방에서 추가해 주세요.'); return; }
     var kind = (forTarget === 'msg' || forTarget === 'compose') ? forTarget : (state.fileTarget === 'msg' ? 'msg' : 'compose');
     state.fileTarget = kind;
     var listTarget = kind === 'msg' ? state.msgPendingFiles : state.pendingFiles;
     var all = Array.prototype.slice.call(fileList || []);
     if (!all.length) return;
+    var maxFiles = maxFilesPerMessage();
     // 이미 붙어 있는 파일과 같은 파일(이름·크기·형식)은 조용히 건너뛴다
     var exist = {};
     listTarget.forEach(function (p) { exist[pendingFileKey(p)] = true; });
@@ -1665,8 +2005,8 @@
       files.push(f);
     });
     if (!files.length) { toast('이미 첨부한 파일은 다시 추가하지 않았어요.'); return; }
-    var remain = Math.max(0, 5 - listTarget.length);
-    if (remain <= 0) { toast('한 번에 첨부할 수 있는 파일은 최대 5개입니다.'); return; }
+    var remain = Math.max(0, maxFiles - listTarget.length);
+    if (remain <= 0) { toast('한 번에 첨부할 수 있는 파일은 최대 ' + maxFiles + '개입니다.'); return; }
     var dupSkipped = dupCount;
     var overSkipped = Math.max(0, files.length - remain);
     files = files.slice(0, remain);
@@ -1678,16 +2018,16 @@
         if (!p) return;
         var k = pendingFileKey(p);
         for (var i = 0; i < listTarget.length; i++) { if (pendingFileKey(listTarget[i]) === k) { dupSkipped++; return; } }
-        if (listTarget.length >= 5) { overSkipped++; return; }
+        if (listTarget.length >= maxFiles) { overSkipped++; return; }
         listTarget.push(p); added++;
       });
       if (added > 0 && (dupSkipped > 0 || overSkipped > 0)) {
         var parts = [];
         if (dupSkipped > 0) parts.push('이미 첨부한 ' + dupSkipped + '개는 건너뛰고');
-        if (overSkipped > 0) parts.push('최대 5개를 넘는 ' + overSkipped + '개는 빼고');
+        if (overSkipped > 0) parts.push('최대 ' + maxFiles + '개를 넘는 ' + overSkipped + '개는 빼고');
         toast(parts.join(' ') + ' 붙였어요.');
       } else if (added === 0) {
-        toast(listTarget.length >= 5 ? '한 번에 첨부할 수 있는 파일은 최대 5개입니다.' : '이미 첨부한 파일은 다시 추가하지 않았어요.');
+        toast(listTarget.length >= maxFiles ? ('한 번에 첨부할 수 있는 파일은 최대 ' + maxFiles + '개입니다.') : '이미 첨부한 파일은 다시 추가하지 않았어요.');
       }
       if (kind === 'msg') {
         if (state.overlayMode === 'task') renderRoomFoot();
@@ -1868,6 +2208,9 @@
       case 'pick-file': state.fileTarget = t.getAttribute('data-target') || 'msg'; var fi = $('fileInput'); if (fi) { fi.value = ''; fi.click(); } break;
       case 'remove-pending-file': { var i = Number(t.getAttribute('data-idx')); state.pendingFiles.splice(i, 1); syncComposeStateFromInputs(); renderCompose(); break; }
       case 'remove-msg-file': { var j = Number(t.getAttribute('data-idx')); state.msgPendingFiles.splice(j, 1); renderRoomFoot(); break; }
+      case 'clear-pending-files': state.pendingFiles = []; if (state.overlayMode === 'compose') renderCompose(); break;
+      case 'clear-msg-files': state.msgPendingFiles = []; renderRoomFoot(); break;
+      case 'retry-upload': retryUpload(); break;
       case 'toggle-target': {
         if (!state.compose) break;
         var id = t.getAttribute('data-id');
@@ -2106,6 +2449,15 @@
       if (state.view === 'settings') renderMain();
     });
     window.addEventListener('appinstalled', function () { state.installPrompt = null; toast('홈 화면에 추가되었습니다.'); });
+
+    // 업로드 중에 탭을 닫거나 페이지를 떠나지 않게 경고한다
+    window.addEventListener('beforeunload', function (ev) {
+      if (state.upload && state.upload.active) {
+        ev.preventDefault();
+        ev.returnValue = '';
+        return '';
+      }
+    });
 
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.addEventListener('message', function (ev) {

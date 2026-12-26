@@ -23,7 +23,8 @@
 | **직군·업무 분류 (v1.2.0)** | 직군 `교역자(pastor)` · `사무직원(office)` · `관리직원(facility)`. 업무 분류는 `교역자` · `사무직원` · `관리직원` · `공통(common)`(분류를 고르지 않으면 대상자 직군에 맞춰 자동, 섞이면 공통). 기존에 등록된 교역자(`group` 빈 값)·기존 업무(`category` 빈 값)는 각각 교역자·공통으로 자동 호환 |
 | **필터·조회** | `전체` · `내게 온 업무` · `내가 지시한 업무` · `미확인만 보기`, **직군 필터**(`전체` · `교역자` · `사무직원` · `관리직원`, 공통 업무는 모든 직군에 함께 표시), **대상자별 현황 탭**(교역자·직원별 상태 카운트 + 받은 업무 모아보기) |
 | **재알림** | 미확인 대상자에게 한 명씩 또는 모두에게 다시 알림(`task.nudge`) |
-| **파일 저장·NAS 백업 연계** | 첨부파일을 교회 공유드라이브 「인천성산교회 행정 파일 공용」 아래 `업무지시_자료/YYYY/MM/YYYY-MM-DD_<업무ID>_<제목>/파일명` 으로 저장 |
+| **파일 저장·NAS 백업 연계** | 첨부파일을 교회 공유드라이브 「인천성산교회 행정 파일 공용」 아래 `업무지시_자료/YYYY/MM/YYYY-MM-DD_<업무ID>_<제목>/파일명` 으로 저장. **모든 첨부는 예외 없이 `업무지시_자료` 공유드라이브에 저장** |
+| **이중 파일 업로드 (v1.4.0)** | 한 번에 최대 **100개**, 파일당 최대 **1GB**. **10MB 이하**는 기존처럼 Apps Script 경유(`upload.simple`, 파일마다 요청 1개로 순차 전송 → 50MB 요청 한도 회피), **10MB 초과~1GB**는 Apps Script가 만든 **Google Drive API v3 Resumable Upload 세션 URL**에 브라우저가 **8MB 청크**를 공유드라이브로 **직접 PUT**(일시 오류 최대 3회 재시도) 후 `upload.complete` 가 폴더·세션 일치를 검증하고 첨부로 연결합니다. 파일 목록 스크롤·총 N개/용량 요약·전체 비우기, 진행률(`파일 3/12 · 42% · 공유드라이브 직접 업로드 중`), `beforeunload` 경고 |
 | **웹 푸시(PWA)** | Service Worker + `PushManager` 구독, Apps Script가 **VAPID(ES256) 서명 + RFC 8291 aes128gcm 암호화**를 직접 계산해 발송 |
 | **방해금지 시간** | 교역자별 야간 억제(기본 22:00~07:00) + 예배 시간 억제(주일 낮·저녁, 수요, 금요 — 관리자가 편집). 억제 중 알림은 대기했다가 시간이 끝나면 5분 주기 트리거가 모아서 발송 |
 | **업무 시간 제한** | `Asia/Seoul` 기준 **화~토 09:30~18:00 · 주일 08:00~20:00 · 월요일 휴무**. 일반 교역자·직원(non-admin — 직군과 무관하게 교역자·사무직원·관리직원 모두)은 업무 시간에만 업무·알림을 보고(시간 밖에는 「지금은 업무 시간이 아니에요」 안내 화면 + 다음 시작 시각), 비업무 시간에 쌓인 알림은 5분 트리거가 업무 시간이 열리면 발송합니다. **관리자(isAdmin)는 업무 시간과 무관하게** 항상 작성·열람 가능(시간 밖에는 상단 안내 배지) |
@@ -106,7 +107,12 @@
   - **Synology NAS에서**: Cloud Sync(Google Drive) 또는 rclone 패키지로 같은 공유드라이브의 `업무지시_자료` 폴더만 동기화(단방향 다운로드로 두면 실수 삭제로부터 원본을 보호)
   - 공유드라이브에는 기존 `일정관리` 폴더도 있으니 반드시 **`업무지시_자료` 하위만** 동기화하면 됩니다.
   - 앱에서 **업무를 삭제**하면 드라이브 파일이 휴지통으로 이동하므로 NAS 백업본이 휴지통 이동 전 상태를 지켜 줍니다(미러가 아니라 `복사` 모드 권장).
-- 앱에서의 파일 다운로드는 교역자 토큰으로 인증된 API(`file.get`)를 거치므로 교역자가 Google Workspace 계정이 없어도 받을 수 있습니다. 파일 1개 최대 **10MB**, 한 메시지에 **5개**까지.
+- 앱에서의 파일 다운로드는 교역자 토큰으로 인증된 API(`file.get`)를 거치므로 교역자가 Google Workspace 계정이 없어도 받을 수 있습니다. 파일 1개 최대 **10MB**, 한 메시지에 **100개**까지.
+  - **10MB 초과 파일**은 앱이 base64로 내려받지 않고(Apps Script 응답 한도) 「Google 드라이브에서 열기」 링크(`drive.google.com/file/d/<파일ID>/view`)로 엽니다. 이 파일을 열려면 교회 공유드라이브 접근 권한이 있는 Google 계정으로 로그인해야 할 수 있습니다.
+- **이중 업로드 저장 위치**: 두 경로 모두 같은 업무 폴더(`업무지시_자료/연도/월/날짜_업무ID_제목/`)에 저장됩니다.
+  - 소용량(≤10MB): 브라우저 → Apps Script `upload.simple` → `DriveApp` 폴더 생성·파일 저장
+  - 대용량(10MB 초과~1GB): Apps Script `upload.session` 이 `ScriptApp.getOAuthToken()`(서버에서만 사용, 브라우저에 절대 미전달)으로 Drive API v3 Resumable 세션을 만들고(`Origin: https://iseongsan-web.github.io` 로 CORS 응답 헤더 활성화, 메타데이터에 `parents:[업무폴더]`, `appProperties:{wtupload:<세션ID>}`) **세션 URI만** 브라우저에 돌려줍니다. 브라우저는 `Content-Range: bytes start-end/total` 로 8MB(256KB 배수) 청크를 PUT → 308(Range)/200(파일 JSON) → `upload.complete` 가 Drive API로 ① 파일이 정말 그 업무 폴더(업무지시_자료 아래)에 있고 ② `appProperties.wtupload` 가 이 세션이며 ③ 크기가 맞는지 확인한 뒤 첨부(`첨부파일` 시트)로 연결합니다.
+  - 세션 기록은 `업로드세션` 시트에 남고, 업무를 삭제하면 행과 함께 드라이브 파일도 휴지통으로 갑니다.
 
 ## 6. 웹 푸시 구현과 제약
 
@@ -152,10 +158,13 @@ Apps Script V8 에는 WebCrypto·Node crypto 가 없지만, `Code.gs` 안에 **�
 | `설정` | key, value (`appName`, `driveFolderName`, `sharedDriveName`, `defaultNotify`, `worshipWindows`) |
 | `알림` | id, memberId, type(task·comment·status·nudge·test), taskId, title, body, createdAt, deliverAfter, status(pending·sent·failed·inapp·muted·skipped), channel(webpush·relay·inapp), sentAt, readAt, error, actorId |
 | `푸시구독` | id, memberId, endpoint, p256dh, auth, ua, createdAt, updatedAt, active, failCount |
+| `업로드세션` | id, memberId, taskId, messageId, name, mime, size, folderId, drivePath, sessionUri, status(pending·done), fileId, createdAt, completedAt — 대용량 직접 업로드 세션(서버 전용, 브라우저에 반환하지 않는 값은 sessionUri뿐 아니라 모든 열이 비공개 스프레드시트에만 있음) |
 
 ## 8. API (모두 `POST …/exec`, 본문 JSON `{action, token, …}`)
 
-`ping` · `sync` · `task.create` · `task.get` · `task.comment` · `task.status` · `task.nudge` · `task.archive` · `task.delete` · `member.add` · `member.update` · `member.reissue` · `member.delete` · `me.update` · `push.subscribe` · `push.unsubscribe` · `push.test` · `settings.update` · `file.get` · `notif.readAll`
+`ping` · `sync` · `task.create` · `task.get` · `task.comment` · `task.status` · `task.nudge` · `task.archive` · `task.delete` · `member.add` · `member.update` · `member.reissue` · `member.delete` · `me.update` · `push.subscribe` · `push.unsubscribe` · `push.test` · `settings.update` · `file.get` · `upload.simple` · `upload.session` · `upload.complete` · `notif.readAll`
+
+- **이중 업로드(v1.4.0)**: `task.create`·`task.comment` 는 `attachmentCount`(0~100)를 받아, 파일은 나중에 하나씩 올린다고 알려 줍니다(내용이 비어도 파일이 있으면 허용). `upload.simple` `{taskId, messageId, file:{name, mime, data}}`(10MB 이하, 1요청 1파일) · `upload.session` `{taskId, messageId, name, mime, size}`(10MB 초과~1GB → `{uploadId, uploadUrl, chunkSize, name, size}`) · `upload.complete` `{uploadId, fileId}`. 첨부는 그 메시지를 보낸 사람 또는 관리자만 그 메시지에 붙일 수 있고, 메시지당 100개까지입니다. `sync.settings` 에 `maxFileMB:1024`, `maxFiles:100`, `directThresholdMB:10`, `chunkSizeBytes:8388608` 이 포함됩니다. 10MB 초과 첨부 메타에는 `direct:true` 와 `driveUrl` 이 붙습니다.
 
 - 응답: `{ok:true, data:{…}}` 또는 `{ok:false, code, error}`
 - 인증: 교역자·직원별 토큰. 관리자 전용 API는 `isAdmin` 교역자·직원만.
@@ -173,7 +182,9 @@ python3 tests/groups_test.py        # 직군(교역자·사무직원·관리직�
 python3 tests/ui_test.py            # 모바일 390×844 Playwright UI 44개 확인
 python3 tests/workhours_ui_test.py  # 업무 시간 밖 안내 화면·관리자 배지 UI 17개 확인
 python3 tests/groups_ui_test.py     # 직군 필터·직군별 전체 선택·업무 분류·관리자 직군 수정 UI 37개 확인
-python3 tests/dragdrop_ui_test.py   # 업무지시 바로 아래 파일 첨부 드롭존·드래그 앤 드롭·누적/중복/삭제·모바일·데스크톱 UI 27개 확인
+python3 tests/dragdrop_ui_test.py   # 업무지시 바로 아래 파일 첨부 드롭존·드래그 앤 드롭·누적/중복/삭제·최대 100개·모바일·데스크톱 UI 32개 확인
+python3 tests/upload_test.py        # 이중 업로드 백엔드 58개 확인(세션·Origin 헤더·폴더/세션/크기 검증·정원 100개·중복 이름·시트 자동 생성)
+python3 tests/upload_ui_test.py     # 이중 업로드 UI 30개 확인(100개 순차 전송·진행률·beforeunload·11MB 직접 2청크 PUT·청크 500 재시도·댓글 첨부·데스크톱)
 ```
 
 `ui_test.py` 는 같은 백엔드(`Code.gs`)를 QuickJS로 돌려 API 응답을 만들고, Playwright Chromium(390×844)으로 실제 화면을 조작해 검증합니다. 스크린샷은 `downloads/church-task-talk/` 에 저장됩니다.
@@ -181,6 +192,8 @@ python3 tests/dragdrop_ui_test.py   # 업무지시 바로 아래 파일 첨부 �
 ## 10. 파일 첨부(새 업무 작성)
 
 - 새 업무 작성 폼은 **제목 → 지시 내용 → 파일 첨부 → 대상자 → 업무 분류 → 마감일** 순서이며, 파일 첨부 영역(`#composeDropzone`, 점선 드롭존)은 지시 내용 입력 바로 아래에 있습니다.
-- 드롭존에 데스크톱에서 파일을 끌어다 놓으면 여러 번 나누어 놓아도 기존 목록에 누적됩니다(이름·크기·형식이 같은 파일은 건너뜀, 최대 5개·파일당 `maxFileMB`). 모바일에서는 드롭존을 눌러 파일을 선택합니다.
+- 드롭존에 데스크톱에서 파일을 끌어다 놓으면 여러 번 나누어 놓아도 기존 목록에 누적됩니다(이름·크기·형식이 같은 파일은 건너뜀, 최대 **100개**·파일당 최대 **1GB**). 모바일에서는 드롭존을 눌러 파일을 선택합니다.
+- 선택된 파일 목록은 `max-height` 스크롤 영역에 **총 N개 · 용량** 요약과 **전체 비우기** 버튼과 함께 표시됩니다. 10MB를 넘는 파일은 칩에 **드라이브 직접** 배지가 붙고, 전송 시 브라우저가 공유드라이브로 직접 청크 업로드합니다.
+- 전송 중에는 진행 바와 `파일 3/12 · 42% · 공유드라이브 직접 업로드 중` 상태가 표시되고, 업로드 중 탭을 닫으려 하면 브라우저가 이탈 경고(`beforeunload`)를 띄웁니다. 중간에 실패하면 「남은 파일 다시 시도」 버튼으로 멈춘 파일부터 이어서 올립니다(이미 만들어진 업무·메시지에 그대로 붙음).
 - 업무 상세 대화방의 댓글 입력 영역(`.composer`)에도 파일을 끌어다 놓을 수 있습니다.
-- 앱 셸 캐시는 `sw.js` 의 `CACHE_NAME`(`church-task-talk-v4`)으로 올리면 기기에 설치된 PWA가 새 화면을 받습니다.
+- 앱 셸 캐시는 `sw.js` 의 `CACHE_NAME`(`church-task-talk-v5`)으로 올리면 기기에 설치된 PWA가 새 화면을 받습니다.

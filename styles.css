@@ -439,3 +439,26 @@ button { cursor: pointer; }
 .admin-member .row > .select { flex: 0 0 104px; width: 104px; padding-left: 9px; padding-right: 6px; }
 .member-edit-form { margin-top: 10px; padding: 10px; border-radius: 12px; background: #f7f8fa; border: 1px solid var(--line); }
 .member-edit-form .row > .input { flex: 1 1 0; min-width: 0; }
+
+/* ---------- v1.4.0: 이중 업로드(최대 100개·1GB) ---------- */
+.compose-files-box { margin-top: 8px; background: #f7f8fa; border: 1px solid var(--line); border-radius: 12px; padding: 8px 8px 6px; }
+.compose-files-box.hidden { display: none; }
+.files-summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; font-weight: 800; color: var(--ink-2); padding: 0 4px 6px; }
+.attach-field .compose-files-box .compose-files { margin-top: 0; max-height: 168px; overflow-y: auto; -webkit-overflow-scrolling: touch; padding-right: 2px; }
+#msgComposeFiles { max-height: 110px; overflow-y: auto; }
+.file-chip { min-width: 0; }
+.file-chip .file-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 160px; }
+.file-chip.direct { background: #eef4ff; }
+.chip-direct { font-style: normal; font-size: 10.5px; font-weight: 800; color: #1e4eb5; background: #dbe7ff; border-radius: 999px; padding: 2px 6px; white-space: nowrap; }
+.upload-progress { margin: 4px 0 2px; padding: 10px 12px; border-radius: 12px; background: #fffbe6; border: 1px solid #f0dc6a; }
+.upload-progress.hidden { display: none; }
+.up-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; font-weight: 800; color: var(--ink); }
+.up-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.up-percent { font-variant-numeric: tabular-nums; flex: 0 0 auto; }
+.up-bar { height: 7px; border-radius: 999px; background: #efe6b5; margin-top: 6px; overflow: hidden; }
+.up-bar > span { display: block; height: 100%; background: #e3c800; border-radius: 999px; transition: width .18s ease; }
+.up-error { margin-top: 8px; font-size: 12px; font-weight: 700; color: var(--red); line-height: 1.45; word-break: keep-all; }
+.upload-progress .btn { margin-top: 8px; }
+.composer button:disabled, .composer textarea:disabled { opacity: .55; }
+a.att-file { text-decoration: none; color: inherit; }
+a.att-direct { background: rgba(30, 78, 181, .08); }
