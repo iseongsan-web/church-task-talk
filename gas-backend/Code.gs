@@ -24,7 +24,7 @@
 var APP = {
   NAME: '인천성산교회 업무지시',
   CODE: 'church-task-talk',
-  VERSION: '1.4.0',
+  VERSION: '1.5.0',
   TIME_ZONE: 'Asia/Seoul',
   PUBLIC_URL: 'https://iseongsan-web.github.io/church-task-talk/',
   PUBLIC_ORIGIN: 'https://iseongsan-web.github.io',
@@ -174,6 +174,31 @@ function getProp_(key) {
 }
 function setProp_(key, value) { PropertiesService.getScriptProperties().setProperty(key, String(value)); }
 function delProp_(key) { PropertiesService.getScriptProperties().deleteProperty(key); }
+
+/* ---------- 데이터 버전(경량 sync) ----------
+ *  시트 데이터가 바뀔 때마다(모든 쓰기 API 성공·알림 트리거 발송) 숫자 문자열을 올리고
+ *  CacheService 에도 함께 둔다. 프런트가 since=<버전> 으로 sync 를 부르면
+ *  그동안 바뀐 게 없을 때 시트를 읽지 않고 { unchanged:true } 만 즉시 돌려준다. */
+function getDataVersion_() {
+  try {
+    var c = CacheService.getScriptCache().get('WT_DATA_VERSION');
+    if (c) return String(c);
+  } catch (e) { /* CacheService 실패 시 속성으로 대체 */ }
+  var v = getProp_('WT_DATA_VERSION') || '1';
+  try { CacheService.getScriptCache().put('WT_DATA_VERSION', String(v), 21600); } catch (e2) { /* ignore */ }
+  return String(v);
+}
+
+function bumpDataVersion_() {
+  var prev = '';
+  try { prev = CacheService.getScriptCache().get('WT_DATA_VERSION') || ''; } catch (e) { prev = ''; }
+  if (!prev) { try { prev = getProp_('WT_DATA_VERSION') || ''; } catch (e2) { prev = ''; } }
+  var next = String(Date.now());
+  if (prev && next <= prev) next = String(Number(prev) + 1);
+  try { setProp_('WT_DATA_VERSION', next); } catch (e3) { /* ignore */ }
+  try { CacheService.getScriptCache().put('WT_DATA_VERSION', next, 21600); } catch (e4) { /* ignore */ }
+  return next;
+}
 
 function todayKst_() {
   var i = kstInfo_(new Date());
@@ -665,6 +690,7 @@ var CRYPTO = (function () {
 
 var _ssCache = null;
 var _tableCache = {};
+var _sheetChecked = {};   // 한 실행 안에서 시트 머리글 열 검사를 한 번만 한다(Sheets 호출 절감)
 
 function dbId_() { return getProp_('WT_DB_ID'); }
 
@@ -677,7 +703,10 @@ function ss_() {
   return _ssCache;
 }
 
-function invalidate_(key) { delete _tableCache[key]; }
+function invalidate_(key) {
+  delete _tableCache[key];
+  if (SHEETS[key]) delete _sheetChecked[SHEETS[key].name];
+}
 
 /** 시트를 가져오고, 없으면 머리글까지 새로 만듭니다(업로드세션 등 나중에 추가된 시트 호환). 없던 열은 머리글만 덧붙입니다. */
 function sheetOf_(key) {
@@ -688,9 +717,13 @@ function sheetOf_(key) {
     sh = ss.insertSheet(def.name);
     sh.getRange(1, 1, 1, def.cols.length).setValues([def.cols]);
     try { sh.setFrozenRows(1); } catch (e) { /* ignore */ }
+    _sheetChecked[def.name] = true;
     return sh;
   }
-  ensureSheetColumns_(sh, def);
+  if (!_sheetChecked[def.name]) {
+    ensureSheetColumns_(sh, def);
+    _sheetChecked[def.name] = true;
+  }
   return sh;
 }
 
@@ -742,6 +775,43 @@ function appendRow_(key, obj) {
   invalidate_(key);
   try { obj._row = sh.getLastRow(); } catch (e) { /* ignore */ }
   return obj;
+}
+
+/** 여러 행을 startRow 부터 한 번의 setValues 로 쓴다(개별 appendRow 반복 대신). */
+function writeRowsAt_(key, startRow, objs) {
+  if (!objs || !objs.length) return 0;
+  var def = SHEETS[key];
+  var sh = sheetOf_(key);
+  var matrix = objs.map(function (obj) {
+    return def.cols.map(function (c) {
+      var v = obj[c];
+      return (v === undefined || v === null) ? '' : v;
+    });
+  });
+  sh.getRange(startRow, 1, matrix.length, def.cols.length).setValues(matrix);
+  invalidate_(key);
+  return objs.length;
+}
+
+/** 여러 행을 한 번에 덧붙인다(업무 생성처럼 대상자·알림이 여러 행일 때 시트 호출을 크게 줄인다). */
+function appendRows_(key, objs) {
+  if (!objs || !objs.length) return [];
+  var def = SHEETS[key];
+  var sh = sheetOf_(key);
+  var startRow = sh.getLastRow() + 1;
+  writeRowsAt_(key, startRow, objs);
+  for (var i = 0; i < objs.length; i++) { try { objs[i]._row = startRow + i; } catch (e) { /* ignore */ } }
+  return objs;
+}
+
+/** 업무 ID 충돌 확인 — 업무 시트의 ID 열만 읽는다(전체 표 읽기보다 가볍다). */
+function taskIdTaken_(taskId) {
+  var sh = sheetOf_('TASKS');
+  var last = sh.getLastRow();
+  if (last < 2) return false;
+  var vals = sh.getRange(2, 1, last - 1, 1).getValues();
+  for (var i = 0; i < vals.length; i++) if (String(vals[i][0]) === String(taskId)) return true;
+  return false;
 }
 
 function updateRow_(key, rowIndex, patch) {
@@ -1257,21 +1327,15 @@ function notifPayload_(notif) {
   return { id: notif.id, tag: notif.id, title: notif.title, body: notif.body, url: url, taskId: notif.taskId || '', urlPath: (notif.taskId ? '?task=' + encodeURIComponent(notif.taskId) : './') };
 }
 
-function deliverNotification_(notifId) {
-  var rows = readTable_('NOTIFS');
-  var notif = null;
-  for (var i = 0; i < rows.length; i++) if (String(rows[i].id) === String(notifId)) { notif = rows[i]; break; }
-  if (!notif) return { ok: false, error: 'notif not found' };
-  var nowIso = nowIso_();
-  var member = getMemberById_(notif.memberId);
+/** 알림 한 건을 실제로 보낸다 — notif 객체에 상태 필드를 채우고, 구독 실패 수는 시트에 반영한다.
+ *  읽기/쓰기(시트)는 호출하는 쪽에서 배치로 처리하도록 여기서는 네트워크 전송만 한다. */
+function deliverNotificationFor_(notif, member, subs, keys, nowIso) {
   if (!member || !isActive_(member)) {
-    updateRow_('NOTIFS', notif._row, { status: 'skipped', sentAt: nowIso, error: 'inactive member' });
+    notif.status = 'skipped'; notif.sentAt = nowIso; notif.error = 'inactive member';
     return { ok: false, status: 'skipped' };
   }
-  var keys = getVapidKeys_();
-  var subs = readTable_('SUBS').filter(function (s) { return String(s.memberId) === String(member.id) && isY_(s.active); });
-  if (!pushConfigured_() || !subs.length) {
-    updateRow_('NOTIFS', notif._row, { status: 'inapp', channel: 'inapp', sentAt: nowIso });
+  if (!keys || !keys.d || !keys.x || !keys.y || !subs || !subs.length) {
+    notif.status = 'inapp'; notif.channel = 'inapp'; notif.sentAt = nowIso;
     return { ok: true, status: 'inapp' };
   }
   var payload = notifPayload_(notif);
@@ -1294,12 +1358,35 @@ function deliverNotification_(notifId) {
       lastError = String(e && e.message || e);
     }
   }
-  if (anyOk) updateRow_('NOTIFS', notif._row, { status: 'sent', channel: channel, sentAt: nowIso, error: '' });
-  else updateRow_('NOTIFS', notif._row, { status: 'failed', channel: channel, sentAt: nowIso, error: lastError.slice(0, 300) });
-  return { ok: anyOk, status: anyOk ? 'sent' : 'failed', error: lastError };
+  if (anyOk) { notif.status = 'sent'; notif.channel = channel; notif.sentAt = nowIso; notif.error = ''; }
+  else { notif.status = 'failed'; notif.channel = channel; notif.sentAt = nowIso; notif.error = String(lastError || '').slice(0, 300); }
+  return { ok: anyOk, status: notif.status, error: lastError };
+}
+
+function deliverNotification_(notifId) {
+  var rows = readTable_('NOTIFS');
+  var notif = null;
+  for (var i = 0; i < rows.length; i++) if (String(rows[i].id) === String(notifId)) { notif = rows[i]; break; }
+  if (!notif) return { ok: false, error: 'notif not found' };
+  var nowIso = nowIso_();
+  var member = getMemberById_(notif.memberId);
+  if (!member || !isActive_(member)) {
+    updateRow_('NOTIFS', notif._row, { status: 'skipped', sentAt: nowIso, error: 'inactive member' });
+    return { ok: false, status: 'skipped' };
+  }
+  var keys = pushConfigured_() ? getVapidKeys_() : null;
+  var subs = readTable_('SUBS').filter(function (s) { return String(s.memberId) === String(member.id) && isY_(s.active); });
+  var res = deliverNotificationFor_(notif, member, subs, keys, nowIso);
+  updateRow_('NOTIFS', notif._row, { status: notif.status, channel: notif.channel || '', sentAt: notif.sentAt || nowIso, error: notif.error || '' });
+  return res;
 }
 
 function pruneNotifs_() {
+  // 800행 이하면 전체 표를 읽지 않고 넘어간다(시트 읽기 절감)
+  try {
+    var sh0 = sheetOf_('NOTIFS');
+    if (sh0.getLastRow() - 1 <= MAX_NOTIF_ROWS) return 0;
+  } catch (e) { /* 확인 실패 시 아래 전체 확인 진행 */ }
   var rows = readTable_('NOTIFS');
   if (rows.length <= MAX_NOTIF_ROWS) return 0;
   var sorted = rows.slice().sort(function (a, b) { return String(a.createdAt).localeCompare(String(b.createdAt)); });
@@ -1311,18 +1398,31 @@ function pruneNotifs_() {
   return rowNums.length;
 }
 
+/** 알림 여러 건을 한 번에 적재한다 — 알림 시트에 한 번만 쓰고(배치), 푸시 발송이 필요한 건만 바로 보낸다.
+ *  구독이 없거나 알림이 꺼져 있거나 방해금지·비업무 시간이면 상태를 미리 정해 그대로 기록한다. */
 function notifyMembers_(memberIds, info) {
   var now = new Date();
   var nowIso = toIsoKst_(now);
   var inWorkHours = isWithinWorkHours_(now);
   var workOpenAt = inWorkHours ? null : nextWorkHourStart_(now);
+  var memberMap = {};
+  readTable_('MEMBERS').forEach(function (m) { memberMap[String(m.id)] = m; });
+  var subsByMember = {};
+  readTable_('SUBS').forEach(function (s) {
+    if (!isY_(s.active)) return;
+    var k = String(s.memberId);
+    (subsByMember[k] = subsByMember[k] || []).push(s);
+  });
+  var keys = getVapidKeys_();
+  var pushReady = !!(keys && keys.d && keys.x && keys.y);
   var seen = {};
   var created = [];
+  var toDeliver = [];
   for (var i = 0; i < memberIds.length; i++) {
     var id = String(memberIds[i] || '');
     if (!id || seen[id]) continue;
     seen[id] = true;
-    var member = getMemberById_(id);
+    var member = memberMap[id];
     if (!member || !isActive_(member)) continue;
     var n = parseNotify_(member);
     var notif = {
@@ -1330,12 +1430,8 @@ function notifyMembers_(memberIds, info) {
       title: cleanText_(info.title, 60), body: cleanText_(info.body, 200), createdAt: nowIso, deliverAfter: nowIso,
       status: 'pending', channel: '', sentAt: '', readAt: '', error: '', actorId: info.actorId || ''
     };
-    appendRow_('NOTIFS', notif);
     created.push(notif);
-    if (n.pushEnabled === false) {
-      updateRow_('NOTIFS', notif._row, { status: 'muted' });
-      continue;
-    }
+    if (n.pushEnabled === false) { notif.status = 'muted'; continue; }
     // 방해금지(야간·예배) + 업무 시간 밖(일반 교역자) → 둘 중 더 늦은 시각까지 대기
     var until = computeQuietUntil_(member, now);
     if (until && until.getTime() <= now.getTime()) until = null;
@@ -1343,10 +1439,25 @@ function notifyMembers_(memberIds, info) {
       if (!until || workOpenAt.getTime() > until.getTime()) until = workOpenAt;
     }
     if (until) {
-      updateRow_('NOTIFS', notif._row, { deliverAfter: toIsoKst_(until) });
-    } else {
-      deliverNotification_(notif.id);
+      notif.deliverAfter = toIsoKst_(until);
+      continue;
     }
+    var subs = subsByMember[id] || [];
+    if (!pushReady || !subs.length) {
+      notif.status = 'inapp'; notif.channel = 'inapp'; notif.sentAt = nowIso;
+      continue;
+    }
+    toDeliver.push({ notif: notif, member: member, subs: subs });
+  }
+  if (!created.length) return created;
+  appendRows_('NOTIFS', created);
+  if (toDeliver.length) {
+    for (var j = 0; j < toDeliver.length; j++) {
+      var item = toDeliver[j];
+      deliverNotificationFor_(item.notif, item.member, item.subs, keys, nowIso);
+    }
+    // 발송 결과(상태·채널·시각·오류)를 방금 붙인 알림 행 블록에 한 번에 다시 쓴다
+    writeRowsAt_('NOTIFS', created[0]._row, created);
   }
   pruneNotifs_();
   return created;
@@ -1375,6 +1486,7 @@ function flushNotificationQueue() {
     deliverNotification_(r.id);
     count++;
   }
+  if (count > 0) bumpDataVersion_();
   return count;
 }
 
@@ -1747,6 +1859,7 @@ function publicSettings_() {
 
 function apiSync_(me, req) {
   var nowDate = new Date();
+  var dataVersion = getDataVersion_();
   // 일반 교역자는 업무 시간 밖에 업무·알림 데이터 없이 안내 메타만 받는다 (관리자는 항상 통과).
   var whInfo = outsideWorkHoursInfo_(me, nowDate);
   if (whInfo) {
@@ -1757,7 +1870,22 @@ function apiSync_(me, req) {
     return {
       app: APP.CODE, version: APP.VERSION, serverTime: toIsoKst_(nowDate), me: blockedMe, members: [],
       settings: publicSettings_(), tasks: [], notifications: [], unreadNotif: 0,
-      outsideWorkHours: true, workHoursLabel: whInfo.workHoursLabel, nextOpenAt: whInfo.nextOpenAt
+      outsideWorkHours: true, workHoursLabel: whInfo.workHoursLabel, nextOpenAt: whInfo.nextOpenAt,
+      // 차단 중에는 실제 업무 데이터를 주지 않았으니 'blocked:' 표식을 돌려준다 → 업무 시간이 열린 첫 sync 는
+      // since 가 실제 버전과 달라 경량(unchanged)을 건너뛰고 항상 전체를 받는다.
+      dataVersion: 'blocked:' + dataVersion
+    };
+  }
+  var nowInWork = isWithinWorkHours_(nowDate);
+  var nextOpenIso = '';
+  if (!nowInWork) { var nx0 = nextWorkHourStart_(nowDate); nextOpenIso = nx0 ? toIsoKst_(nx0) : ''; }
+  // 경량 sync: 프런트가 가진 버전과 지금 데이터 버전이 같으면 시트를 읽지 않고 unchanged 만 돌려준다.
+  //  (업무 시간·관리자 배지에 필요한 시간 정보는 함께 담아 준다)
+  var since = String(req.since === undefined || req.since === null ? '' : req.since).trim();
+  if (since && since === dataVersion) {
+    return {
+      app: APP.CODE, version: APP.VERSION, serverTime: toIsoKst_(nowDate), unchanged: true, dataVersion: dataVersion,
+      outsideWorkHours: !nowInWork, workHoursLabel: workHoursLabel_(), nextOpenAt: nextOpenIso
     };
   }
   var members = readTable_('MEMBERS');
@@ -1800,14 +1928,55 @@ function apiSync_(me, req) {
       updateRow_('MEMBERS', me._row, { lastAccessAt: nowIso_() });
     }
   } catch (e) { /* 기록 실패는 무시 */ }
-  var nowInWork = isWithinWorkHours_(nowDate);
-  var nextOpenIso = '';
-  if (!nowInWork) { var nx = nextWorkHourStart_(nowDate); nextOpenIso = nx ? toIsoKst_(nx) : ''; }
+  var nowInWorkEnd = isWithinWorkHours_(nowDate);
+  var nextOpenIsoEnd = '';
+  if (!nowInWorkEnd) { var nx = nextWorkHourStart_(nowDate); nextOpenIsoEnd = nx ? toIsoKst_(nx) : ''; }
   return {
     app: APP.CODE, version: APP.VERSION, serverTime: nowIso_(), me: meOut, members: memberList,
     settings: publicSettings_(), tasks: summaries, notifications: myNotifs, unreadNotif: unreadNotif,
-    outsideWorkHours: !nowInWork, workHoursLabel: workHoursLabel_(), nextOpenAt: nextOpenIso
+    outsideWorkHours: !nowInWorkEnd, workHoursLabel: workHoursLabel_(), nextOpenAt: nextOpenIsoEnd, dataVersion: dataVersion
   };
+}
+
+/** 업무 상세 응답(task.get 과 같은 모양)을 시트를 다시 읽지 않고 조립한다. */
+function buildTaskDetailFromParts_(me, task, targets, msgs, files, memberMap, maxSeqOverride) {
+  memberMap = memberMap || memberNameMap_();
+  var sorted = msgs.slice().sort(sortNumberSeq_);
+  var maxSeq = (maxSeqOverride !== undefined && maxSeqOverride !== null) ? Number(maxSeqOverride) : (sorted.length ? Number(sorted[sorted.length - 1].seq) : 0);
+  var filesByMsg = {};
+  (files || []).forEach(function (f) { (filesByMsg[f.messageId] = filesByMsg[f.messageId] || []).push(f); });
+  var outMsgs = sorted.map(function (m) {
+    return {
+      id: m.id, seq: Number(m.seq), senderId: m.senderId, senderName: m.kind === 'system' ? '' : nameOf_(memberMap, m.senderId),
+      kind: m.kind, body: m.body, createdAt: m.createdAt,
+      attachments: (filesByMsg[m.id] || []).map(publicAttachment_)
+    };
+  });
+  var meTarget = null;
+  var targetList = targets.map(function (t) {
+    if (String(t.memberId) === String(me.id)) meTarget = t;
+    var tm = memberMap[t.memberId] || {};
+    var tg = memberGroup_(tm);
+    return { id: t.id, memberId: t.memberId, name: nameOf_(memberMap, t.memberId), role: tm.role || '', group: tg, groupLabel: groupLabel_(tg), status: t.status, assignedAt: t.assignedAt, readAt: t.readAt || '', startedAt: t.startedAt || '', doneAt: t.doneAt || '' };
+  });
+  var author = memberMap[task.createdBy];
+  var category = taskCategory_(task);
+  return {
+    task: { id: task.id, title: task.title, content: task.content, createdBy: task.createdBy, createdByName: author ? author.name : '', category: category, categoryLabel: groupLabel_(category), createdAt: task.createdAt, updatedAt: task.updatedAt, dueDate: normDate_(task.dueDate), archived: isY_(task.archived), lastSeq: maxSeq },
+    targets: targetList, messages: outMsgs,
+    me: { id: me.id, isAdmin: isAdmin_(me), isAuthor: String(task.createdBy) === String(me.id), isTarget: !!meTarget, myStatus: meTarget ? meTarget.status : '', myReadAt: meTarget ? (meTarget.readAt || '') : '' },
+    addedSystem: false, serverTime: nowIso_()
+  };
+}
+
+/** 업무 목록 요약(sync 목록과 같은 모양)을 새 업무 데이터로 바로 조립한다. */
+function buildTaskSummaryFromParts_(me, task, targets, msgs, files, memberMap) {
+  var fileMsgIds = {};
+  (files || []).forEach(function (f) { if (f.messageId) fileMsgIds[f.messageId] = true; });
+  var ctx = { memberMap: memberMap || memberNameMap_(), targetsByTask: {}, msgsByTask: {}, readByMe: {}, fileMsgIds: fileMsgIds };
+  ctx.targetsByTask[task.id] = targets;
+  ctx.msgsByTask[task.id] = msgs;
+  return buildTaskSummary_(me, task, ctx);
 }
 
 function apiTaskCreate_(me, req) {
@@ -1836,18 +2005,27 @@ function apiTaskCreate_(me, req) {
   var nowIso = toIsoKst_(now);
   var info = kstInfo_(now);
   var stamp = 't' + info.y + pad2_(info.mo) + pad2_(info.d) + '-' + randomHex_(2);
-  while (getTaskRow_(stamp)) stamp = 't' + info.y + pad2_(info.mo) + pad2_(info.d) + '-' + randomHex_(2);
+  while (taskIdTaken_(stamp)) stamp = 't' + info.y + pad2_(info.mo) + pad2_(info.d) + '-' + randomHex_(2);
   var task = { id: stamp, title: title, content: content, createdBy: me.id, createdAt: nowIso, updatedAt: nowIso, dueDate: dueDate, archived: 'N', archivedAt: '', category: category };
-  appendRow_('TASKS', task);
-  targetIds.forEach(function (tid) {
-    appendRow_('TARGETS', { id: newId_('a', 5), taskId: task.id, memberId: tid, status: STATUS.UNREAD, assignedAt: nowIso, readAt: '', startedAt: '', doneAt: '' });
+  // 시트 쓰기는 시트마다 한 번의 setValues 로 묶는다(개별 appendRow 반복 제거 → 지시 보내기 속도 개선)
+  appendRows_('TASKS', [task]);
+  var targetRows = targetIds.map(function (tid) {
+    return { id: newId_('a', 5), taskId: task.id, memberId: tid, status: STATUS.UNREAD, assignedAt: nowIso, readAt: '', startedAt: '', doneAt: '' };
   });
+  appendRows_('TARGETS', targetRows);
   var msgId = newId_('m', 5);
-  appendRow_('MESSAGES', { id: msgId, taskId: task.id, seq: 1, senderId: me.id, kind: 'instruction', body: content, createdAt: nowIso });
+  var msgRow = { id: msgId, taskId: task.id, seq: 1, senderId: me.id, kind: 'instruction', body: content, createdAt: nowIso };
+  appendRows_('MESSAGES', [msgRow]);
   var uploaded = [];
   for (var i = 0; i < attachments.length; i++) uploaded.push(uploadAttachment_(task, msgId, me.id, attachments[i]));
   notifyMembers_(targetIds, { type: 'task', taskId: task.id, title: '📌 새 업무: ' + title, body: me.name + ' 님이 업무를 지시했습니다.', actorId: me.id });
-  return { taskId: task.id, messageId: msgId, attachments: uploaded.length, attachmentPending: attachmentCount, category: category, categoryLabel: groupLabel_(category) };
+  // 방금 만든 데이터로 목록 요약과 대화방 상세를 그대로 돌려준다 → 프런트가 task.get·전체 sync 를 다시 부르지 않아도 된다.
+  return {
+    taskId: task.id, messageId: msgId, attachments: uploaded.length, attachmentPending: attachmentCount,
+    category: category, categoryLabel: groupLabel_(category),
+    task: buildTaskSummaryFromParts_(me, task, targetRows, [msgRow], uploaded, memberMap),
+    detail: buildTaskDetailFromParts_(me, task, targetRows, [msgRow], uploaded, memberMap)
+  };
 }
 
 function apiTaskGet_(me, req) {
@@ -1878,29 +2056,11 @@ function apiTaskGet_(me, req) {
   var afterSeq = (req.afterSeq === undefined || req.afterSeq === null || req.afterSeq === '') ? null : Number(req.afterSeq);
   var filtered = afterSeq === null ? msgs : msgs.filter(function (m) { return Number(m.seq) > afterSeq; });
   var files = filesOfTask_(task.id);
-  var filesByMsg = {};
-  files.forEach(function (f) { (filesByMsg[f.messageId] = filesByMsg[f.messageId] || []).push(f); });
   var memberMap = memberNameMap_();
-  var outMsgs = filtered.map(function (m) {
-    return {
-      id: m.id, seq: Number(m.seq), senderId: m.senderId, senderName: m.kind === 'system' ? '' : nameOf_(memberMap, m.senderId),
-      kind: m.kind, body: m.body, createdAt: m.createdAt,
-      attachments: (filesByMsg[m.id] || []).map(publicAttachment_)
-    };
-  });
-  var targetList = targets.map(function (t) {
-    var tm = memberMap[t.memberId] || {};
-    var tg = memberGroup_(tm);
-    return { id: t.id, memberId: t.memberId, name: nameOf_(memberMap, t.memberId), role: tm.role || '', group: tg, groupLabel: groupLabel_(tg), status: t.status, assignedAt: t.assignedAt, readAt: t.readAt || '', startedAt: t.startedAt || '', doneAt: t.doneAt || '' };
-  });
-  var author = memberMap[task.createdBy];
-  var category = taskCategory_(task);
-  return {
-    task: { id: task.id, title: task.title, content: task.content, createdBy: task.createdBy, createdByName: author ? author.name : '', category: category, categoryLabel: groupLabel_(category), createdAt: task.createdAt, updatedAt: task.updatedAt, dueDate: normDate_(task.dueDate), archived: isY_(task.archived), lastSeq: maxSeq },
-    targets: targetList, messages: outMsgs,
-    me: { id: me.id, isAdmin: isAdmin_(me), isAuthor: String(task.createdBy) === String(me.id), isTarget: !!meTarget, myStatus: meTarget ? meTarget.status : '', myReadAt: meTarget ? (meTarget.readAt || '') : '' },
-    addedSystem: addedSystem, serverTime: nowIso_
-  };
+  var detail = buildTaskDetailFromParts_(me, task, targets, filtered, files, memberMap, maxSeq);
+  detail.addedSystem = addedSystem;
+  detail.serverTime = nowIso_();
+  return detail;
 }
 
 function apiTaskComment_(me, req) {
@@ -2307,6 +2467,15 @@ function handleApiRequest_(request) {
     }
     var me = requireMember_(request.token);
     var data = entry.fn(me, request);
+    if (entry.write) {
+      // 쓰기 요청이 성공하면 데이터 버전을 올린다(경량 sync 가 변경 없음을 알아챌 수 있도록).
+      // task.get 은 읽을 때마다 부르는 조회라서 실제 변화(addedSystem: 미확인→확인)가 있을 때만 올린다.
+      var shouldBump = (action === 'task.get') ? !!(data && data.addedSystem) : true;
+      if (shouldBump) {
+        var dvAfter = bumpDataVersion_();
+        if (data && typeof data === 'object' && (action === 'task.create' || action === 'task.comment')) data.dataVersion = dvAfter;
+      }
+    }
     return jsonOutput_({ ok: true, data: data });
   } catch (error) {
     var code = (error && error.code) || 'ERROR';
