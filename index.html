@@ -10,10 +10,10 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="업무지시">
-  <link rel="manifest" href="./manifest.json">
+  <link rel="manifest" href="./manifest.json?v=1.5.0">
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
   <link rel="icon" type="image/png" href="./icons/icon-192.png">
-  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./styles.css?v=1.5.0">
 </head>
 <body>
   <div id="root">
@@ -35,7 +35,7 @@
           <input id="loginApiUrl" class="input" type="url" placeholder="https://script.google.com/macros/s/…/exec" aria-label="웹앱 주소">
           <button type="button" class="btn btn-ghost btn-block" id="saveApiBtn">서버 주소 저장</button>
         </details>
-        <p class="login-foot">교회 Google 공유드라이브와 연동되며, 초대 링크를 받은 교역자·직원만 사용할 수 있습니다.</p>
+        <p class="login-foot">교회 Google 공유드라이브와 연동되며, 초대 링크를 받은 교역자·직원만 사용할 수 있습니다.<br><span class="app-ver">앱 v1.5.0</span></p>
       </div>
     </section>
 
@@ -63,9 +63,21 @@
     </div>
 
     <div id="toast" class="toast hidden" role="status"></div>
+    <div id="copyModal" class="copy-modal hidden" role="dialog" aria-modal="true" aria-label="직접 복사">
+      <div class="copy-modal-card">
+        <div class="copy-modal-title">초대 정보 · 직접 복사</div>
+        <p class="copy-modal-desc" id="copyModalDesc"></p>
+        <textarea id="copyModalText" class="textarea copy-modal-text" readonly aria-label="복사할 내용"></textarea>
+        <div class="copy-modal-actions">
+          <button type="button" class="btn btn-yellow btn-sm" id="copyModalSelect">전체 선택</button>
+          <button type="button" class="btn btn-soft btn-sm" id="copyModalRetry">다시 복사</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-action="close-copy-modal">닫기</button>
+        </div>
+      </div>
+    </div>
     <div id="syncBadge" class="sync-badge hidden">동기화 중…</div>
     <input type="file" id="fileInput" class="hidden" multiple aria-hidden="true" tabindex="-1">
   </div>
-  <script src="./app.js"></script>
+  <script src="./app.js?v=1.5.0"></script>
 </body>
 </html>

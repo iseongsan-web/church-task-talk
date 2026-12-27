@@ -5,6 +5,8 @@
   /* =====================================================================
    * 0. 상수·상태
    * ===================================================================== */
+  var APP_VERSION = '1.5.0';   // index.html 의 ?v=1.5.0 · sw.js CACHE_NAME v6 · gas-backend APP.VERSION 과 함께 올린다
+  var SW_RELOAD_KEY = 'wt_sw_reloaded_at';
   var DEFAULT_API_URL = 'https://script.google.com/macros/s/AKfycbyX6-iEgmtZHEd11DFt9N85uL4x3GZJ6kAoGBKR3BKiogp_vKVE998UaboAuPJOOhae/exec';
   var LS_TOKEN = 'wt_token_v1';
   var LS_API = 'wt_api_v1';
@@ -35,9 +37,11 @@
     memberDetailId: null, memberEditId: null,
     overlayMode: null, openTaskId: null, taskDetail: null, taskLastSeq: 0, taskReturnTo: null, loadingTask: false,
     compose: null, pendingFiles: [], msgPendingFiles: [], msgDraft: '', fileTarget: '',
-    composeCreatedTaskId: '', upload: null, uploadJob: null,
+    composeCreatedTaskId: '', composeResult: null, upload: null, uploadJob: null,
+    swReg: null, swHadController: false,
     adminView: null, sheetOpen: false, sheetKind: '',
     syncing: false, loggedIn: false, sendingMsg: false, sendingTask: false, statusBusy: false,
+    dataVersion: '', lastSyncAt: 0, swPendingReload: false, manualCopyText: '',
     installPrompt: null, pushStatus: null, pushBusy: false,
     taskTimer: null, syncTimer: null, toastTimer: null,
     pendingTaskFromUrl: ''
@@ -176,19 +180,65 @@
     var c = taskCategory(t);
     return c === g || c === 'common';
   }
+  /* 클립보드 복사 — navigator.clipboard → textarea+execCommand 폴백. 둘 다 실패하면 false 를 돌려주고 수동 복사 창을 연다 */
   function copyText(text) {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      return navigator.clipboard.writeText(text).catch(function () { return fallbackCopy(text); });
-    }
-    return Promise.resolve(fallbackCopy(text));
-  }
-  function fallbackCopy(text) {
-    try {
-      var ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
-      document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta);
-    } catch (e) { /* ignore */ }
+    text = String(text == null ? '' : text);
+    return new Promise(function (resolve) {
+      var fallback = function () {
+        var ok = false;
+        try {
+          var ta = document.createElement('textarea');
+          ta.value = text;
+          ta.setAttribute('readonly', '');
+          ta.style.position = 'fixed'; ta.style.top = '-1000px'; ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.focus(); ta.select();
+          try { ta.setSelectionRange(0, text.length); } catch (e) { /* ignore */ }
+          ok = !!document.execCommand('copy');
+          document.body.removeChild(ta);
+        } catch (e) { ok = false; }
+        resolve(ok);
+      };
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(function () { resolve(true); }, fallback);
+        } else { fallback(); }
+      } catch (e) { fallback(); }
+    });
   }
   function inviteUrl(token) { return location.origin + location.pathname + '#token=' + token; }
+  /* 카톡·문자·PC 메신저에 붙여넣을 초대 문구 — 링크·앱 주소·순수 초대 코드 모두 담는다 */
+  function inviteMessage(m) {
+    var rolePart = m.role ? ' ' + m.role : '';
+    var base = location.origin + location.pathname;
+    return '[인천성산교회 업무지시] ' + m.name + rolePart + ' 님 초대\n\n' +
+      '아래 링크를 한 번 누르면 바로 로그인됩니다.\n' + inviteUrl(m.token) + '\n\n' +
+      '· 링크가 안 열리면 앱 주소에서 초대 코드를 입력하세요.\n' +
+      '  앱 주소: ' + base + '\n' +
+      '  초대 코드: ' + m.token + '\n\n' +
+      '· 처음 한 번만: 브라우저 메뉴 → 「홈 화면에 추가」, 설정 → 「알림 켜기」\n' +
+      '· 이 링크와 코드는 ' + m.name + ' 님만 쓰는 개인 초대입니다.';
+  }
+  function openManualCopy(desc, text) {
+    var w = $('copyModal'); if (!w) return;
+    $('copyModalDesc').textContent = desc || '';
+    var ta = $('copyModalText');
+    ta.value = text || '';
+    w.classList.remove('hidden');
+    setTimeout(function () { try { ta.focus(); ta.select(); } catch (e) { /* ignore */ } }, 30);
+  }
+  function closeManualCopy() {
+    var w = $('copyModal'); if (!w) return;
+    w.classList.add('hidden');
+  }
+  /* 복사 성공 → 안내 토스트, 실패(차단된 브라우저) → 수동 복사 창 */
+  function copyWithFallback(text, okMsg) {
+    return copyText(text).then(function (ok) {
+      if (ok) { toast(okMsg, 3600); return true; }
+      openManualCopy('자동 복사가 막힌 브라우저예요.\n아래 상자를 길게 누르거나(PC는 Ctrl+C) 직접 복사해 주세요.', text);
+      return false;
+    });
+  }
 
   /* =====================================================================
    * 2. API
@@ -225,6 +275,10 @@
         if (parsed.info) err.info = parsed.info;
         throw err;
       }
+      // sync 가 아닌 쓰기 요청이 성공하면 데이터 버전이 바뀌었을 수 있으니 다음 sync 는 전체로 받는다(응답에 새 버전이 있으면 바로 쓴다)
+      if (action !== 'sync' && action !== 'file.get' && action !== 'ping') {
+        state.dataVersion = (parsed.data && parsed.data.dataVersion) ? String(parsed.data.dataVersion) : '';
+      }
       return parsed.data;
     });
   }
@@ -239,7 +293,8 @@
       var copy = {
         me: data.me, members: data.members, settings: data.settings, tasks: data.tasks, notifications: data.notifications,
         unreadNotif: data.unreadNotif, serverTime: data.serverTime, version: data.version, __cachedAt: Date.now(),
-        outsideWorkHours: data.outsideWorkHours, workHoursLabel: data.workHoursLabel, nextOpenAt: data.nextOpenAt
+        outsideWorkHours: data.outsideWorkHours, workHoursLabel: data.workHoursLabel, nextOpenAt: data.nextOpenAt,
+        dataVersion: data.dataVersion || ''
       };
       localStorage.setItem(cacheKey(token), JSON.stringify(copy));
     } catch (e) { /* 용량 초과 등은 무시 */ }
@@ -258,6 +313,7 @@
     state.outsideWorkHours = !!data.outsideWorkHours;
     state.workHoursLabel = data.workHoursLabel || (state.settings && state.settings.workHoursLabel) || '';
     state.nextOpenAt = data.nextOpenAt || '';
+    state.dataVersion = data.dataVersion || '';   // 경량 sync 용 — 비업무 시간 차단 응답에는 없으니 빈 값(=다음에 전체 받음)
   }
 
   /* ---------- 업무 시간 밖 안내 (일반 교역자 차단 / 관리자 배지) ---------- */
@@ -356,6 +412,7 @@
       applySnapshot(data);
       writeCache(token, data);
       state.loggedIn = true;
+      resetUiForSwitch();
       showApp();
       afterLogin();
       return true;
@@ -371,6 +428,39 @@
       }
       return false;
     }).then(function (ok) { setSyncBadge(''); return ok; });
+  }
+
+  /* 계정이 바뀔 때 이전 계정 화면(대화방·작성 중·관리자 화면)이 남지 않게 초기화한다 */
+  function resetUiForSwitch() {
+    stopRoomPolling();
+    state.overlayMode = null; state.openTaskId = null; state.taskDetail = null; state.taskLastSeq = 0; state.taskReturnTo = null;
+    state.compose = null; state.pendingFiles = []; state.msgPendingFiles = []; state.msgDraft = '';
+    state.composeCreatedTaskId = ''; state.composeResult = null; state.upload = null; state.uploadJob = null;
+    state.adminView = null; state.memberDetailId = null; state.memberEditId = null;
+    state.filter = 'all'; state.groupFilter = 'all'; state.targetFilter = ''; state.showArchived = false;
+    state.sendingTask = false; state.sendingMsg = false;
+    closeSheet();
+    renderOverlay();
+  }
+
+  /* 초대 링크(#token=...)로 들어올 때 — 이미 다른 계정으로 로그인되어 있으면 조용히 덮어쓰지 않고 전환 여부를 묻는다.
+   * (같은 휴대폰에서 다른 사람의 초대 링크를 누르면 그 계정으로 바뀌어 버리던 문제 방지) */
+  function acceptInviteToken(token) {
+    token = String(token || '').trim();
+    if (!token) return;
+    var saved = '';
+    try { saved = localStorage.getItem(LS_TOKEN) || ''; } catch (e) { saved = ''; }
+    if (!saved || saved === token) { attemptLogin(token, true); return; }
+    var cur = readCache(saved);
+    var curName = (cur && cur.me && cur.me.name) ? cur.me.name : '';
+    api('sync', { token: token }).then(function (data) {
+      var newName = (data.me && data.me.name) ? data.me.name : '';
+      var msg = '지금 [' + (curName || '현재 로그인된') + '] 계정으로 로그인되어 있습니다.\n\n[' + (newName || '다른') + '] 계정으로 전환할까요?\n\n· 확인: ' + (newName || '그') + ' 계정으로 전환\n· 취소: 지금 계정 그대로 유지';
+      if (window.confirm(msg)) attemptLogin(token, true);
+      else toast('지금 계정을 그대로 유지했어요.');
+    }).catch(function (e) {
+      toast('초대 링크를 확인하지 못해 지금 계정을 유지했어요. (' + e.message + ')', 4000);
+    });
   }
 
   function logout() {
@@ -407,11 +497,18 @@
   /* =====================================================================
    * 5. 동기화·폴링
    * ===================================================================== */
+  var SYNC_FOREGROUND_MS = 8000;    // 앱이 화면에 보일 때 동기화 간격 (경량 sync: 바뀐 게 없으면 시트를 안 읽어 빠르다)
+  var SYNC_HIDDEN_MS = 60000;       // 화면이 숨겨졌을 때(다른 앱·화면 꺼짐)에는 60초에 한 번만 느리게
   function startSyncTimer() {
     if (state.syncTimer) clearInterval(state.syncTimer);
     state.syncTimer = setInterval(function () {
-      if (!document.hidden && state.loggedIn) syncNow({ silent: true, badge: false });
-    }, 20000);
+      if (!state.loggedIn) return;
+      if (document.hidden) {
+        if (Date.now() - (state.lastSyncAt || 0) >= SYNC_HIDDEN_MS) syncNow({ silent: true, badge: false, noRender: true });
+        return;
+      }
+      syncNow({ silent: true, badge: false });
+    }, SYNC_FOREGROUND_MS);
   }
   function startRoomPolling() {
     stopRoomPolling();
@@ -426,7 +523,25 @@
     if (state.syncing || !state.token || !state.loggedIn) return Promise.resolve();
     state.syncing = true;
     if (opts.badge !== false) setSyncBadge('동기화 중…');
-    return api('sync', {}).then(function (data) {
+    var payload = {};
+    if (state.dataVersion) payload.since = state.dataVersion;   // 경량 sync — 바뀐 게 없으면 서버가 unchanged 만 돌려준다
+    return api('sync', payload).then(function (data) {
+      state.lastSyncAt = Date.now();
+      if (data && data.unchanged) {
+        // 바뀐 데이터 없음(시트를 읽지 않은 경량 응답) — 시간 정보·업무 시간 안내만 갱신
+        var wasBlocked = isWorkHoursBlocked();
+        state.serverTime = data.serverTime || state.serverTime;
+        state.version = data.version || state.version;
+        state.outsideWorkHours = !!data.outsideWorkHours;
+        state.workHoursLabel = data.workHoursLabel || state.workHoursLabel || (state.settings && state.settings.workHoursLabel) || '';
+        state.nextOpenAt = data.nextOpenAt || '';
+        if (wasBlocked !== isWorkHoursBlocked()) {
+          renderChrome(); renderMain();
+        } else if (state.me && state.me.isAdmin) {
+          renderWorkBanner();
+        }
+        return;
+      }
       applySnapshot(data);
       writeCache(state.token, data);
       maybeForegroundNotify(data.notifications);
@@ -436,14 +551,29 @@
         if (state.overlayMode === 'member') renderOverlay();
       }
     }).catch(function (e) {
+      state.lastSyncAt = Date.now();
       if (e.code === 'AUTH') { toast('로그인이 만료되었습니다.'); logout(); }
       else if (e.code === 'OUTSIDE_WORK_HOURS' && e.info) {
         state.outsideWorkHours = true; state.workHoursLabel = e.info.workHoursLabel || state.workHoursLabel; state.nextOpenAt = e.info.nextOpenAt || '';
-        state.tasks = []; state.notifications = []; state.unreadNotif = 0;
+        state.tasks = []; state.notifications = []; state.unreadNotif = 0; state.dataVersion = '';
         renderChrome(); renderMain();
       }
       else if (!opts.silent) toast('동기화 실패: ' + e.message);
     }).then(function () { state.syncing = false; setSyncBadge(''); });
+  }
+
+  /* 상단 새로고침 버튼 — 전체 sync 를 바로 받아 온다 */
+  function refreshNow() {
+    if (!state.loggedIn) return;
+    if (state.syncing) { toast('지금 동기화 중이에요…'); return; }
+    state.dataVersion = '';   // 경량(unchanged) 건너뛰고 전체 받기
+    var btn = document.querySelector('[data-action="refresh-now"]');
+    if (btn && btn.classList) btn.classList.add('spin');
+    syncNow({ badge: true }).then(function () {
+      var b2 = document.querySelector('[data-action="refresh-now"]');
+      if (b2 && b2.classList) b2.classList.remove('spin');
+      toast('최신 상태로 새로고침했어요.');
+    });
   }
 
   function updateDocumentTitle() {
@@ -469,7 +599,8 @@
     var titles = { tasks: state.settings.appName || '인천성산교회 업무지시', members: '대상자별 현황', notifs: '알림', settings: '내 설정' };
     var me = state.me || { name: '', id: '' };
     $('topBar').innerHTML =
-      '<div class="topbar-title">' + esc(titles[state.view] || '') + '</div>' +
+      '<div class="topbar-title">' + esc(titles[state.view] || '') + '<span class="topbar-ver" id="topbarVer" title="앱 버전">v' + esc(APP_VERSION) + '</span></div>' +
+      '<button type="button" class="topbar-icon" data-action="refresh-now" aria-label="새로고침" title="새로고침">↻</button>' +
       '<button type="button" class="topbar-me" data-action="switch-tab" data-view="settings" aria-label="내 설정">' +
       avatarHtml(me.name, me.id) + '<span class="name">' + esc(me.name) + '</span></button>';
   }
@@ -765,7 +896,7 @@
         '</div></div>';
     }
     html += '<div class="section" style="padding:12px 0 0"><button type="button" class="btn btn-ghost btn-block" data-action="logout">로그아웃</button></div>';
-    html += '<p class="card-sub" style="text-align:center; padding:14px 0 24px">' + esc(state.settings.appName || '') + ' · 서버 v' + esc(state.version || '') + '</p>';
+    html += '<p class="card-sub" style="text-align:center; padding:14px 0 24px">' + esc(state.settings.appName || '') + ' · 앱 v' + esc(APP_VERSION) + ' · 서버 v' + esc(state.version || '') + '</p>';
     html += '</div>';
     return html;
   }
@@ -803,6 +934,7 @@
         state.overlayMode = 'member'; state.taskReturnTo = null; renderOverlay();
       } else {
         state.overlayMode = null; state.taskReturnTo = null; renderOverlay();
+        renderChrome(); renderMain();   // 목록에 바로 반영(방금 만든 업무 요약 등)
       }
       syncNow({ silent: true, badge: false });
       return;
@@ -810,12 +942,13 @@
     if (state.overlayMode === 'compose') {
       // 업무는 이미 만들어졌고 일부 파일만 못 올린 상태면 → 대화방으로 이동
       if (state.composeCreatedTaskId) { openTaskFromCompose(state.composeCreatedTaskId); return; }
-      state.compose = null; state.pendingFiles = []; state.upload = null; state.uploadJob = null; state.sendingTask = false;
+      state.compose = null; state.pendingFiles = []; state.upload = null; state.uploadJob = null; state.sendingTask = false; state.composeResult = null;
       state.overlayMode = null; closeSheet(); renderOverlay(); return;
     }
     state.overlayMode = null; closeSheet(); renderOverlay();
   }
 
+  /* opts.preloaded: task.create 응답의 detail 로 받은 대화방 상세 — 있으면 task.get 을 다시 부르지 않고 바로 연다 */
   function openTask(taskId, opts) {
     opts = opts || {};
     if (state.upload && state.upload.active && state.uploadJob) state.uploadJob.cancelled = true;
@@ -824,6 +957,13 @@
     state.overlayMode = 'task';
     state.taskReturnTo = opts.fromMember ? 'member' : null;
     if (opts.fromMember) state.memberDetailId = taskId ? state.memberDetailId : null;
+    if (opts.preloaded && opts.preloaded.task && String(opts.preloaded.task.id) === String(taskId)) {
+      state.taskDetail = opts.preloaded;
+      state.taskLastSeq = Number(opts.preloaded.task.lastSeq || 0);
+      renderOverlay();
+      scrollRoomToBottom(true);
+      return;
+    }
     renderOverlay();
     loadTaskDetail(true);
   }
@@ -1176,6 +1316,7 @@
     state.compose = { title: '', body: '', targetIds: [], dueDate: '', category: 'common', categoryAuto: true };
     state.pendingFiles = [];
     state.composeCreatedTaskId = '';
+    state.composeResult = null;
     state.upload = null; state.uploadJob = null;
     state.overlayMode = 'compose';
     state.adminView = null;
@@ -1245,7 +1386,7 @@
       '<div><div class="field-label">마감일 <span class="hint">선택</span></div><input class="input" type="date" id="composeDue" value="' + esc(c.dueDate) + '"></div>' +
       '<div class="upload-progress hidden" id="uploadProgress" data-upload-progress="compose"></div>' +
       '<button type="submit" class="btn btn-yellow btn-block" id="composeSubmit" style="margin-top:4px"' + ((state.sendingTask || composeBusy) ? ' disabled' : '') + '>' + (state.sendingTask ? '지시 보내는 중…' : (state.composeCreatedTaskId ? '대화방 보기' : '지시 보내기')) + '</button>' +
-      '<p class="card-sub">지시하면 대상자에게 알림이 가고, 각 대상자별로 <b>미확인 → 확인 → 진행중 → 완료</b> 상태가 추적됩니다.</p>' +
+      '<p class="card-sub"><span class="app-ver">앱 v' + esc(APP_VERSION) + '</span> · 지시하면 대상자에게 알림이 가고, 각 대상자별로 <b>미확인 → 확인 → 진행중 → 완료</b> 상태가 추적됩니다.</p>' +
       '</form></div>';
     if (prevScroll) {
       var nextScroller = document.querySelector('#overlay .overlay-body');
@@ -1465,20 +1606,51 @@
   }
 
   function openTaskFromCompose(taskId) {
+    var res = state.composeResult;
+    var detail = (res && res.detail && String(res.taskId) === String(taskId)) ? res.detail : null;
     state.compose = null; state.pendingFiles = []; state.composeCreatedTaskId = '';
     state.upload = null; state.uploadJob = null; state.sendingTask = false;
-    openTask(taskId);
+    state.composeResult = null;
+    if (detail) openTask(taskId, { preloaded: detail });
+    else openTask(taskId);
   }
 
-  function finishComposeSuccess(taskId) {
+  /* 새 업무 목록 요약을 목록 맨 앞에 바로 끼워 넣는다(별도 전체 sync 없이 목록이 최신 상태가 됨) */
+  function upsertTaskSummary(summary, taskId) {
+    if (!summary) return;
+    var id = String(summary.id || taskId || '');
+    if (!id) return;
+    var list = state.tasks || (state.tasks = []);
+    for (var i = 0; i < list.length; i++) if (String(list[i].id) === id) { list.splice(i, 1); break; }
+    list.unshift(summary);
+  }
+
+  function appendAttachmentToDetail(detail, messageId, att) {
+    if (!detail || !att) return;
+    var msgs = detail.messages || [];
+    for (var i = 0; i < msgs.length; i++) {
+      if (String(msgs[i].id) === String(messageId)) {
+        msgs[i].attachments = (msgs[i].attachments || []).concat([att]);
+        break;
+      }
+    }
+  }
+
+  /* res: task.create 응답 ({ taskId, task, detail, dataVersion }) — detail 이 있으면 task.get 없이 바로 대화방을 연다 */
+  function finishComposeSuccess(res) {
+    res = res || {};
+    var taskId = res.taskId || res.id || state.composeCreatedTaskId;
+    var detail = (res.detail && res.detail.task && String(res.detail.task.id) === String(taskId)) ? res.detail : null;
     state.sendingTask = false;
     state.composeCreatedTaskId = '';
     state.upload = null; state.uploadJob = null;
+    state.composeResult = null;
     state.overlayMode = null; state.compose = null; state.pendingFiles = [];
+    if (res.dataVersion) state.dataVersion = res.dataVersion;
     renderOverlay();
     toast('업무를 지시했어요. 대상자에게 알림을 보냈습니다.');
-    openTask(taskId);
-    syncNow({ silent: true, badge: false });
+    if (detail) openTask(taskId, { preloaded: detail });
+    else openTask(taskId);
   }
 
   function retryUpload() {
@@ -1491,7 +1663,7 @@
       state.upload = { context: 'compose', active: true, index: job.nextIndex, percent: 0, label: '업로드 준비 중…', error: '', canRetry: false, remaining: job.files.length - job.nextIndex };
       renderCompose();
       runUploadJob(job).then(function () {
-        finishComposeSuccess(job.taskId);
+        finishComposeSuccess(state.composeResult || { taskId: job.taskId });
       }).catch(function (e) {
         state.sendingTask = false;
         if (e && e.code === 'CANCELLED') { renderCompose(); return; }
@@ -1529,16 +1701,22 @@
     if (!c.targetIds.length) { toast('업무를 받을 교역자·직원을 선택하세요.'); return; }
     state.sendingTask = true;
     var files = state.pendingFiles.slice();
-    renderCompose();
+    renderCompose();   // 버튼을 바로 「지시 보내는 중…」으로 바꾸고 비활성화(중복 클릭 방지)
     api('task.create', {
       title: title, content: body, targetIds: c.targetIds.slice(), dueDate: c.dueDate || '', category: c.category || 'common', attachmentCount: files.length
     }, { timeoutMs: 90000 }).then(function (res) {
+      state.composeResult = res;
       state.composeCreatedTaskId = res.taskId;
-      if (!files.length) { finishComposeSuccess(res.taskId); return null; }
+      if (res.dataVersion) state.dataVersion = res.dataVersion;
+      upsertTaskSummary(res.task, res.taskId);   // 목록에도 바로 반영
+      if (!files.length) { finishComposeSuccess(res); return null; }
       state.upload = { context: 'compose', active: true, index: 0, percent: 0, label: '업로드 준비 중…', error: '', canRetry: false, remaining: files.length };
       renderCompose();
-      return runUploadJob({ context: 'compose', taskId: res.taskId, messageId: res.messageId, files: files, nextIndex: 0, results: [] }).then(function () {
-        finishComposeSuccess(res.taskId);
+      return runUploadJob({
+        context: 'compose', taskId: res.taskId, messageId: res.messageId, files: files, nextIndex: 0, results: [],
+        onAttachment: function (att) { appendAttachmentToDetail(res.detail, res.messageId, att); }
+      }).then(function () {
+        finishComposeSuccess(res);
       });
     }).catch(function (e) {
       state.sendingTask = false;
@@ -1574,9 +1752,12 @@
 
   function renderAdminMembers() {
     var members = state.members.slice().sort(function (a, b) { return (b.active ? 1 : 0) - (a.active ? 1 : 0) || String(a.createdAt).localeCompare(String(b.createdAt)); });
+    var canShare = (typeof navigator !== 'undefined' && typeof navigator.share === 'function');
     var html = '<div class="overlay-head"><button type="button" class="icon-btn" data-action="admin-back" aria-label="뒤로">←</button>' +
       '<div class="overlay-title">교역자·직원 관리<span class="overlay-sub">초대 링크를 카톡으로 보내면 한 번 눌러 자동 로그인됩니다</span></div></div>' +
-      '<div class="overlay-body"><form id="adminAddForm" class="section" style="padding-bottom:0">' +
+      '<div class="overlay-body"><div class="section" style="padding-bottom:0"><div class="card invite-help"><div class="card-title">초대 보내기 <span class="hint" style="font-weight:600;color:var(--sub-2);font-size:11.5px">PC·휴대폰 모두 가능</span></div>' +
+      '<p class="card-sub">· <b>💬 카톡용 문구 복사</b> → 카톡에 붙여넣기 (PC 카톡은 Ctrl+V)<br>· <b>🔗 초대 링크 복사</b> → 링크만 복사<br>· <b># 초대 코드 복사</b> → 링크가 안 열릴 때 코드만 복사<br>· 휴대폰은 <b>📤 공유하기</b>로 카톡·문자 공유 시트를 열 수 있어요.<br>· 복사가 막힌 브라우저에서는 <b>보기·직접 복사</b> 창이 열립니다.</p></div></div>' +
+      '<form id="adminAddForm" class="section" style="padding-bottom:0">' +
       '<div class="card"><div class="card-title">새 교역자·직원 추가</div>' +
       '<div class="row"><input class="input" id="newName" placeholder="이름" maxlength="20" aria-label="이름"><select class="select" id="newGroup" aria-label="직군">' + groupSelectOptions('pastor') + '</select></div>' +
       '<div class="row" style="margin-top:8px"><input class="input" id="newRole" list="roleOptions" placeholder="직분 (예: 목사·전도사·사무직원)" maxlength="20" aria-label="직분">' + roleDatalistHtml('roleOptions') + '</div>' +
@@ -1585,20 +1766,26 @@
       '<div class="section"><div class="card"><div class="card-title">교역자·직원 ' + members.length + '명</div>';
     members.forEach(function (m) {
       var self = String(m.id) === String(state.me.id);
+      var hasInvite = !!(m.active && m.token);
       html += '<div class="admin-member">' + avatarHtml(m.name, m.id) +
         '<div class="grow"><div class="admin-member-name">' + esc(m.name) + (m.role ? '<span class="member-role">' + esc(m.role) + '</span>' : '') + ' ' + groupPillHtml(memberGroup(m)) +
         (m.isAdmin ? ' <span class="pill y">관리자</span>' : '') + (self ? ' <span class="pill b">나</span>' : '') + (!m.active ? ' <span class="pill r">비활성</span>' : '') + '</div>' +
         '<div class="admin-member-sub">' + (m.lastAccessAt ? '최근 접속 ' + esc(fmtDateShort(m.lastAccessAt)) + ' ' + esc(fmtClock(m.lastAccessAt)) : '아직 접속 전') + '</div>' +
         '<div class="admin-actions">' +
-        '<button type="button" class="btn btn-soft btn-sm" data-action="copy-invite" data-member="' + esc(m.id) + '">🔗 초대 링크 복사</button>' +
-        (m.active && m.token ? '<button type="button" class="btn btn-soft btn-sm" data-action="copy-invite-text" data-member="' + esc(m.id) + '">카톡용 문구</button>' : '') +
+        (hasInvite ?
+          '<button type="button" class="btn btn-yellow btn-sm" data-action="copy-invite-text" data-member="' + esc(m.id) + '">💬 카톡용 문구 복사</button>' +
+          '<button type="button" class="btn btn-soft btn-sm" data-action="copy-invite" data-member="' + esc(m.id) + '">🔗 초대 링크 복사</button>' +
+          '<button type="button" class="btn btn-soft btn-sm" data-action="copy-token" data-member="' + esc(m.id) + '"># 초대 코드 복사</button>' +
+          (canShare ? '<button type="button" class="btn btn-soft btn-sm" data-action="share-invite" data-member="' + esc(m.id) + '">📤 공유하기</button>' : '') +
+          '<button type="button" class="btn btn-ghost btn-sm" data-action="show-invite" data-member="' + esc(m.id) + '">보기·직접 복사</button>'
+          : '') +
         '<button type="button" class="btn btn-ghost btn-sm" data-action="member-edit" data-member="' + esc(m.id) + '">정보 수정</button>' +
         (self ? '' : '<button type="button" class="btn btn-ghost btn-sm" data-action="member-reissue" data-member="' + esc(m.id) + '">링크 재발급</button>') +
         (self ? '' : '<button type="button" class="btn ' + (m.active ? 'btn-danger' : 'btn-soft') + ' btn-sm" data-action="member-toggle" data-member="' + esc(m.id) + '">' + (m.active ? '비활성화' : '다시 활성화') + '</button>') +
         ((!m.active && !self) ? '<button type="button" class="btn btn-danger btn-sm" data-action="member-delete" data-member="' + esc(m.id) + '">완전 삭제</button>' : '') +
         '</div>' + (state.memberEditId === m.id ? memberEditFormHtml(m) : '') + '</div></div>';
     });
-    html += '</div><p class="card-sub" style="padding:4px 4px 24px">초대 링크를 가진 사람은 그 링크로 로그인할 수 있습니다. 링크가 새어 나갔다면 「링크 재발급」으로 이전 링크를 무효화하세요.</p></div></div>';
+    html += '</div><p class="card-sub" style="padding:4px 4px 24px">초대 링크를 가진 사람은 그 링크로 로그인할 수 있습니다. 링크가 새어 나갔다면 「링크 재발급」으로 이전 링크를 무효화하세요.<br>같은 휴대폰에서 다른 사람의 초대 링크를 누르면 그 계정으로 전환할지 먼저 물어봅니다.</p></div></div>';
     $('overlay').innerHTML = html;
   }
 
@@ -1661,7 +1848,7 @@
       '<p class="card-sub" style="word-break:break-all">공개키: <code>' + esc(s.vapidPublicKey || '-') + '</code></p>' +
       '<p class="card-sub">내장 전송은 Apps Script에서 VAPID 서명(ES256)과 aes128gcm 암호화를 직접 계산해 발송합니다. 별도 릴레이 서버를 두려면 스크립트 속성 <code>WT_PUSH_RELAY_URL</code>·<code>WT_PUSH_RELAY_KEY</code>를 설정하세요.</p></div>' +
       '<div class="card"><div class="card-title">연결 정보</div>' +
-      '<div class="card-sub">서버 버전: <b>v' + esc(state.version || '') + '</b><br>서버 시각: ' + esc(state.serverTime ? fmtDateShort(state.serverTime) + ' ' + fmtClock(state.serverTime) : '-') + '<br>파일 최대 크기: ' + maxMBLabel() + ' · 한 번에 최대 ' + maxFilesPerMessage() + '개<br>' + thresholdLabel() + ' 초과 파일은 브라우저가 공유드라이브로 직접 업로드(8MB 청크)<br>앱 주소: ' + esc(location.origin + location.pathname) + '</div></div>' +
+      '<div class="card-sub">앱 버전: <b>v' + esc(APP_VERSION) + '</b><br>서버 버전: <b>v' + esc(state.version || '') + '</b><br>서버 시각: ' + esc(state.serverTime ? fmtDateShort(state.serverTime) + ' ' + fmtClock(state.serverTime) : '-') + '<br>파일 최대 크기: ' + maxMBLabel() + ' · 한 번에 최대 ' + maxFilesPerMessage() + '개<br>' + thresholdLabel() + ' 초과 파일은 브라우저가 공유드라이브로 직접 업로드(8MB 청크)<br>앱 주소: ' + esc(location.origin + location.pathname) + '</div></div>' +
       '</div></div>';
   }
 
@@ -2228,19 +2415,38 @@
       case 'install-app': doInstall(); break;
       case 'admin-open': openAdmin(t.getAttribute('data-admin')); break;
       case 'admin-back': state.adminView = null; state.memberEditId = null; state.overlayMode = null; renderOverlay(); break;
+      case 'refresh-now': refreshNow(); break;
       case 'copy-invite': {
         var m = memberById(t.getAttribute('data-member'));
         if (!m || !m.token) { toast('초대 링크를 찾을 수 없습니다. 「링크 재발급」을 눌러 새로 만들어 주세요.'); break; }
-        copyText(inviteUrl(m.token)).then(function () { toast(m.name + ' 님의 초대 링크를 복사했어요. 카톡으로 보내 주세요.'); });
+        copyWithFallback(inviteUrl(m.token), m.name + ' 님의 초대 링크를 복사했어요. 카톡으로 보내 주세요.');
+        break;
+      }
+      case 'copy-token': {
+        var mt = memberById(t.getAttribute('data-member'));
+        if (!mt || !mt.token) { toast('초대 코드를 찾을 수 없습니다. 「링크 재발급」을 눌러 새로 만들어 주세요.'); break; }
+        copyWithFallback(mt.token, mt.name + ' 님의 초대 코드를 복사했어요. 앱 주소에서 코드를 입력하면 바로 로그인됩니다.');
         break;
       }
       case 'copy-invite-text': {
         var m2 = memberById(t.getAttribute('data-member'));
-        if (!m2 || !m2.token) break;
-        var text = '[인천성산교회 업무지시] ' + m2.name + ' 님, 아래 링크를 한 번 눌러 주세요.\n' + inviteUrl(m2.token) + '\n\n· 열면 바로 로그인되고, 브라우저 메뉴에서 「홈 화면에 추가」를 누르면 카톡처럼 쓸 수 있어요.';
-        copyText(text).then(function () { toast('카톡에 붙여넣을 문구를 복사했어요.'); });
+        if (!m2 || !m2.token) { toast('초대 문구를 만들 수 없습니다. 「링크 재발급」을 눌러 새로 만들어 주세요.'); break; }
+        copyWithFallback(inviteMessage(m2), '카톡용 초대 문구를 복사했어요. 붙여넣어 보내 주세요.');
         break;
       }
+      case 'share-invite': {
+        var ms = memberById(t.getAttribute('data-member'));
+        if (!ms || !ms.token) break;
+        shareInvite(ms);
+        break;
+      }
+      case 'show-invite': {
+        var mv = memberById(t.getAttribute('data-member'));
+        if (!mv || !mv.token) { toast('초대 정보를 찾을 수 없습니다. 「링크 재발급」을 눌러 새로 만들어 주세요.'); break; }
+        openManualCopy(mv.name + ' 님 초대 링크와 코드입니다. 링크를 누르면 ' + mv.name + ' 님 계정으로 로그인됩니다.\n상자를 길게 누르거나(PC는 Ctrl+C) 직접 복사해 주세요.', inviteMessage(mv));
+        break;
+      }
+      case 'close-copy-modal': closeManualCopy(); break;
       case 'member-reissue': reissueMember(t.getAttribute('data-member')); break;
       case 'member-toggle': toggleMemberActive(t.getAttribute('data-member')); break;
       case 'member-edit': state.memberEditId = t.getAttribute('data-member'); if (state.overlayMode === 'admin') renderOverlay(); break;
@@ -2274,8 +2480,9 @@
     if (!name) { toast('이름을 입력하세요.'); return; }
     api('member.add', { name: name, role: role, group: group, isAdmin: isAdmin }).then(function (res) {
       var link = inviteUrl(res.member.token);
-      copyText(link);
-      toast(res.member.name + ' 님을 추가했어요. 초대 링크를 복사해 두었습니다. 카톡으로 보내 주세요.', 4200);
+      copyWithFallback(link, res.member.name + ' 님을 추가했어요. 초대 링크를 복사해 두었습니다. 카톡으로 보내 주세요.').then(function (ok) {
+        if (ok) toast(res.member.name + ' 님을 추가했어요. 초대 링크를 복사해 두었습니다. 카톡으로 보내 주세요.', 4200);
+      });
       state.members.push(res.member);
       adminRefresh();
     }).catch(function (e) { toast(e.message); });
@@ -2286,10 +2493,25 @@
     if (!window.confirm('「' + m.name + '」 님의 초대 링크를 새로 발급할까요?\n이전 링크는 바로 사용할 수 없게 됩니다.')) return;
     api('member.reissue', { memberId: memberId }).then(function (res) {
       m.token = res.member.token;
-      copyText(inviteUrl(m.token));
-      toast('새 초대 링크를 복사했어요. 이전 링크는 더 이상 쓸 수 없습니다.', 3600);
+      copyWithFallback(inviteUrl(m.token), '새 초대 링크를 복사했어요. 이전 링크는 더 이상 쓸 수 없습니다.');
       adminRefresh();
     }).catch(function (e) { toast(e.message); });
+  }
+
+  /* 휴대폰·OS 공유 시트로 카톡·문자 등에 바로 보내기 (지원 안 하면 문구 복사로 대체) */
+  function shareInvite(m) {
+    if (typeof navigator === 'undefined' || typeof navigator.share !== 'function') {
+      copyWithFallback(inviteMessage(m), '이 브라우저는 공유 시트가 없어 카톡용 문구를 복사했어요.');
+      return;
+    }
+    try {
+      navigator.share({ title: '인천성산교회 업무지시 · ' + m.name + ' 님 초대', text: inviteMessage(m), url: inviteUrl(m.token) }).catch(function (e) {
+        if (e && e.name === 'AbortError') return;   // 사용자가 공유 시트를 닫음
+        copyWithFallback(inviteUrl(m.token), '공유가 안 돼 초대 링크를 복사했어요.');
+      });
+    } catch (e) {
+      copyWithFallback(inviteUrl(m.token), '공유가 안 돼 초대 링크를 복사했어요.');
+    }
   }
 
   function toggleMemberActive(memberId) {
@@ -2351,6 +2573,8 @@
   /* ---------- 전역 이벤트 ---------- */
   function bindEvents() {
     document.addEventListener('click', function (ev) {
+      // 수동 복사 창 바깥을 누르면 닫기
+      if (ev.target && ev.target.id === 'copyModal') { closeManualCopy(); return; }
       // 첨부 이미지 클릭 → 라이트박스
       var img = ev.target && ev.target.closest ? ev.target.closest('img.att-img') : null;
       if (img) {
@@ -2361,6 +2585,20 @@
       var t = ev.target && ev.target.closest ? ev.target.closest('[data-action]') : null;
       if (!t) return;
       handleAction(t.getAttribute('data-action'), t);
+    });
+
+    var copySel = $('copyModalSelect');
+    if (copySel) copySel.addEventListener('click', function () {
+      var ta = $('copyModalText'); if (!ta) return;
+      try { ta.focus(); ta.select(); ta.setSelectionRange(0, ta.value.length); } catch (e) { /* ignore */ }
+    });
+    var copyRetry = $('copyModalRetry');
+    if (copyRetry) copyRetry.addEventListener('click', function () {
+      var ta = $('copyModalText'); if (!ta) return;
+      copyText(ta.value).then(function (ok) {
+        if (ok) { closeManualCopy(); toast('복사했어요.', 2400); }
+        else toast('자동 복사가 막혔어요. 상자를 길게 눌러 전체 선택한 뒤 복사해 주세요.', 3600);
+      });
     });
 
     document.addEventListener('submit', function (ev) {
@@ -2428,7 +2666,17 @@
     });
 
     document.addEventListener('visibilitychange', function () {
-      if (!document.hidden && state.loggedIn) syncNow({ silent: true, badge: false });
+      if (!document.hidden) {
+        if (state.loggedIn) syncNow({ silent: true, badge: false });
+        if (state.swReg) checkSWUpdate(state.swReg);
+      }
+    });
+    // 창이 다시 활성화되거나(포커스) 인터넷이 돌아오면 바로 동기화한다(2초 내 중복은 건너뛸)
+    window.addEventListener('focus', function () {
+      if (state.loggedIn && !document.hidden && Date.now() - (state.lastSyncAt || 0) > 2000) syncNow({ silent: true, badge: false });
+    });
+    window.addEventListener('online', function () {
+      if (state.loggedIn) { state.dataVersion = ''; syncNow({ silent: true, badge: false }); }
     });
 
     window.addEventListener('hashchange', function () {
@@ -2436,7 +2684,7 @@
       if (parsed.api) localStorage.setItem(LS_API, parsed.api);
       if (parsed.token) {
         try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* ignore */ }
-        attemptLogin(parsed.token, true);
+        acceptInviteToken(parsed.token);   // 다른 계정으로 로그인 중이면 전환할지 먼저 묻는다
       } else if (parsed.task) {
         try { history.replaceState(null, '', location.pathname); } catch (e) { /* ignore */ }
         if (state.loggedIn) openTask(parsed.task);
@@ -2473,9 +2721,39 @@
     err.textContent = msg; err.classList.remove('hidden');
   }
 
+  /* ---------- Service Worker: 새 버전이 준비되면 자동으로 새로고침 ----------
+   *  · updateViaCache:'none' → sw.js 를 HTTP 캐시 없이 바로 확인
+   *  · 페이지를 열 때·화면으로 돌아올 때마다 reg.update() 로 새 워커 확인
+   *  · 새 워커가 활성화(clients.claim) 되어 컨트롤러가 바뀌면(controllerchange) 한 번만 자동 새로고침
+   *    — 짧은 시간 안 반복되면 무한 새로고침을 막기 위해 건너뛰고, 업로드 중에는 새로고침하지 않는다 */
+  function checkSWUpdate(reg) {
+    if (!reg || !reg.update) return;
+    try { reg.update().catch(function () { /* ignore */ }); } catch (e) { /* ignore */ }
+  }
+
+  function onSWControllerChange() {
+    if (!state.swHadController) { state.swHadController = true; return; }   // 첫 설치: 지금 페이지가 이미 새 파일로 동작 중
+    if (state.upload && state.upload.active) { state.swPendingReload = true; return; }   // 업로드 중엔 나중에
+    var now = Date.now(), last = 0;
+    try { last = Number(sessionStorage.getItem(SW_RELOAD_KEY) || 0); } catch (e) { last = 0; }
+    if (last && now - last < 30000) return;   // 30초 안 연속 전환 → 무한 새로고침 방지
+    try { sessionStorage.setItem(SW_RELOAD_KEY, String(now)); } catch (e) { /* ignore */ }
+    location.reload();
+  }
+
   function registerSW() {
     if (!('serviceWorker' in navigator)) return;
-    navigator.serviceWorker.register('./sw.js').catch(function () { /* 오프라인 미지원 환경 무시 */ });
+    var sw = navigator.serviceWorker;
+    try { state.swHadController = !!sw.controller; } catch (e) { state.swHadController = false; }
+    if (!state._swHooked) {
+      state._swHooked = true;
+      try { sw.addEventListener('controllerchange', onSWControllerChange); } catch (e) { /* ignore */ }
+    }
+    var opts = { updateViaCache: 'none' };
+    sw.register('./sw.js', opts).then(function (reg) {
+      state.swReg = reg;
+      checkSWUpdate(reg);
+    }).catch(function () { /* 오프라인 미지원 환경 무시 */ });
   }
 
   function boot() {
@@ -2487,7 +2765,7 @@
       // 해시의 토큰은 검증 전에 주소창에서 지운다
       try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* ignore */ }
       state.pendingTaskFromUrl = parsed.task || '';
-      attemptLogin(parsed.token, true);
+      acceptInviteToken(parsed.token);
       return;
     }
     if (parsed.task) state.pendingTaskFromUrl = parsed.task;

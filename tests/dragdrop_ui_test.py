@@ -123,7 +123,7 @@ def main():
             page.on('pageerror', lambda e: errors.append(f'{tag} pageerror: {e}'))
             page.on('console', lambda m: errors.append(f'{tag} console.error: {m.text}') if m.type == 'error' else None)
 
-        check('sw.js 캐시 버전 v5', "CACHE_NAME = 'church-task-talk-v5'" in sw_text, sw_text[:120])
+        check('sw.js 캐시 버전 v6', "CACHE_NAME = 'church-task-talk-v6'" in sw_text, sw_text[:120])
 
         # ================= 모바일 390×844 =================
         c1 = new_ctx(mobile=True)

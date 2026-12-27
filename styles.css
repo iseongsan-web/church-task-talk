@@ -462,3 +462,24 @@ button { cursor: pointer; }
 .composer button:disabled, .composer textarea:disabled { opacity: .55; }
 a.att-file { text-decoration: none; color: inherit; }
 a.att-direct { background: rgba(30, 78, 181, .08); }
+
+/* ---------- v1.5.0: 버전 표시 · 새로고침 · 수동 복사 창 ---------- */
+.app-ver { font-size: 11px; font-weight: 700; color: var(--sub-2); }
+.topbar-ver { font-size: 10.5px; font-weight: 700; color: var(--sub-2); margin-left: 6px; letter-spacing: 0; vertical-align: middle; }
+.topbar-icon {
+  flex: 0 0 auto; width: 34px; height: 34px; border-radius: 999px; border: 0; background: #f4f5f7;
+  color: var(--ink-2); font-size: 17px; font-weight: 800; line-height: 1; display: inline-flex; align-items: center; justify-content: center;
+}
+.topbar-icon.spin { animation: ver-spin .8s linear infinite; }
+@keyframes ver-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+.copy-modal {
+  position: fixed; inset: 0; z-index: 60; background: rgba(20, 22, 26, .48);
+  display: flex; align-items: center; justify-content: center; padding: 18px;
+}
+.copy-modal.hidden { display: none; }
+.copy-modal-card { width: 100%; max-width: 460px; background: #fff; border-radius: 18px; padding: 18px 16px 14px; box-shadow: 0 18px 48px rgba(0,0,0,.25); }
+.copy-modal-title { font-size: 16px; font-weight: 800; color: var(--ink); }
+.copy-modal-desc { margin: 8px 0 10px; font-size: 12.5px; line-height: 1.55; color: var(--ink-2); white-space: pre-line; }
+.copy-modal-text { width: 100%; min-height: 170px; font-size: 12.5px; line-height: 1.5; word-break: break-all; background: #f7f8fa; }
+.copy-modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.invite-help { margin-bottom: 2px; }

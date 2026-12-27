@@ -9,7 +9,9 @@ var __env = {
   logs: [],
   emails: ['iseongsan@i-seongsan.or.kr'],
   nowOffsetMs: 0,
-  oauthSeq: 1
+  oauthSeq: 1,
+  sheetOps: {},
+  cache: {}
 };
 
 function __resetEnv() {
@@ -20,6 +22,8 @@ function __resetEnv() {
   __env.dbs = {};
   __env.triggers = [];
   __env.logs = [];
+  __env.sheetOps = {};
+  __env.cache = {};
 }
 
 function __fakeDateNow() { return Date.now() + __env.nowOffsetMs; }
@@ -71,21 +75,34 @@ var PropertiesService = {
   }
 };
 
+var CacheService = {
+  getScriptCache: function () {
+    if (!__env.cache) __env.cache = {};
+    return {
+      get: function (k) { return Object.prototype.hasOwnProperty.call(__env.cache, k) ? __env.cache[k] : null; },
+      put: function (k, v) { __env.cache[k] = String(v); },
+      remove: function (k) { delete __env.cache[k]; },
+      getAll: function (keys) { var o = {}; (keys || []).forEach(function (k) { if (Object.prototype.hasOwnProperty.call(__env.cache, k)) o[k] = __env.cache[k]; }); return o; }
+    };
+  }
+};
+
 function __sheet(name) {
   return {
     __kind: 'sheet', name: name, rows: [],
     getName: function () { return this.name; },
     setName: function (n) { this.name = n; },
-    getLastRow: function () { return this.rows.length; },
-    getLastColumn: function () { var max = 0; for (var i = 0; i < this.rows.length; i++) if (this.rows[i].length > max) max = this.rows[i].length; return max; },
+    getLastRow: function () { __env.sheetOps.getLastRow = (__env.sheetOps.getLastRow || 0) + 1; return this.rows.length; },
+    getLastColumn: function () { __env.sheetOps.getLastColumn = (__env.sheetOps.getLastColumn || 0) + 1; var max = 0; for (var i = 0; i < this.rows.length; i++) if (this.rows[i].length > max) max = this.rows[i].length; return max; },
     setFrozenRows: function () {},
-    appendRow: function (arr) { this.rows.push(arr.slice()); },
-    deleteRow: function (idx1) { this.rows.splice(idx1 - 1, 1); },
+    appendRow: function (arr) { __env.sheetOps.appendRow = (__env.sheetOps.appendRow || 0) + 1; this.rows.push(arr.slice()); },
+    deleteRow: function (idx1) { __env.sheetOps.deleteRow = (__env.sheetOps.deleteRow || 0) + 1; this.rows.splice(idx1 - 1, 1); },
     getRange: function (r, c, nr, nc) {
       var sh = this;
       nr = nr || 1; nc = nc || 1;
       return {
         getValues: function () {
+          __env.sheetOps.getValues = (__env.sheetOps.getValues || 0) + 1;
           var out = [];
           for (var i = 0; i < nr; i++) {
             var row = sh.rows[r - 1 + i] || [];
@@ -96,6 +113,7 @@ function __sheet(name) {
           return out;
         },
         setValues: function (vals) {
+          __env.sheetOps.setValues = (__env.sheetOps.setValues || 0) + 1;
           for (var i = 0; i < nr; i++) {
             while (sh.rows.length < r + i) sh.rows.push([]);
             var line = sh.rows[r - 1 + i].slice();
@@ -106,6 +124,7 @@ function __sheet(name) {
           return this;
         },
         setValue: function (v) {
+          __env.sheetOps.setValue = (__env.sheetOps.setValue || 0) + 1;
           for (var i = 0; i < nr; i++) {
             while (sh.rows.length < r + i) sh.rows.push([]);
             var line = sh.rows[r - 1 + i].slice();
