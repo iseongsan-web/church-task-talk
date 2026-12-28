@@ -11,7 +11,12 @@ var __env = {
   nowOffsetMs: 0,
   oauthSeq: 1,
   sheetOps: {},
-  cache: {}
+  cache: {},
+  cachePuts: 0,
+  cacheLimit: 102400,      // Apps Script CacheService 항목당 최대 100KB(문자 수 기준)
+  lockEvents: [],          // 'wait' / 'release' 순서
+  lockHeld: false,
+  fetchDuringLock: []      // UrlFetchApp.fetch 호출 시점의 락 점유 여부
 };
 
 function __resetEnv() {
@@ -24,6 +29,10 @@ function __resetEnv() {
   __env.logs = [];
   __env.sheetOps = {};
   __env.cache = {};
+  __env.cachePuts = 0;
+  __env.lockEvents = [];
+  __env.lockHeld = false;
+  __env.fetchDuringLock = [];
 }
 
 function __fakeDateNow() { return Date.now() + __env.nowOffsetMs; }
@@ -80,7 +89,12 @@ var CacheService = {
     if (!__env.cache) __env.cache = {};
     return {
       get: function (k) { return Object.prototype.hasOwnProperty.call(__env.cache, k) ? __env.cache[k] : null; },
-      put: function (k, v) { __env.cache[k] = String(v); },
+      put: function (k, v, ttlSec) {
+        var s = String(v);
+        if (s.length > __env.cacheLimit) throw new Error('CacheService put: value too large (' + s.length + ' > ' + __env.cacheLimit + ')');
+        __env.cachePuts++;
+        __env.cache[k] = s;
+      },
       remove: function (k) { delete __env.cache[k]; },
       getAll: function (keys) { var o = {}; (keys || []).forEach(function (k) { if (Object.prototype.hasOwnProperty.call(__env.cache, k)) o[k] = __env.cache[k]; }); return o; }
     };
@@ -244,7 +258,14 @@ var DriveApp = {
 };
 
 /* ---- Lock / Content / ScriptApp / UrlFetch ---- */
-var LockService = { getScriptLock: function () { return { waitLock: function () {}, releaseLock: function () {} }; } };
+var LockService = {
+  getScriptLock: function () {
+    return {
+      waitLock: function () { __env.lockHeld = true; __env.lockEvents.push('wait'); },
+      releaseLock: function () { __env.lockHeld = false; __env.lockEvents.push('release'); }
+    };
+  }
+};
 var ContentService = {
   MimeType: { JSON: 'application/json' },
   createTextOutput: function (text) {
@@ -267,6 +288,7 @@ var ScriptApp = {
 var UrlFetchApp = {
   fetch: function (url, params) {
     params = params || {};
+    __env.fetchDuringLock.push({ url: String(url), held: !!__env.lockHeld });
     var payload = params.payload;
     if (payload && typeof payload !== 'string') payload = Array.prototype.slice.call(payload);
     var res = JSON.parse(__pyFetch(String(url), JSON.stringify({

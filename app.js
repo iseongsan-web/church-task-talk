@@ -5,13 +5,19 @@
   /* =====================================================================
    * 0. 상수·상태
    * ===================================================================== */
-  var APP_VERSION = '1.5.0';   // index.html 의 ?v=1.5.0 · sw.js CACHE_NAME v6 · gas-backend APP.VERSION 과 함께 올린다
+  var APP_VERSION = '1.6.0';   // index.html 의 ?v=1.6.0 · sw.js CACHE_NAME v7 · gas-backend APP.VERSION 과 함께 올린다
   var SW_RELOAD_KEY = 'wt_sw_reloaded_at';
   var DEFAULT_API_URL = 'https://script.google.com/macros/s/AKfycbyX6-iEgmtZHEd11DFt9N85uL4x3GZJ6kAoGBKR3BKiogp_vKVE998UaboAuPJOOhae/exec';
   var LS_TOKEN = 'wt_token_v1';
   var LS_API = 'wt_api_v1';
   var LS_CACHE_PREFIX = 'wt_cache_v1_';
+  var LS_GROUP_CACHE_PREFIX = 'wt_group_v1_';
+  var LS_OUTBOX_PREFIX = 'wt_outbox_v1_';
   var LS_NOTIF_SEEN = 'wt_notif_seen_v1';
+  var GROUP_ID = 'group';            // 예약 taskId — 단체창(업무 행 없음)
+  var UPLOAD_IDB_NAME = 'wt_uploads_v1';
+  var UPLOAD_IDB_STORE = 'jobs';
+  var UPLOAD_IDB_MAX_BLOB = 50 * 1024 * 1024;   // IndexedDB 자동 저장 Blob 상한 50MB (초과는 파일 재선택 이어올리기)
   var STATUS = { UNREAD: '미확인', READ: '확인', DOING: '진행중', DONE: '완료' };
   var STATUS_ORDER = ['미확인', '확인', '진행중', '완료'];
   /* 직군(group): 교역자(pastor) · 사무직원(office) · 관리직원(facility) / 업무 분류(category)는 여기에 공통(common)을 더합니다. */
@@ -29,22 +35,30 @@
   var WEEKDAYS = ['일요일', '월요일', '화요일', '수요일', '목요일', '금요일', '토요일'];
   var AVATAR_COLORS = ['#5b8def', '#e6a23c', '#56b883', '#b37feb', '#f56c6c', '#3aa6b9', '#8a7ff0', '#d48a5f', '#6f9c5a', '#c75d9b'];
 
+  function freshGroupState() {
+    return { messages: [], lastSeq: 0, readSeq: 0, summary: null, channel: { id: GROUP_ID, title: '단체창', lastSeq: 0, readSeq: 0, memberCount: 0 }, loading: false, loaded: false, pollVersion: '', badges: {}, draft: '', pendingFiles: [], sending: false };
+  }
+
   var state = {
     token: '', me: null, members: [], settings: { worshipWindows: [], defaultNotify: {} }, tasks: [], notifications: [], unreadNotif: 0,
     serverTime: '', version: '', cachedAt: 0,
     outsideWorkHours: false, workHoursLabel: '', nextOpenAt: '',
     view: 'tasks', filter: 'all', groupFilter: 'all', targetFilter: '', showArchived: false,
     memberDetailId: null, memberEditId: null,
-    overlayMode: null, openTaskId: null, taskDetail: null, taskLastSeq: 0, taskReturnTo: null, loadingTask: false,
+    overlayMode: null, openTaskId: null, taskDetail: null, taskLastSeq: 0, taskReturnTo: null, loadingTask: false, pollingTask: false,
     compose: null, pendingFiles: [], msgPendingFiles: [], msgDraft: '', fileTarget: '',
     composeCreatedTaskId: '', composeResult: null, upload: null, uploadJob: null,
+    uploadQueue: [], failedUploadJob: null, pendingUploads: [],
+    group: freshGroupState(), syncingGroup: false,
+    assign: null, assignBusy: false,
+    outbox: [],
     swReg: null, swHadController: false,
     adminView: null, sheetOpen: false, sheetKind: '',
     syncing: false, loggedIn: false, sendingMsg: false, sendingTask: false, statusBusy: false,
     dataVersion: '', lastSyncAt: 0, swPendingReload: false, manualCopyText: '',
     installPrompt: null, pushStatus: null, pushBusy: false,
-    taskTimer: null, syncTimer: null, toastTimer: null,
-    pendingTaskFromUrl: ''
+    taskTimer: null, syncTimer: null, toastTimer: null, groupReadTimer: null,
+    pendingTaskFromUrl: '', pendingGroupFromUrl: false
   };
   var attCache = {};      // fileId -> dataURL
   var attMetaCache = {};  // fileId -> {name, mime}
@@ -276,7 +290,9 @@
         throw err;
       }
       // sync 가 아닌 쓰기 요청이 성공하면 데이터 버전이 바뀌었을 수 있으니 다음 sync 는 전체로 받는다(응답에 새 버전이 있으면 바로 쓴다)
-      if (action !== 'sync' && action !== 'file.get' && action !== 'ping') {
+      // 읽기 요청(폴링·업로드 목록)은 버전을 건드리지 않는다 — 호출부가 응답의 dataVersion 으로 갱신한다.
+      var readOnly = (action === 'sync' || action === 'file.get' || action === 'ping' || action === 'group.poll' || action === 'task.poll' || action === 'upload.list' || action === 'upload.resume');
+      if (!readOnly) {
         state.dataVersion = (parsed.data && parsed.data.dataVersion) ? String(parsed.data.dataVersion) : '';
       }
       return parsed.data;
@@ -294,6 +310,7 @@
         me: data.me, members: data.members, settings: data.settings, tasks: data.tasks, notifications: data.notifications,
         unreadNotif: data.unreadNotif, serverTime: data.serverTime, version: data.version, __cachedAt: Date.now(),
         outsideWorkHours: data.outsideWorkHours, workHoursLabel: data.workHoursLabel, nextOpenAt: data.nextOpenAt,
+        group: data.group || null,
         dataVersion: data.dataVersion || ''
       };
       localStorage.setItem(cacheKey(token), JSON.stringify(copy));
@@ -314,11 +331,62 @@
     state.workHoursLabel = data.workHoursLabel || (state.settings && state.settings.workHoursLabel) || '';
     state.nextOpenAt = data.nextOpenAt || '';
     state.dataVersion = data.dataVersion || '';   // 경량 sync 용 — 비업무 시간 차단 응답에는 없으니 빈 값(=다음에 전체 받음)
+    if (data.group !== undefined) {
+      state.group.summary = data.group || null;
+      if (data.group && data.group.title) state.group.channel.title = data.group.title;
+    }
+  }
+
+  /* ---------- 단체창 캐시 · 아웃박스(전송 실패 메시지) ---------- */
+  function groupCacheKey(token) { return LS_GROUP_CACHE_PREFIX + hashStr(token); }
+  function writeGroupCache() {
+    try {
+      var g = state.group;
+      var rec = { channel: g.channel, messages: (g.messages || []).slice(-60), lastSeq: g.lastSeq, readSeq: g.readSeq, badges: g.badges || {}, __cachedAt: Date.now() };
+      localStorage.setItem(groupCacheKey(state.token), JSON.stringify(rec));
+    } catch (e) { /* ignore */ }
+  }
+  function readGroupCache(token) {
+    try {
+      var raw = localStorage.getItem(groupCacheKey(token));
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) { return null; }
+  }
+  function outboxKey(token) { return LS_OUTBOX_PREFIX + hashStr(token); }
+  function loadOutbox() {
+    try { var raw = localStorage.getItem(outboxKey(state.token)); state.outbox = raw ? (JSON.parse(raw) || []) : []; } catch (e) { state.outbox = []; }
+    return state.outbox;
+  }
+  function saveOutbox() {
+    try { localStorage.setItem(outboxKey(state.token), JSON.stringify((state.outbox || []).slice(-30))); } catch (e) { /* ignore */ }
+  }
+  function addOutbox(entry) {
+    state.outbox = state.outbox || [];
+    for (var i = 0; i < state.outbox.length; i++) if (state.outbox[i].clientMsgId === entry.clientMsgId) { state.outbox[i] = entry; saveOutbox(); return; }
+    state.outbox.push(entry); saveOutbox();
+  }
+  function removeOutbox(clientMsgId) {
+    state.outbox = (state.outbox || []).filter(function (o) { return o.clientMsgId !== clientMsgId; });
+    saveOutbox();
   }
 
   /* ---------- 업무 시간 밖 안내 (일반 교역자 차단 / 관리자 배지) ---------- */
   function isWorkHoursBlocked() {
-    return !!(state.outsideWorkHours && state.me && !state.me.isAdmin);
+    var me = state.me;
+    if (!state.outsideWorkHours || !me) return false;
+    if (me.isAdmin) return false;
+    if (me.flexHours === true) return false;   // 유동 근무(관리직원 기본 등)는 업무 시간 예외
+    return true;
+  }
+
+  /* 업무 지시 작성·배정 권한(교역자 이상 — 관리자 포함). 서버 me.isLeader/canCreate 를 우선하고, 옛 캐시에는 직군으로 추정 */
+  function isLeaderUser() {
+    var me = state.me;
+    if (!me) return false;
+    if (me.isAdmin === true) return true;
+    if (me.isLeader === true || me.canCreate === true) return true;
+    if (me.isLeader === false || me.canCreate === false) return false;
+    return memberGroup(me) === 'pastor';
   }
 
   function fmtNextOpenLabel(iso) {
@@ -333,7 +401,7 @@
   }
 
   function renderWorkHoursNotice() {
-    var label = state.workHoursLabel || '화~토 09:30~18:00 · 주일 08:00~20:00 (월요일 휴무)';
+    var label = state.workHoursLabel || '화~토 09:30~17:30 · 주일 08:00~20:00 (월요일 휴무)';
     var parts = label.split(' · ');
     var lines = '';
     for (var i = 0; i < parts.length; i++) lines += '<div>' + esc(parts[i]) + '</div>';
@@ -372,10 +440,11 @@
    * 4. 부팅·로그인
    * ===================================================================== */
   function parseLocation() {
-    var out = { token: '', api: '', task: '' };
+    var out = { token: '', api: '', task: '', group: false };
     try {
       var qs = new URLSearchParams(location.search);
       if (qs.get('task')) out.task = qs.get('task');
+      if (qs.get('group') === '1') out.group = true;
       var h = location.hash ? location.hash.slice(1) : '';
       if (h) {
         h.split('&').forEach(function (pair) {
@@ -409,10 +478,10 @@
     setSyncBadge('연결 중…');
     return api('sync', { token: token }).then(function (data) {
       localStorage.setItem(LS_TOKEN, token);
+      resetUiForSwitch();          // 계정 전환 시 이전 화면·단체창 상태를 비운 뒤 스냅샷 적용
       applySnapshot(data);
       writeCache(token, data);
       state.loggedIn = true;
-      resetUiForSwitch();
       showApp();
       afterLogin();
       return true;
@@ -433,12 +502,17 @@
   /* 계정이 바뀔 때 이전 계정 화면(대화방·작성 중·관리자 화면)이 남지 않게 초기화한다 */
   function resetUiForSwitch() {
     stopRoomPolling();
+    if (state.groupReadTimer) { clearTimeout(state.groupReadTimer); state.groupReadTimer = null; }
     state.overlayMode = null; state.openTaskId = null; state.taskDetail = null; state.taskLastSeq = 0; state.taskReturnTo = null;
     state.compose = null; state.pendingFiles = []; state.msgPendingFiles = []; state.msgDraft = '';
     state.composeCreatedTaskId = ''; state.composeResult = null; state.upload = null; state.uploadJob = null;
+    state.uploadQueue = []; state.failedUploadJob = null; state.pendingUploads = [];
+    state.group = freshGroupState(); state.syncingGroup = false; state.assign = null; state.assignBusy = false;
+    state.outbox = [];
     state.adminView = null; state.memberDetailId = null; state.memberEditId = null;
     state.filter = 'all'; state.groupFilter = 'all'; state.targetFilter = ''; state.showArchived = false;
-    state.sendingTask = false; state.sendingMsg = false;
+    state.sendingTask = false; state.sendingMsg = false; state.statusBusy = false;
+    state.view = 'tasks';
     closeSheet();
     renderOverlay();
   }
@@ -470,7 +544,10 @@
     } catch (e) { /* ignore */ }
     state.token = ''; state.me = null; state.loggedIn = false; state.tasks = []; state.notifications = [];
     state.overlayMode = null; state.openTaskId = null; state.taskDetail = null; state.memberDetailId = null;
+    state.uploadQueue = []; state.uploadJob = null; state.upload = null; state.failedUploadJob = null; state.pendingUploads = [];
+    state.group = freshGroupState(); state.outbox = [];
     stopRoomPolling();
+    if (state.syncTimer) { clearTimeout(state.syncTimer); state.syncTimer = null; }
     closeSheet();
     showLogin('');
   }
@@ -486,7 +563,15 @@
   function afterLogin() {
     ensurePushRegistered();
     startSyncTimer();
-    if (state.pendingTaskFromUrl) {
+    loadOutbox();
+    // 중단된 업로드 복원 — IndexedDB 의 Blob 은 자동 이어올리기, 큰 파일은 upload.list 배너로 재선택 안내
+    try { restoreUploadsFromIdb(); } catch (e) { /* ignore */ }
+    try { syncPendingUploads(); } catch (e2) { /* ignore */ }
+    if (state.pendingGroupFromUrl) {
+      state.pendingGroupFromUrl = false;
+      try { history.replaceState(null, '', location.pathname); } catch (e) { /* ignore */ }
+      switchTab('group');
+    } else if (state.pendingTaskFromUrl) {
       var id = state.pendingTaskFromUrl; state.pendingTaskFromUrl = '';
       try { history.replaceState(null, '', location.pathname); } catch (e) { /* ignore */ }
       openTask(id);
@@ -497,26 +582,184 @@
   /* =====================================================================
    * 5. 동기화·폴링
    * ===================================================================== */
-  var SYNC_FOREGROUND_MS = 8000;    // 앱이 화면에 보일 때 동기화 간격 (경량 sync: 바뀐 게 없으면 시트를 안 읽어 빠르다)
-  var SYNC_HIDDEN_MS = 60000;       // 화면이 숨겨졌을 때(다른 앱·화면 꺼짐)에는 60초에 한 번만 느리게
+  var SYNC_FOCUSED_MS = 4000;       // 앱 창에 포커스가 있을 때 (document.hasFocus())
+  var SYNC_UNFOCUSED_MS = 8000;     // 보이지만 포커스가 없을 때
+  var SYNC_HIDDEN_MS = 60000;       // 화면이 숨겨졌을 때(다른 앱·화면 꺼짐)에는 60초에 한 번만
+
+  function currentPollDelay() {
+    try { if (document.hidden) return SYNC_HIDDEN_MS; } catch (e) { /* ignore */ }
+    try { if (document.hasFocus && document.hasFocus()) return SYNC_FOCUSED_MS; } catch (e2) { /* ignore */ }
+    return SYNC_UNFOCUSED_MS;
+  }
+
+  /* setTimeout 체인 폴링 — 포커스/비포커스/숨김 상태가 바뀌면(reschedulePoll) 간격을 다시 계산한다 */
   function startSyncTimer() {
-    if (state.syncTimer) clearInterval(state.syncTimer);
-    state.syncTimer = setInterval(function () {
-      if (!state.loggedIn) return;
-      if (document.hidden) {
-        if (Date.now() - (state.lastSyncAt || 0) >= SYNC_HIDDEN_MS) syncNow({ silent: true, badge: false, noRender: true });
-        return;
-      }
-      syncNow({ silent: true, badge: false });
-    }, SYNC_FOREGROUND_MS);
+    if (state.syncTimer) clearTimeout(state.syncTimer);
+    state.syncTimer = null;
+    scheduleNextTick();
   }
+  function reschedulePoll() {
+    if (!state.loggedIn) return;
+    scheduleNextTick();
+    scheduleRoomPoll();
+  }
+  function scheduleNextTick() {
+    if (state.syncTimer) { clearTimeout(state.syncTimer); state.syncTimer = null; }
+    if (!state.loggedIn) return;
+    state.syncTimer = setTimeout(function () { state.syncTimer = null; pollTick(); }, currentPollDelay());
+  }
+  function pollTick() {
+    if (!state.loggedIn) { return; }
+    if (document.hidden) {
+      if (Date.now() - (state.lastSyncAt || 0) >= SYNC_HIDDEN_MS) syncNow({ silent: true, badge: false, noRender: true }).then(scheduleNextTick, scheduleNextTick);
+      else scheduleNextTick();
+      return;
+    }
+    if (state.overlayMode === 'task' && state.openTaskId) {
+      // 업무 대화방 열림: 읽기 전용 task.poll 이 sync 를 대신한다
+      pollTaskDetail().then(scheduleNextTick, scheduleNextTick);
+      return;
+    }
+    if (state.view === 'group' && !state.overlayMode) {
+      // 단체창 활성: group.poll 이 sync 를 대신한다
+      pollGroup().then(scheduleNextTick, scheduleNextTick);
+      return;
+    }
+    syncNow({ silent: true, badge: false }).then(scheduleNextTick, scheduleNextTick);
+  }
+
   function startRoomPolling() {
-    stopRoomPolling();
-    state.taskTimer = setInterval(function () {
-      if (!document.hidden && state.overlayMode === 'task' && state.openTaskId && !state.loadingTask) loadTaskDetail(false);
-    }, 9000);
+    scheduleRoomPoll();
   }
-  function stopRoomPolling() { if (state.taskTimer) { clearInterval(state.taskTimer); state.taskTimer = null; } }
+  function scheduleRoomPoll() {
+    if (state.taskTimer) { clearTimeout(state.taskTimer); state.taskTimer = null; }
+    if (!state.loggedIn || state.overlayMode !== 'task' || !state.openTaskId) return;
+    state.taskTimer = setTimeout(function () {
+      state.taskTimer = null;
+      if (!state.loggedIn || state.overlayMode !== 'task' || !state.openTaskId) return;
+      if (document.hidden) { scheduleRoomPoll(); return; }
+      pollTaskDetail().then(scheduleRoomPoll, scheduleRoomPoll);
+    }, currentPollDelay());
+  }
+  function stopRoomPolling() { if (state.taskTimer) { clearTimeout(state.taskTimer); state.taskTimer = null; } }
+
+  /* 업무 대화방 증분 폴링 — 읽기 전용 task.poll (서버는 락·시트 쓰기 없이 응답) */
+  function pollTaskDetail() {
+    var taskId = state.openTaskId;
+    if (!taskId || state.loadingTask || state.pollingTask || !state.taskDetail) return Promise.resolve();
+    state.pollingTask = true;
+    return api('task.poll', { taskId: taskId, afterSeq: state.taskLastSeq, sinceData: state.dataVersion || '' }, { timeoutMs: 30000 }).then(function (data) {
+      state.pollingTask = false;
+      state.lastSyncAt = Date.now();
+      if (data && data.dataVersion) state.dataVersion = String(data.dataVersion);
+      if (state.overlayMode !== 'task' || state.openTaskId !== taskId || !state.taskDetail) return;
+      if (!data || data.unchanged) return;
+      applyTaskPollData(state.taskDetail, data);
+    }).catch(function (e) {
+      state.pollingTask = false;
+      if (e && e.code === 'OUTSIDE_WORK_HOURS' && e.info) {
+        state.outsideWorkHours = true; state.workHoursLabel = e.info.workHoursLabel || state.workHoursLabel; state.nextOpenAt = e.info.nextOpenAt || '';
+        state.tasks = []; state.notifications = []; state.unreadNotif = 0;
+        closeOverlay(); renderChrome(); renderMain();
+      }
+    });
+  }
+
+  function applyTaskPollData(d, data) {
+    if (!d || !data) return;
+    var added = 0;
+    d.task = data.task || d.task;
+    d.targets = data.targets || d.targets;
+    d.me = data.me || d.me;
+    var existing = {};
+    (d.messages || []).forEach(function (m) { existing[String(m.id)] = true; });
+    (data.messages || []).forEach(function (m) {
+      if (!existing[String(m.id)]) { d.messages.push(m); existing[String(m.id)] = true; added++; }
+    });
+    d.messages.sort(function (a, b) { return Number(a.seq) - Number(b.seq); });
+    state.taskLastSeq = Math.max(state.taskLastSeq, Number((data.task && data.task.lastSeq) || 0));
+    var scroller = $('chatScroll');
+    var nearBottom = !scroller || (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 140);
+    updateRoomDynamic();
+    if (added > 0 && nearBottom) scrollRoomToBottom(true);
+    if (state.sheetOpen) renderSheet();
+  }
+
+  /* 단체창 증분 폴링 — group.poll (읽기 전용·변경 없으면 시트 미읽음) */
+  function pollGroup() {
+    if (!state.loggedIn) return Promise.resolve();
+    if (!state.group.loaded) return syncNow({ silent: true, badge: false });
+    if (state.syncingGroup) return Promise.resolve();
+    state.syncingGroup = true;
+    return api('group.poll', { afterSeq: state.group.lastSeq, sinceData: state.dataVersion || '' }, { timeoutMs: 30000 }).then(function (data) {
+      state.syncingGroup = false;
+      state.lastSyncAt = Date.now();
+      if (!data) return;
+      applyGroupPollData(data);
+    }).catch(function (e) {
+      state.syncingGroup = false;
+      if (e && e.code === 'OUTSIDE_WORK_HOURS' && e.info) {
+        state.outsideWorkHours = true; state.workHoursLabel = e.info.workHoursLabel || state.workHoursLabel; state.nextOpenAt = e.info.nextOpenAt || '';
+        state.tasks = []; state.notifications = []; state.unreadNotif = 0; state.group = freshGroupState();
+        renderChrome(); renderMain();
+      } else if (e && e.code === 'AUTH') { toast('로그인이 만료되었습니다.'); logout(); }
+    });
+  }
+
+  function applyGroupPollData(data) {
+    var g = state.group;
+    if (data.dataVersion) state.dataVersion = String(data.dataVersion);
+    if (data.dataVersion) g.pollVersion = String(data.dataVersion);
+    if (data.unchanged) {
+      if (data.readSeq !== undefined) g.readSeq = Math.max(g.readSeq || 0, Number(data.readSeq || 0));
+      return;
+    }
+    if (data.readSeq !== undefined) g.readSeq = Math.max(g.readSeq || 0, Number(data.readSeq || 0));
+    if (data.lastSeq !== undefined) g.lastSeq = Math.max(g.lastSeq || 0, Number(data.lastSeq || 0));
+    if (data.badgeUpdates) {
+      g.badges = g.badges || {};
+      Object.keys(data.badgeUpdates).forEach(function (mid) {
+        g.badges[mid] = data.badgeUpdates[mid] || [];
+        for (var i = 0; i < g.messages.length; i++) if (String(g.messages[i].id) === String(mid)) g.messages[i].assignments = g.badges[mid];
+      });
+    }
+    var added = mergeGroupMessages(data.messages || []);
+    if (g.summary) {
+      g.summary.lastSeq = Math.max(Number(g.summary.lastSeq || 0), g.lastSeq);
+      if (added > 0 && !(state.view === 'group' && !document.hidden)) g.summary.unreadCount = Number(g.summary.unreadCount || 0) + added;
+    }
+    writeGroupCache();
+    if (state.view === 'group' && !state.overlayMode) {
+      if (added > 0) {
+        renderGroupMessagesOnly(true);
+        if (!document.hidden) scheduleGroupRead();
+      } else {
+        renderGroupMessagesOnly(false);
+      }
+    }
+    updateTabBarOnly();
+  }
+
+  /* 단체창을 보고 있는 동안 새 메시지가 오면 읽음 위치를 디바운스로 서버에 올린다(4초 폴링마다 쓰지 않음) */
+  function scheduleGroupRead(delay) {
+    if (state.groupReadTimer) clearTimeout(state.groupReadTimer);
+    var g = state.group;
+    if (g.summary) { g.summary.readSeq = g.lastSeq; g.summary.unreadCount = 0; }
+    // 내 화면이므로 탭 배지에서 단체창 안 읽음은 바로 지운다(서버 기록은 아래 디바운스)
+    state.groupReadTimer = setTimeout(function () {
+      state.groupReadTimer = null;
+      if (!state.loggedIn || !state.group.loaded || !state.group.lastSeq) return;
+      api('group.read', { seq: state.group.lastSeq }).then(function (res) {
+        if (res && res.readSeq !== undefined) state.group.readSeq = Math.max(state.group.readSeq || 0, Number(res.readSeq || 0));
+        writeGroupCache();
+      }).catch(function () { /* ignore */ });
+    }, (delay === 0 ? 0 : (delay || 1200)));
+  }
+
+  function updateTabBarOnly() {
+    renderTabBar();
+    updateDocumentTitle();
+  }
 
   function syncNow(opts) {
     opts = opts || {};
@@ -545,6 +788,10 @@
       applySnapshot(data);
       writeCache(state.token, data);
       maybeForegroundNotify(data.notifications);
+      if (state.group.loaded && state.view === 'group') {
+        // 단체창을 보는 중에 전체 sync 가 돌면 요약(안 읽음)이 더해진다 — 이미 열려 있으면 읽음 처리
+        if (state.group.summary && !document.hidden) scheduleGroupRead();
+      }
       if (!(opts.noRender)) {
         renderChrome();
         if (isWorkHoursBlocked() || (state.view !== 'settings' && state.overlayMode !== 'compose' && state.overlayMode !== 'admin')) renderMain();
@@ -555,7 +802,7 @@
       if (e.code === 'AUTH') { toast('로그인이 만료되었습니다.'); logout(); }
       else if (e.code === 'OUTSIDE_WORK_HOURS' && e.info) {
         state.outsideWorkHours = true; state.workHoursLabel = e.info.workHoursLabel || state.workHoursLabel; state.nextOpenAt = e.info.nextOpenAt || '';
-        state.tasks = []; state.notifications = []; state.unreadNotif = 0; state.dataVersion = '';
+        state.tasks = []; state.notifications = []; state.unreadNotif = 0; state.dataVersion = ''; state.group = freshGroupState();
         renderChrome(); renderMain();
       }
       else if (!opts.silent) toast('동기화 실패: ' + e.message);
@@ -569,11 +816,13 @@
     state.dataVersion = '';   // 경량(unchanged) 건너뛰고 전체 받기
     var btn = document.querySelector('[data-action="refresh-now"]');
     if (btn && btn.classList) btn.classList.add('spin');
-    syncNow({ badge: true }).then(function () {
+    var done = function () {
+      if (state.view === 'group' && !state.overlayMode) loadGroup();
       var b2 = document.querySelector('[data-action="refresh-now"]');
       if (b2 && b2.classList) b2.classList.remove('spin');
       toast('최신 상태로 새로고침했어요.');
-    });
+    };
+    syncNow({ badge: true }).then(done, done);
   }
 
   function updateDocumentTitle() {
@@ -593,10 +842,11 @@
     renderTabBar();
     renderFab();
     updateDocumentTitle();
+    renderGlobalUploadBadge();
   }
 
   function renderTopBar() {
-    var titles = { tasks: state.settings.appName || '인천성산교회 업무지시', members: '대상자별 현황', notifs: '알림', settings: '내 설정' };
+    var titles = { group: state.group.channel.title || '단체창', tasks: state.settings.appName || '인천성산교회 업무지시', members: '대상자별 현황', notifs: '알림', settings: '내 설정' };
     var me = state.me || { name: '', id: '' };
     $('topBar').innerHTML =
       '<div class="topbar-title">' + esc(titles[state.view] || '') + '<span class="topbar-ver" id="topbarVer" title="앱 버전">v' + esc(APP_VERSION) + '</span></div>' +
@@ -609,6 +859,7 @@
     if (isWorkHoursBlocked()) { $('tabBar').innerHTML = ''; $('tabBar').classList.add('hidden'); return; }
     $('tabBar').classList.remove('hidden');
     var tabs = [
+      { view: 'group', label: '단체', icon: '<svg viewBox="0 0 24 24"><path d="M20.5 11.5c0 4.1-3.8 7.4-8.5 7.4-1 0-2-.2-2.9-.5L4 20l1.4-3.5C4.2 15.2 3.5 13.4 3.5 11.5c0-4.1 3.8-7.4 8.5-7.4s8.5 3.3 8.5 7.4z"/><circle cx="8.6" cy="11.5" r="0.9" fill="currentColor"/><circle cx="12" cy="11.5" r="0.9" fill="currentColor"/><circle cx="15.4" cy="11.5" r="0.9" fill="currentColor"/></svg>' },
       { view: 'tasks', label: '업무', icon: '<svg viewBox="0 0 24 24"><path d="M21 12a8.5 8.5 0 0 1-12.6 7.4L4 21l1.6-4.1A8.5 8.5 0 1 1 21 12z"/></svg>' },
       { view: 'members', label: '대상자별', icon: '<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3 19.5c0-3.2 2.7-5.3 6-5.3s6 2.1 6 5.3"/><circle cx="17" cy="9" r="2.6"/><path d="M15.5 14.4c2.9-.2 5.5 1.7 5.5 5.1"/></svg>' },
       { view: 'notifs', label: '알림', icon: '<svg viewBox="0 0 24 24"><path d="M18 16H6l1.4-1.9c.4-.6.6-1.3.6-2V10a6 6 0 1 1 12 0v2.1c0 .7.2 1.4.6 2L18 16z"/><path d="M10 19.5a2 2 0 0 0 4 0"/></svg>' },
@@ -617,10 +868,14 @@
     var html = '';
     var unreadMsgs = 0;
     (state.tasks || []).forEach(function (t) { if (!t.archived) unreadMsgs += Number(t.unreadCount || 0); });
+    var groupUnread = 0;
+    if (state.group && state.group.summary) groupUnread = Number(state.group.summary.unreadCount || 0);
+    if (state.view === 'group' && state.group && state.group.loaded && !document.hidden) groupUnread = 0;
     tabs.forEach(function (t) {
       var badge = '';
       if (t.view === 'notifs' && state.unreadNotif > 0) badge = '<span class="tab-badge">' + (state.unreadNotif > 99 ? '99+' : state.unreadNotif) + '</span>';
       if (t.view === 'tasks' && unreadMsgs > 0) badge = '<span class="tab-badge yellow">' + (unreadMsgs > 99 ? '99+' : unreadMsgs) + '</span>';
+      if (t.view === 'group' && groupUnread > 0) badge = '<span class="tab-badge" data-badge="group">' + (groupUnread > 99 ? '99+' : groupUnread) + '</span>';
       html += '<button type="button" class="' + (state.view === t.view ? 'active' : '') + '" data-action="switch-tab" data-view="' + t.view + '">' + t.icon + badge + '<span>' + t.label + '</span></button>';
     });
     $('tabBar').innerHTML = html;
@@ -628,23 +883,30 @@
 
   function renderFab() {
     var fab = $('fab');
-    if (state.view === 'tasks' && !isWorkHoursBlocked()) fab.classList.remove('hidden'); else fab.classList.add('hidden');
+    if (state.view === 'tasks' && !isWorkHoursBlocked() && isLeaderUser()) fab.classList.remove('hidden'); else fab.classList.add('hidden');
   }
 
   function renderMain() {
     if (!state.loggedIn) return;
     var main = $('main');
     if (isWorkHoursBlocked()) {
+      main.classList.remove('main-group');
       main.innerHTML = renderWorkHoursNotice();
       main.scrollTop = 0;
       return;
     }
     var keepScroll = main.scrollTop;
-    if (state.view === 'tasks') main.innerHTML = renderTasksView();
-    else if (state.view === 'members') main.innerHTML = renderMembersTab();
-    else if (state.view === 'notifs') main.innerHTML = renderNotifsTab();
-    else main.innerHTML = renderSettingsTab();
+    if (state.view === 'group') { main.classList.add('main-group'); main.innerHTML = renderGroupView(); }
+    else if (state.view === 'tasks') { main.classList.remove('main-group'); main.innerHTML = renderTasksView(); }
+    else if (state.view === 'members') { main.classList.remove('main-group'); main.innerHTML = renderMembersTab(); }
+    else if (state.view === 'notifs') { main.classList.remove('main-group'); main.innerHTML = renderNotifsTab(); }
+    else { main.classList.remove('main-group'); main.innerHTML = renderSettingsTab(); }
     if (state.view === 'tasks') main.scrollTop = keepScroll;
+    if (state.view === 'group') {
+      renderGroupFoot();
+      autoGrow($('groupInput'));
+      renderUploadProgress();
+    }
     if (state.view === 'settings') refreshPushStatus();
   }
 
@@ -685,6 +947,7 @@
     var badges = '';
     var cat = taskCategory(t);
     if (cat !== 'common') badges += groupPillHtml(cat);
+    if (t.originMessageId) badges += '<span class="pill">단체창</span>';
     if (t.my.isTarget && t.my.status === '미확인') badges += '<span class="pill r">내게 미확인</span>';
     if (t.archived) badges += '<span class="pill">보관됨</span>';
     if (t.my.isAuthor && !t.archived) badges += '<span class="pill">내가 지시</span>';
@@ -711,7 +974,7 @@
       { key: 'sent', label: '내가 지시한', full: '내가 지시한 업무', cnt: cntSent },
       { key: 'unread', label: '미확인만', full: '미확인만 보기', cnt: cntUnread }
     ];
-    var html = '<div class="filter-bar" role="tablist">';
+    var html = renderResumeBannerHtml() + '<div class="filter-bar" role="tablist">';
     filters.forEach(function (f) {
       html += '<button type="button" class="chip' + (state.filter === f.key ? ' active' : '') + '" data-action="set-filter" data-filter="' + f.key + '" title="' + esc(f.full) + '" aria-label="' + esc(f.full) + '">' + esc(f.label) + ' <span class="cnt">' + f.cnt + '</span></button>';
     });
@@ -788,7 +1051,7 @@
 
   /* ---------- 알림 ---------- */
   function notifIcon(type) {
-    return { task: '📌', comment: '💬', status: '✅', nudge: '⏰', test: '🔔' }[type] || '🔔';
+    return { task: '📌', comment: '💬', status: '✅', nudge: '⏰', group: '💬', test: '🔔' }[type] || '🔔';
   }
   function renderNotifsTab() {
     var list = state.notifications || [];
@@ -800,7 +1063,8 @@
         html += '<div class="filter-summary" style="padding:0 4px 8px"><span>읽지 않은 알림 ' + state.unreadNotif + '개</span><button type="button" class="link-btn" data-action="mark-all-read">모두 읽음</button></div>';
       }
       list.forEach(function (n) {
-        html += '<button type="button" class="notif-item' + (!n.readAt ? ' unread' : '') + '" data-action="open-notif-task" data-task="' + esc(n.taskId || '') + '">' +
+        var isGroup = n.type === 'group';
+        html += '<button type="button" class="notif-item' + (!n.readAt ? ' unread' : '') + '" data-action="open-notif-task" data-task="' + esc(n.taskId || '') + '" data-kind="' + (isGroup ? 'group' : '') + '">' +
           '<span class="notif-icon">' + notifIcon(n.type) + '</span>' +
           '<span class="grow"><span class="notif-title">' + esc(n.title) + '</span><span class="notif-body" style="display:block">' + esc(n.body) + '</span>' +
           '<span class="notif-time" style="display:block">' + esc(fmtTime(n.createdAt)) + (n.deliverAfter && n.status === 'pending' ? ' · 방해금지 후 발송 예정' : (n.status === 'muted' ? ' · 알림 꺼짐' : '')) + '</span></span>' +
@@ -862,7 +1126,7 @@
     var ps = state.pushStatus;
     var html = '<div class="section">';
     html += '<div class="card"><div class="card-title">내 정보</div>' +
-      '<div class="row">' + avatarHtml(me.name, me.id, 'lg') + '<div class="grow"><div class="member-name">' + esc(me.name) + '</div><div class="member-role" style="margin-left:0">' + esc(groupLabel(memberGroup(me))) + ' · ' + esc(me.role || '직분 없음') + (me.isAdmin ? ' · 관리자' : '') + '</div></div></div>' +
+      '<div class="row">' + avatarHtml(me.name, me.id, 'lg') + '<div class="grow"><div class="member-name">' + esc(me.name) + '</div><div class="member-role" style="margin-left:0">' + esc(groupLabel(memberGroup(me))) + ' · ' + esc(me.role || '직분 없음') + (me.isAdmin ? ' · 관리자' : '') + (me.flexHours ? ' <span class="pill flex" title="업무 시간과 상관없이 언제든 사용">유동 근무시간</span>' : '') + '</div></div></div>' +
       '<form id="meForm" class="row" style="margin-top:12px; align-items:stretch">' +
       '<input class="input" id="meName" value="' + esc(me.name) + '" placeholder="이름" maxlength="20" aria-label="이름">' +
       '<input class="input" id="meRole" value="' + esc(me.role || '') + '" placeholder="직분" maxlength="20" aria-label="직분">' +
@@ -906,6 +1170,486 @@
   }
 
   /* =====================================================================
+   * 6-B. v1.6.0 단체창(group) · 업무로 배정(task.assign)
+   * ===================================================================== */
+  function loadGroup(opts) {
+    opts = opts || {};
+    var g = state.group;
+    if (g.loading) return Promise.resolve();
+    g.loading = true;
+    var payload = { limit: 60 };
+    if (opts.aroundMessageId) { payload.aroundMessageId = opts.aroundMessageId; payload.markRead = false; }
+    // 캐시 최우선: 저장된 최근 메시지를 먼저 그리고 서버 응답으로 교체한다
+    if (!g.loaded) {
+      var cached = readGroupCache(state.token);
+      if (cached && cached.messages && cached.messages.length) {
+        g.channel = cached.channel || g.channel;
+        g.messages = cached.messages;
+        g.lastSeq = Number(cached.lastSeq || 0);
+        g.readSeq = Number(cached.readSeq || 0);
+        g.badges = cached.badges || {};
+        g.loaded = true;
+        g.cachedView = true;
+        if (state.view === 'group') { renderChrome(); renderMain(); }
+      }
+    }
+    return api('group.get', payload).then(function (data) {
+      g.loading = false;
+      g.loaded = true;
+      applyGroupGetData(data, !!opts.aroundMessageId);
+      writeGroupCache();
+      if (state.view === 'group') { renderChrome(); renderMain(); }
+      else updateTabBarOnly();
+      if (opts.aroundMessageId) {
+        scrollGroupToMessage(opts.aroundMessageId);
+      } else {
+        scrollGroupToBottom(true);
+        if (!document.hidden) scheduleGroupRead(0);
+      }
+    }).catch(function (e) {
+      g.loading = false;
+      if (e && e.code === 'OUTSIDE_WORK_HOURS' && e.info) {
+        state.outsideWorkHours = true; state.workHoursLabel = e.info.workHoursLabel || state.workHoursLabel; state.nextOpenAt = e.info.nextOpenAt || '';
+        renderChrome(); renderMain();
+        toast('지금은 업무 시간이 아닙니다.');
+        return;
+      }
+      if (e && e.code === 'AUTH') { toast('로그인이 만료되었습니다.'); logout(); return; }
+      toast('단체창을 불러오지 못했습니다: ' + (e && e.message ? e.message : e));
+    });
+  }
+
+  function applyGroupGetData(data, around) {
+    var g = state.group;
+    var ch = (data && data.channel) || {};
+    g.channel = { id: GROUP_ID, title: ch.title || '단체창', lastSeq: Number(ch.lastSeq || 0), readSeq: Number(ch.readSeq || 0), memberCount: Number(ch.memberCount || 0) };
+    g.lastSeq = Number(ch.lastSeq || 0);
+    if (around) g.readSeq = Math.max(Number(g.readSeq || 0), Number(ch.readSeq || 0));
+    else g.readSeq = Number(ch.readSeq || 0);
+    g.messages = (data.messages || []).map(function (m) { m.assignments = m.assignments || []; return m; });
+    g.badges = {};
+    g.messages.forEach(function (m) { g.badges[String(m.id)] = m.assignments || []; });
+    if (data.dataVersion) { state.dataVersion = String(data.dataVersion); g.pollVersion = String(data.dataVersion); }
+    if (data.me && state.me) {
+      if (data.me.isLeader !== undefined) state.me.isLeader = data.me.isLeader;
+      if (data.me.canCreate !== undefined) state.me.canCreate = data.me.canCreate;
+      if (data.me.flexHours !== undefined) state.me.flexHours = data.me.flexHours;
+    }
+    if (g.summary) {
+      g.summary.title = g.channel.title; g.summary.lastSeq = Math.max(Number(g.summary.lastSeq || 0), g.lastSeq);
+      if (!around) { g.summary.readSeq = g.readSeq; g.summary.unreadCount = 0; }
+    }
+    g.cachedView = false;
+    attachOutboxToGroup();
+  }
+
+  function attachOutboxToGroup() {
+    var g = state.group;
+    (state.outbox || []).forEach(function (o) {
+      if (!o || o.ctx !== 'group') return;
+      for (var i = 0; i < g.messages.length; i++) if (g.messages[i].clientMsgId === o.clientMsgId) return;
+      g.messages.push({ id: 'tmp-' + o.clientMsgId, seq: (g.lastSeq || 0), senderId: state.me.id, senderName: state.me.name, kind: 'comment', body: o.body, createdAt: o.createdAt, clientMsgId: o.clientMsgId, attachments: [], assignments: [], failed: true });
+    });
+  }
+
+  function attachOutboxToTask(detail) {
+    if (!detail || !detail.task) return;
+    var tid = String(detail.task.id);
+    (state.outbox || []).forEach(function (o) {
+      if (!o || o.ctx !== 'task' || String(o.taskId) !== tid) return;
+      for (var i = 0; i < detail.messages.length; i++) if (detail.messages[i].clientMsgId === o.clientMsgId) return;
+      detail.messages.push({ id: 'tmp-' + o.clientMsgId, seq: Number(detail.task.lastSeq || 0), senderId: state.me.id, senderName: state.me.name, kind: 'comment', body: o.body, createdAt: o.createdAt, clientMsgId: o.clientMsgId, attachments: [], failed: true });
+    });
+  }
+
+  function mergeGroupMessages(list) {
+    var g = state.group;
+    var added = 0;
+    var byId = {}, byClient = {};
+    g.messages.forEach(function (m) { byId[String(m.id)] = m; if (m.clientMsgId) byClient[m.clientMsgId] = m; });
+    (list || []).forEach(function (m) {
+      if (m.clientMsgId && byClient[m.clientMsgId]) {
+        var tmp = byClient[m.clientMsgId];
+        tmp.id = m.id; tmp.seq = Number(m.seq); tmp.createdAt = m.createdAt || tmp.createdAt;
+        tmp.senderName = m.senderName || tmp.senderName; tmp.body = m.body !== undefined ? m.body : tmp.body;
+        tmp.pending = false; tmp.failed = false;
+        tmp.attachments = m.attachments || tmp.attachments || [];
+        tmp.assignments = m.assignments || tmp.assignments || [];
+        byId[String(m.id)] = tmp;
+        added++;
+        return;
+      }
+      if (byId[String(m.id)]) {
+        var ex = byId[String(m.id)];
+        ex.seq = Number(m.seq); ex.body = m.body !== undefined ? m.body : ex.body;
+        if (m.attachments && m.attachments.length) ex.attachments = m.attachments;
+        if (m.assignments && m.assignments.length) ex.assignments = m.assignments;
+        ex.pending = false; ex.failed = false;
+        return;
+      }
+      m.assignments = m.assignments || (g.badges && g.badges[String(m.id)]) || [];
+      g.messages.push(m); byId[String(m.id)] = m; added++;
+    });
+    g.messages.sort(function (a, b) { return Number(a.seq) - Number(b.seq); });
+    return added;
+  }
+
+  function groupAssignBoxHtml(m) {
+    var list = (m && m.assignments) || [];
+    if (!list.length) return '';
+    var html = '';
+    list.forEach(function (a) {
+      var chips = (a.targets || []).map(function (t) {
+        return '<span class="target-chip" data-status="' + esc(t.status) + '"><span class="dot"></span>' + esc(t.name) + ' ' + esc(t.status) + '</span>';
+      }).join('');
+      var allDone = a.allDone ? '<span class="pill g">모두 완료</span>' : '';
+      var inner = '<div class="assign-title">📌 ' + esc(a.title) + '</div><div class="assign-chips">' + chips + allDone + '</div>' +
+        (a.canOpen ? '<span class="assign-open">대화방 열기 ›</span>' : '<span class="assign-lock">요약만 보기</span>');
+      if (a.canOpen) html += '<button type="button" class="assign-box" data-action="open-assigned-task" data-id="' + esc(a.taskId) + '">' + inner + '</button>';
+      else html += '<div class="assign-box readonly" data-task-id="' + esc(a.taskId) + '">' + inner + '</div>';
+    });
+    return '<div class="assign-list">' + html + '</div>';
+  }
+
+  function groupBubbleHtml(m) {
+    var meId = state.me ? state.me.id : '';
+    if (m.kind === 'system') return '<div class="sys-msg" data-msg-id="' + esc(m.id) + '">' + esc(m.body) + '</div>';
+    var mine = String(m.senderId) === String(meId);
+    var attHtml = '';
+    if (m.attachments && m.attachments.length) attHtml = '<div class="att-list">' + m.attachments.map(function (a) { return attachmentHtml(a, mine); }).join('') + '</div>';
+    var bodyHtml = m.body ? esc(m.body) : '';
+    var stateCls = (m.pending ? ' pending' : '') + (m.failed ? ' failed' : '');
+    var stateHtml = '';
+    if (m.pending) stateHtml = '<div class="bubble-progress">전송 중…</div>';
+    else if (m.failed) stateHtml = '<button type="button" class="bubble-retry" data-action="resend-outgoing" data-client-id="' + esc(m.clientMsgId || '') + '" data-ctx="group">전송 실패 · 다시 보내기</button>';
+    var bubble = '<div class="bubble' + ((!m.body && attHtml) ? ' sticker-only' : '') + stateCls + '" data-msg-id="' + esc(m.id) + '">' + bodyHtml + attHtml + stateHtml + '</div>';
+    var assignHtml = groupAssignBoxHtml(m);
+    var assignBtn = '';
+    if (isLeaderUser() && !m.pending && !m.failed && !/^tmp-/.test(String(m.id))) {
+      assignBtn = '<button type="button" class="assign-btn" data-action="open-assign-sheet" data-id="' + esc(m.id) + '">📌 업무로 배정</button>';
+    }
+    if (mine) {
+      return '<div class="msg-row me" data-msg-id="' + esc(m.id) + '"><div class="msg-time">' + esc(fmtClock(m.createdAt)) + '</div><div class="msg-col">' + bubble + assignHtml + assignBtn + '</div></div>';
+    }
+    return '<div class="msg-row" data-msg-id="' + esc(m.id) + '"><span class="avatar sm" style="background:' + avatarColor(m.senderId) + '">' + esc(initialOf(m.senderName)) + '</span>' +
+      '<div class="msg-col"><div class="msg-sender">' + esc(m.senderName) + '</div><div class="msg-meta">' + bubble + '<div class="msg-time">' + esc(fmtClock(m.createdAt)) + '</div></div>' + assignHtml + assignBtn + '</div></div>';
+  }
+
+  function renderGroupMessagesHtml() {
+    var g = state.group;
+    var html = '';
+    var lastDate = '';
+    (g.messages || []).forEach(function (m) {
+      var key = kstParts(m.createdAt).key;
+      if (key !== lastDate) { html += '<div class="date-divider">' + esc(fmtDateDivider(m.createdAt)) + '</div>'; lastDate = key; }
+      html += groupBubbleHtml(m);
+    });
+    if (!g.messages || !g.messages.length) {
+      html += '<div class="empty group-empty"><span class="big">💬</span>' + (g.loading || !g.loaded ? '단체창을 불러오는 중…' : '아직 단체창에 메시지가 없습니다.<br>첫 메시지를 남겨 보세요.') + '</div>';
+    }
+    return html;
+  }
+
+  function renderGroupFoot() {
+    var foot = $('groupFoot');
+    if (!foot) return;
+    var g = state.group;
+    var files = g.pendingFiles || [];
+    var msgFileCount = files.length;
+    var filesHtml = '';
+    if (msgFileCount) {
+      var chips = files.map(function (f, i) {
+        return '<span class="file-chip' + (isDirectItem(f) ? ' direct' : '') + '">📎 <span class="file-chip-name">' + esc(f.name) + '</span> <small style="opacity:.6">' + fmtSize(f.size) + '</small>' + (isDirectItem(f) ? ' <em class="chip-direct">드라이브 직접</em>' : '') + ' <button type="button" data-action="remove-group-file" data-idx="' + i + '" aria-label="첨부 삭제">✕</button></span>';
+      }).join('');
+      filesHtml = '<div class="compose-files-box"><div class="files-summary"><span>총 ' + msgFileCount + '개 · ' + fmtSize(pendingTotalSize(files)) + '</span><button type="button" class="link-btn" data-action="clear-group-files">전체 비우기</button></div><div class="compose-files" id="groupComposeFiles">' + chips + '</div></div>';
+    }
+    foot.innerHTML = '<div class="composer group-composer" data-dropzone="group">' + filesHtml +
+      '<div class="upload-progress hidden" id="groupUploadProgress" data-upload-progress="group"></div>' +
+      '<div class="composer-row">' +
+      '<button type="button" class="paperclip" data-action="pick-file" data-target="group" aria-label="파일 첨부">📎</button>' +
+      '<textarea id="groupInput" rows="1" placeholder="단체창에 메시지 입력" aria-label="단체창 메시지 입력">' + esc(g.draft || '') + '</textarea>' +
+      '<button type="button" class="send-btn" data-action="send-group-msg" aria-label="보내기"' + (g.sending ? ' disabled' : '') + '><svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2.5-6.5L4 12z"/></svg></button>' +
+      '</div></div>';
+    autoGrow($('groupInput'));
+    renderUploadProgress();
+  }
+
+  function renderGroupView() {
+    return '<div class="group-view">' +
+      renderResumeBannerHtml() +
+      '<div id="groupScroll" class="group-scroll" style="background:linear-gradient(180deg,var(--chat-bg) 0%,var(--chat-bg-2) 100%)">' + renderGroupMessagesHtml() + '</div>' +
+      '<div id="groupFoot" class="group-foot"></div>' +
+      '</div>';
+  }
+
+  /* 단체창 안의 메시지만 다시 그리고 스크롤을 유지/하단 고정한다 */
+  function renderGroupMessagesOnly(scrollBottom, forceBottom) {
+    var scroller = $('groupScroll');
+    if (!scroller) return;
+    var nearBottom = (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 160);
+    var prevTop = scroller.scrollTop;
+    scroller.innerHTML = renderGroupMessagesHtml();
+    hydrateAttImages();
+    if (forceBottom || (scrollBottom && nearBottom)) scrollGroupToBottom(true);
+    else scroller.scrollTop = prevTop;
+  }
+
+  function renderGroupAfterChange(scrollBottom) {
+    if (state.view === 'group' && state.overlayMode === null) {
+      var main = $('main');
+      if (!main.classList.contains('main-group')) main.classList.add('main-group');
+      main.innerHTML = renderGroupView();
+      renderGroupFoot();
+      scrollGroupToBottom(scrollBottom);
+    }
+    updateTabBarOnly();
+  }
+
+  function scrollGroupToBottom(smooth) {
+    var scroller = $('groupScroll');
+    if (!scroller) return;
+    requestAnimationFrame(function () { try { scroller.scrollTop = scroller.scrollHeight; } catch (e) { /* ignore */ } });
+  }
+
+  function scrollGroupToMessage(msgId) {
+    var scroller = $('groupScroll');
+    if (!scroller) return;
+    var el = scroller.querySelector('[data-msg-id="' + String(msgId).replace(/"/g, '\\"') + '"]');
+    if (el && el.scrollIntoView) { try { el.scrollIntoView({ block: 'center' }); } catch (e) { /* ignore */ } }
+    if (el) { el.classList.add('highlight'); setTimeout(function () { try { el.classList.remove('highlight'); } catch (e2) { /* ignore */ } }, 2400); }
+  }
+
+  function openGroupAtMessage(msgId) {
+    stopRoomPolling();
+    state.overlayMode = null; state.openTaskId = null; state.taskDetail = null; closeSheet(); renderOverlay();
+    state.view = 'group';
+    if (!state.group.loaded) { state.group.loaded = true; }
+    renderChrome(); renderMain();
+    loadGroup({ aroundMessageId: msgId });
+  }
+
+  function postGroupMessage(clientMsgId, body, files) {
+    var g = state.group;
+    g.sending = true;
+    return api('group.post', { body: body, attachments: [], attachmentCount: files.length, clientMsgId: clientMsgId }, { timeoutMs: 60000 }).then(function (res) {
+      g.sending = false;
+      var msg = res.message || {};
+      var target = null;
+      for (var i = 0; i < g.messages.length; i++) if (g.messages[i].clientMsgId === clientMsgId) { target = g.messages[i]; break; }
+      if (target) {
+        target.id = res.messageId || msg.id || target.id;
+        target.seq = Number(res.seq || msg.seq || target.seq);
+        target.createdAt = msg.createdAt || target.createdAt;
+        target.senderName = msg.senderName || target.senderName;
+        target.attachments = msg.attachments || target.attachments || [];
+        target.pending = false; target.failed = false;
+      } else {
+        msg.assignments = msg.assignments || [];
+        g.messages.push(msg);
+      }
+      g.messages.sort(function (a, b) { return Number(a.seq) - Number(b.seq); });
+      if (Number(res.seq) > g.lastSeq) g.lastSeq = Number(res.seq);
+      if (res.dataVersion) { state.dataVersion = String(res.dataVersion); g.pollVersion = String(res.dataVersion); }
+      removeOutbox(clientMsgId);
+      writeGroupCache();
+      if (state.view === 'group' && !state.overlayMode) renderGroupMessagesOnly(true);
+      updateTabBarOnly();
+      if (files && files.length) {
+        enqueueUploadJob({ context: 'group', taskId: GROUP_ID, messageId: res.messageId, files: files, nextIndex: 0, results: [] });
+      }
+      scheduleGroupRead(0);
+    }).catch(function (e) {
+      g.sending = false;
+      throw e;
+    });
+  }
+
+  function sendGroupMessage() {
+    var g = state.group;
+    if (!state.loggedIn) return;
+    var body = (g.draft || '').trim();
+    var files = (g.pendingFiles || []).slice();
+    if (!body && !files.length) return;
+    var clientMsgId = newClientMsgId();
+    var nowIso = new Date().toISOString();
+    var nextSeq = Math.max(Number(g.lastSeq || 0), g.messages.length ? Number(g.messages[g.messages.length - 1].seq || 0) : 0) + 1;
+    var optimistic = { id: 'tmp-' + clientMsgId, seq: nextSeq, senderId: state.me.id, senderName: state.me.name, kind: 'comment', body: body, createdAt: nowIso, clientMsgId: clientMsgId, attachments: [], assignments: [], pending: true };
+    g.messages.push(optimistic);
+    g.lastSeq = nextSeq;
+    g.draft = ''; g.pendingFiles = [];
+    renderGroupAfterChange(true);
+    postGroupMessage(clientMsgId, body, files).catch(function (e) {
+      var t = null;
+      for (var i = 0; i < g.messages.length; i++) if (g.messages[i].clientMsgId === clientMsgId) { t = g.messages[i]; break; }
+      if (t) { t.pending = false; t.failed = true; }
+      addOutbox({ clientMsgId: clientMsgId, ctx: 'group', taskId: '', body: body, createdAt: nowIso });
+      if (files.length) g.pendingFiles = files.concat(g.pendingFiles || []);
+      writeGroupCache();
+      if (state.view === 'group' && !state.overlayMode) renderGroupAfterChange(false);
+      updateTabBarOnly();
+      toast('메시지를 보내지 못했습니다: ' + (e && e.message ? e.message : e), 3600);
+    });
+  }
+
+  /* 전송 실패 말풍선 다시 보내기 — 같은 clientMsgId 로 재전송(서버 멱등이라 실제 도착했어도 중복 없음) */
+  function resendOutgoing(clientMsgId, ctx, taskId) {
+    if (!clientMsgId) return;
+    if (ctx === 'group') {
+      var g = state.group;
+      var target = null;
+      for (var i = 0; i < g.messages.length; i++) if (g.messages[i].clientMsgId === clientMsgId) { target = g.messages[i]; break; }
+      if (!target) return;
+      var body = target.body || '';
+      target.failed = false; target.pending = true;
+      if (state.view === 'group' && !state.overlayMode) renderGroupMessagesOnly(false);
+      postGroupMessage(clientMsgId, body, []).catch(function (e) {
+        target.pending = false; target.failed = true;
+        if (state.view === 'group' && !state.overlayMode) renderGroupMessagesOnly(false);
+        toast('다시 보내지 못했습니다: ' + (e && e.message ? e.message : e), 3600);
+      });
+      return;
+    }
+    var d = state.taskDetail;
+    if (!d) return;
+    var t2 = null;
+    for (var j = 0; j < d.messages.length; j++) if (d.messages[j].clientMsgId === clientMsgId) { t2 = d.messages[j]; break; }
+    if (!t2) return;
+    t2.failed = false; t2.pending = true;
+    updateRoomDynamic();
+    api('task.comment', { taskId: d.task.id, body: t2.body || '', attachments: [], attachmentCount: 0, clientMsgId: clientMsgId }, { timeoutMs: 60000 }).then(function (res) {
+      var msg = res.message || {};
+      t2.id = res.messageId || msg.id || t2.id; t2.seq = Number(res.seq || t2.seq); t2.createdAt = msg.createdAt || t2.createdAt;
+      t2.attachments = msg.attachments || t2.attachments || []; t2.pending = false; t2.failed = false;
+      d.messages.sort(function (a, b) { return Number(a.seq) - Number(b.seq); });
+      state.taskLastSeq = Math.max(state.taskLastSeq, Number(res.seq || 0));
+      if (res.dataVersion) state.dataVersion = String(res.dataVersion);
+      removeOutbox(clientMsgId);
+      updateRoomDynamic(); scrollRoomToBottom(true);
+    }).catch(function (e) {
+      t2.pending = false; t2.failed = true;
+      updateRoomDynamic();
+      toast('다시 보내지 못했습니다: ' + (e && e.message ? e.message : e), 3600);
+    });
+  }
+
+  /* ---------- 업무로 배정 (바텀 시트) ---------- */
+  function openAssignSheet(msgId) {
+    var origin = findGroupMessage(msgId);
+    if (!origin) { toast('배정할 메시지를 찾지 못했습니다.'); return; }
+    if (!isLeaderUser()) { toast('업무 배정은 교역자 이상만 할 수 있어요.'); return; }
+    var autoTitle = String(origin.body || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+    if (!autoTitle && origin.attachments && origin.attachments.length) autoTitle = String(origin.attachments[0].name || '').slice(0, 40);
+    state.assign = { msgId: msgId, title: autoTitle, content: String(origin.body || ''), targetIds: [], dueDate: '', category: 'common', categoryAuto: true, clientMsgId: newClientMsgId() };
+    state.assignBusy = false;
+    openSheet('assign');
+  }
+  function closeAssignSheet() {
+    state.assign = null; state.assignBusy = false;
+    closeSheet();
+  }
+  function recomputeAssignCategory() {
+    if (state.assign && state.assign.categoryAuto) state.assign.category = deriveCategory(state.assign.targetIds);
+  }
+  function assignPicksHtml(a) {
+    var members = activeMembers().filter(function (m) { return String(m.id) !== String(state.me.id); });
+    var picks = '';
+    MEMBER_GROUPS.forEach(function (g) {
+      var list = members.filter(function (m) { return memberGroup(m) === g; });
+      if (!list.length) return;
+      var allOn = list.every(function (m) { return a.targetIds.indexOf(m.id) >= 0; });
+      var chips = list.map(function (m) {
+        var on = a.targetIds.indexOf(m.id) >= 0;
+        return '<button type="button" class="pick-chip' + (on ? ' on' : '') + '" data-action="assign-toggle-target" data-id="' + esc(m.id) + '">' +
+          avatarHtml(m.name, m.id) + esc(m.name) + (m.role ? ' <small>' + esc(m.role) + '</small>' : '') + '</button>';
+      }).join('');
+      picks += '<div class="group-block" data-group="' + g + '"><div class="group-head"><span class="group-title">' + esc(GROUP_LABELS[g]) + ' <span class="group-count">' + list.length + '명</span></span>' +
+        '<button type="button" class="gselect' + (allOn ? ' on' : '') + '" data-action="assign-toggle-group" data-group="' + g + '">' + (allOn ? '전체 해제' : esc(GROUP_LABELS[g]) + ' 전체') + '</button></div>' +
+        '<div class="pick-grid">' + chips + '</div></div>';
+    });
+    if (!picks) picks = '<p class="card-sub">배정할 수 있는 교역자·직원이 없습니다.</p>';
+    return picks;
+  }
+  function renderAssignSheet(sheet) {
+    var a = state.assign;
+    if (!a) return;
+    var origin = findGroupMessage(a.msgId);
+    var preview = origin ? (origin.body ? String(origin.body).slice(0, 160) : (origin.attachments && origin.attachments.length ? '📎 ' + origin.attachments[0].name : '')) : '';
+    var catChips = TASK_CATEGORIES.map(function (k) {
+      return '<button type="button" class="cat-chip' + (a.category === k ? ' on' : '') + '" data-action="assign-set-category" data-category="' + k + '">' + esc(GROUP_LABELS[k]) + '</button>';
+    }).join('');
+    sheet.innerHTML = '<div class="sheet-grip"></div>' +
+      '<div class="sheet-title">단체창 메시지 → 업무로 배정 <button type="button" class="btn btn-ghost btn-sm" data-action="close-assign">닫기</button></div>' +
+      '<div class="assign-origin card-sub">' + esc(preview || '(내용 없음)') + '</div>' +
+      '<form id="assignForm" class="form">' +
+      '<div><div class="field-label">업무 제목 <span class="hint">' + String(a.title || '').length + '/80</span></div><input class="input" id="assignTitle" maxlength="80" value="' + esc(a.title) + '" placeholder="업무 제목"></div>' +
+      '<div><div class="field-label">지시 내용 <span class="hint">원본 본문을 수정할 수 있어요</span></div><textarea class="textarea" id="assignContent" maxlength="5000">' + esc(a.content) + '</textarea></div>' +
+      '<div><div class="field-label">대상자 <span class="hint">' + a.targetIds.length + '명 선택</span></div><div id="assignPicks" class="target-picks">' + assignPicksHtml(a) + '</div></div>' +
+      '<div><div class="field-label">업무 분류 <span class="hint">' + (a.categoryAuto ? '대상자 직군에 맞춰 자동' : '직접 선택') + '</span></div><div class="cat-row" id="assignCategories">' + catChips + '</div></div>' +
+      '<div><div class="field-label">마감일 <span class="hint">선택</span></div><input class="input" type="date" id="assignDue" value="' + esc(a.dueDate) + '"></div>' +
+      '<button type="submit" class="btn btn-yellow btn-block" id="assignSubmit"' + (state.assignBusy ? ' disabled' : '') + '>' + (state.assignBusy ? '배정하는 중…' : '배정하기') + '</button>' +
+      '<p class="card-sub">배정하면 선택한 대상자에게 새 업무가 가고, 이 메시지 아래에 진행 배지가 붙습니다.</p>' +
+      '</form>';
+  }
+  function syncAssignFromInputs() {
+    var a = state.assign; if (!a) return;
+    if ($('assignTitle')) a.title = $('assignTitle').value;
+    if ($('assignContent')) a.content = $('assignContent').value;
+    if ($('assignDue')) a.dueDate = $('assignDue').value;
+  }
+  function submitAssign() {
+    var a = state.assign;
+    if (!a || state.assignBusy) return;
+    syncAssignFromInputs();
+    var title = String(a.title || '').trim();
+    var content = String(a.content || '').trim();
+    if (!title) { toast('업무 제목을 입력하세요.'); return; }
+    if (!a.targetIds.length) { toast('업무를 받을 교역자·직원을 선택하세요.'); return; }
+    state.assignBusy = true;
+    renderSheet();
+    api('task.assign', { messageId: a.msgId, title: title, content: content, targetIds: a.targetIds.slice(), dueDate: a.dueDate || '', category: a.category || 'common', clientMsgId: a.clientMsgId }, { timeoutMs: 90000 }).then(function (res) {
+      state.assignBusy = false;
+      var msgId = a.msgId;
+      state.assign = null;
+      closeSheet();
+      if (res.dataVersion) state.dataVersion = String(res.dataVersion);
+      var origin = findGroupMessage(msgId);
+      if (origin && res.task) {
+        var badge = {
+          taskId: res.taskId, title: res.task.title, dueDate: res.task.dueDate || '', archived: false,
+          statusCounts: res.task.statusCounts, total: res.task.targetCount, allDone: false, canOpen: true,
+          createdBy: res.task.createdBy, createdByName: res.task.createdByName, targets: res.task.targets
+        };
+        origin.assignments = (origin.assignments || []).concat([badge]);
+        state.group.badges = state.group.badges || {};
+        state.group.badges[String(origin.id)] = origin.assignments;
+        writeGroupCache();
+      }
+      if (res.task) upsertTaskSummary(res.task, res.taskId);
+      // 단체창 시스템 메시지(📌 … 배정했습니다) 반영
+      if (res.groupSystemSeq) {
+        var sysMsg = { id: 'sys-' + res.groupSystemSeq, seq: Number(res.groupSystemSeq), senderId: '', senderName: '', kind: 'system', body: '📌 ' + state.me.name + ' 님이 「' + title + '」 업무로 배정했습니다 · 대상: ' + a.targetIds.map(function (id) { var m = memberById(id); return m ? m.name : ''; }).filter(Boolean).join(', '), createdAt: new Date().toISOString(), attachments: [], assignments: [] };
+        var g = state.group;
+        var exists = false; for (var i = 0; i < g.messages.length; i++) if (Number(g.messages[i].seq) === sysMsg.seq && g.messages[i].kind === 'system') { exists = true; break; }
+        if (!exists) { g.messages.push(sysMsg); g.lastSeq = Math.max(g.lastSeq, sysMsg.seq); g.messages.sort(function (x, y) { return Number(x.seq) - Number(y.seq); }); }
+      }
+      if (state.view === 'group' && !state.overlayMode) renderGroupAfterChange(true);
+      else { renderChrome(); renderMain(); }
+      toast('「' + title + '」 업무로 배정했어요.');
+      try { pollGroup(); } catch (e) { /* ignore */ }
+    }).catch(function (e) {
+      state.assignBusy = false;
+      renderSheet();
+      toast('배정하지 못했습니다: ' + (e && e.message ? e.message : e), 3600);
+    });
+  }
+
+  function openAssignedTask(taskId) {
+    closeSheet();
+    openTask(taskId);
+  }
+
+
+  /* =====================================================================
    * 7. 오버레이 (대화방·새 업무·대상자 상세·관리자)
    * ===================================================================== */
   function renderOverlay() {
@@ -919,16 +1663,10 @@
   }
 
   function closeOverlay() {
-    // 업로드 중에 닫거나 뒤로 가면 먼저 확인한다(남은 파일은 전송되지 않음).
-    if (state.upload && state.upload.active) {
-      if (!window.confirm('파일을 업로드하는 중입니다.\n지금 닫으면 남은 파일은 전송되지 않습니다. 그래도 닫을까요?')) return;
-      if (state.uploadJob) state.uploadJob.cancelled = true;
-      state.upload = null; state.uploadJob = null; state.sendingTask = false; state.sendingMsg = false;
-    }
+    // v1.6.0: 파일 업로드는 백그라운드 큐로 계속된다 — 오버레이를 닫아도 취소하지 않는다.
     if (state.overlayMode === 'task') {
       stopRoomPolling();
       state.openTaskId = null; state.taskDetail = null; state.msgDraft = ''; state.msgPendingFiles = [];
-      if (state.uploadJob && state.uploadJob.context === 'msg') { state.upload = null; state.uploadJob = null; }
       closeSheet();
       if (state.taskReturnTo === 'member' && state.memberDetailId) {
         state.overlayMode = 'member'; state.taskReturnTo = null; renderOverlay();
@@ -936,13 +1674,22 @@
         state.overlayMode = null; state.taskReturnTo = null; renderOverlay();
         renderChrome(); renderMain();   // 목록에 바로 반영(방금 만든 업무 요약 등)
       }
-      syncNow({ silent: true, badge: false });
+      syncNow({ silent: true, badge: false, noRender: true });
       return;
     }
     if (state.overlayMode === 'compose') {
-      // 업무는 이미 만들어졌고 일부 파일만 못 올린 상태면 → 대화방으로 이동
+      // 업무는 이미 만들어졌고 파일을 올리는 중이면 — 업로드는 백그라운드에서 계속되고 화면만 닫는다
+      if (state.composeCreatedTaskId && state.upload && state.upload.active) {
+        if (state.composeResult && state.composeResult.detail) {
+          // 업로드 완료 콜백이 열린 화면 없이도 동작하도록 결과를 비운다
+        }
+        state.compose = null; state.pendingFiles = []; state.sendingTask = false; state.composeCreatedTaskId = ''; state.composeResult = null;
+        state.overlayMode = null; closeSheet(); renderOverlay(); renderChrome(); renderMain();
+        toast('파일은 백그라운드에서 계속 올라가요.', 2600);
+        return;
+      }
       if (state.composeCreatedTaskId) { openTaskFromCompose(state.composeCreatedTaskId); return; }
-      state.compose = null; state.pendingFiles = []; state.upload = null; state.uploadJob = null; state.sendingTask = false; state.composeResult = null;
+      state.compose = null; state.pendingFiles = []; state.sendingTask = false; state.composeResult = null;
       state.overlayMode = null; closeSheet(); renderOverlay(); return;
     }
     state.overlayMode = null; closeSheet(); renderOverlay();
@@ -951,8 +1698,7 @@
   /* opts.preloaded: task.create 응답의 detail 로 받은 대화방 상세 — 있으면 task.get 을 다시 부르지 않고 바로 연다 */
   function openTask(taskId, opts) {
     opts = opts || {};
-    if (state.upload && state.upload.active && state.uploadJob) state.uploadJob.cancelled = true;
-    state.upload = null; state.uploadJob = null; state.sendingTask = false; state.sendingMsg = false;
+    state.sendingMsg = false;
     state.openTaskId = taskId; state.taskDetail = null; state.taskLastSeq = 0; state.msgDraft = ''; state.msgPendingFiles = [];
     state.overlayMode = 'task';
     state.taskReturnTo = opts.fromMember ? 'member' : null;
@@ -960,8 +1706,10 @@
     if (opts.preloaded && opts.preloaded.task && String(opts.preloaded.task.id) === String(taskId)) {
       state.taskDetail = opts.preloaded;
       state.taskLastSeq = Number(opts.preloaded.task.lastSeq || 0);
+      attachOutboxToTask(state.taskDetail);
       renderOverlay();
       scrollRoomToBottom(true);
+      startRoomPolling();
       return;
     }
     renderOverlay();
@@ -973,14 +1721,16 @@
     state.loadingTask = true;
     var payload = { taskId: state.openTaskId };
     if (!first && state.taskLastSeq > 0) payload.afterSeq = state.taskLastSeq;
-    return api('task.get', payload).then(function (data) {
+    return api(first ? 'task.get' : 'task.poll', first ? payload : { taskId: payload.taskId, afterSeq: state.taskLastSeq, sinceData: state.dataVersion || '' }).then(function (data) {
       state.loadingTask = false;
       if (state.overlayMode !== 'task' || state.openTaskId !== payload.taskId) return;
       if (first) {
         state.taskDetail = data;
         state.taskLastSeq = data.task.lastSeq;
+        attachOutboxToTask(state.taskDetail);
         renderRoomShell();
         scrollRoomToBottom(true);
+        startRoomPolling();
         if (data.addedSystem) syncNow({ silent: true, badge: false, noRender: true }).then(function () { renderChrome(); });
       } else {
         mergeTaskUpdate(data);
@@ -1054,12 +1804,14 @@
       bits.push('지시 ' + (d.task.createdByName || ''));
       var dcat = taskCategory(d.task);
       if (dcat !== 'common') bits.push(groupLabel(dcat));
+      if (d.task.originMessageId) bits.push('단체창에서 배정');
       sub = bits.join(' · ');
       if (d.task.archived) sub = '보관된 업무 · ' + sub;
+      if (d.task.originMessageId) sub += ' <button type="button" class="link-btn origin-link" data-action="open-origin-group" data-id="' + esc(d.task.originMessageId) + '">단체창 원본 보기</button>';
     }
     return '<div class="overlay-head">' +
       '<button type="button" class="icon-btn" data-action="close-overlay" aria-label="뒤로">←</button>' +
-      '<div class="overlay-title">' + esc(title) + (sub ? '<span class="overlay-sub">' + esc(sub) + '</span>' : '') + '</div>' +
+      '<div class="overlay-title">' + esc(title) + (sub ? '<span class="overlay-sub">' + sub + '</span>' : '') + '</div>' +
       '<button type="button" class="btn btn-soft btn-sm" data-action="open-status-sheet">대상자 ' + (d ? d.targets.length : 0) + '</button>' +
       '<button type="button" class="icon-btn" data-action="open-task-menu" aria-label="업무 메뉴">⋯</button>' +
       '</div>';
@@ -1133,7 +1885,11 @@
       }
       var kindLabel = m.kind === 'instruction' ? '<span class="bubble-kind">📌 업무 지시</span><br>' : '';
       var bodyHtml = m.body ? esc(m.body) : '';
-      var bubble = '<div class="bubble' + ((!m.body && attHtml) ? ' sticker-only' : '') + '">' + kindLabel + bodyHtml + attHtml + '</div>';
+      var stateCls = (m.pending ? ' pending' : '') + (m.failed ? ' failed' : '');
+      var stateHtml = '';
+      if (m.pending) stateHtml = '<div class="bubble-progress">전송 중…</div>';
+      else if (m.failed) stateHtml = '<button type="button" class="bubble-retry" data-action="resend-outgoing" data-client-id="' + esc(m.clientMsgId || '') + '" data-ctx="task" data-task-id="' + esc(state.openTaskId || '') + '">전송 실패 · 다시 보내기</button>';
+      var bubble = '<div class="bubble' + ((!m.body && attHtml) ? ' sticker-only' : '') + stateCls + '" data-msg-id="' + esc(m.id) + '">' + kindLabel + bodyHtml + attHtml + stateHtml + '</div>';
       if (mine) {
         html += '<div class="msg-row me"><div class="msg-time">' + esc(fmtClock(m.createdAt)) + '</div><div class="msg-col">' + bubble + '</div></div>';
       } else {
@@ -1177,13 +1933,13 @@
       }).join('');
       filesHtml = '<div class="compose-files-box"><div class="files-summary"><span>총 ' + msgFileCount + '개 · ' + fmtSize(pendingTotalSize(state.msgPendingFiles)) + '</span><button type="button" class="link-btn" data-action="clear-msg-files">전체 비우기</button></div><div class="compose-files" id="msgComposeFiles">' + msgChips + '</div></div>';
     }
-    var busy = !!(state.upload && state.upload.active);
+    // v1.6.0: 업로드 중에도 입력·첨부·전송 가능(백그라운드 큐) — busy 비활성 제거
     foot.innerHTML = '<div class="composer" data-dropzone="msg">' + filesHtml +
       '<div class="upload-progress hidden" id="msgUploadProgress" data-upload-progress="msg"></div>' +
       '<div class="composer-row">' +
-      '<button type="button" class="paperclip" data-action="pick-file" data-target="msg" aria-label="파일 첨부"' + (busy ? ' disabled' : '') + '>📎</button>' +
-      '<textarea id="msgInput" rows="1" placeholder="메시지 입력" aria-label="메시지 입력"' + (busy ? ' disabled' : '') + '>' + esc(state.msgDraft) + '</textarea>' +
-      '<button type="button" class="send-btn" data-action="send-msg" aria-label="보내기"' + (busy || state.sendingMsg ? ' disabled' : '') + '><svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2.5-6.5L4 12z"/></svg></button>' +
+      '<button type="button" class="paperclip" data-action="pick-file" data-target="msg" aria-label="파일 첨부">📎</button>' +
+      '<textarea id="msgInput" rows="1" placeholder="메시지 입력" aria-label="메시지 입력">' + esc(state.msgDraft) + '</textarea>' +
+      '<button type="button" class="send-btn" data-action="send-msg" aria-label="보내기"' + (state.sendingMsg ? ' disabled' : '') + '><svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2.5-6.5L4 12z"/></svg></button>' +
       '</div></div>';
     autoGrow($('msgInput'));
     renderUploadProgress();
@@ -1231,7 +1987,9 @@
   }
   function renderSheet() {
     var sheet = $('sheet');
-    if (!state.sheetOpen || !state.taskDetail) return;
+    if (!state.sheetOpen) return;
+    if (state.sheetKind === 'assign') { renderAssignSheet(sheet); return; }
+    if (!state.taskDetail) return;
     var d = state.taskDetail;
     var html = '<div class="sheet-grip"></div>';
     if (state.sheetKind === 'menu') {
@@ -1419,6 +2177,39 @@
       el.innerHTML = html;
       el.classList.remove('hidden');
     }
+    renderGlobalUploadBadge();
+  }
+
+  /* 전역 업로드 배지 — 다른 탭·화면에서도 진행률을 보여 준다 */
+  function renderGlobalUploadBadge() {
+    var el = $('uploadBadge');
+    if (!el) return;
+    var queue = state.uploadQueue || [];
+    var activeJobs = 0, sumPct = 0, errCount = 0;
+    queue.forEach(function (j) {
+      if (j.status === 'uploading') { activeJobs++; sumPct += Number((state.upload && state.upload.jobId === j.jobId) ? state.upload.percent : (j.percent || 0)); }
+      else if (j.status === 'queued') { activeJobs++; }
+      else if (j.status === 'error') { errCount++; }
+    });
+    if (!activeJobs && !errCount) { el.classList.add('hidden'); el.innerHTML = ''; return; }
+    var avg = activeJobs ? Math.round(sumPct / activeJobs) : 0;
+    if (errCount && !activeJobs) el.innerHTML = '📎 업로드 멈춤 · 다시 시도 필요';
+    else el.innerHTML = '📎 업로드 ' + activeJobs + '건 · ' + avg + '%' + (errCount ? ' · 실패 ' + errCount : '');
+    el.classList.remove('hidden');
+  }
+
+  /* 중단된 업로드 재선택 배너 — upload.list 의 7일 이내 pending 중 열리지 않은 것 */
+  function renderResumeBannerHtml() {
+    var list = state.pendingUploads || [];
+    if (!list.length) return '';
+    var items = list.slice(0, 4).map(function (u) { return '<span class="resume-item">' + esc(u.name) + ' <small>' + fmtSize(u.size) + '</small></span>'; }).join('');
+    return '<div class="resume-banner" id="resumeBanner">' +
+      '<div class="resume-row"><span>📎 중단된 업로드 ' + list.length + '개</span>' +
+      '<button type="button" class="btn btn-soft btn-sm" data-action="resume-pick-file">파일 다시 선택해 이어올리기</button></div>' +
+      '<div class="resume-list">' + items + (list.length > 4 ? '<span class="resume-item">+' + (list.length - 4) + '개</span>' : '') + '</div></div>';
+  }
+  function renderPendingUploadBanner() {
+    if (state.view === 'tasks' || state.view === 'group') renderMain();
   }
 
   function setUploadProgress(index, totalCount, bytesDone, totalBytes, labelSuffix) {
@@ -1436,7 +2227,8 @@
   /* 소용량 파일 1개를 dataURL 로 읽는다(기존 규칙: 500KB 넘는 jpeg/png/webp 는 1600px JPEG 0.82로 압축). */
   function prepareSmallPayload(item) {
     var file = item.file;
-    var compress = /^image\/(jpeg|png|webp)$/.test(file.type) && file.size > 500 * 1024;
+    var ftype = item.mime || file.type || '';
+    var compress = /^image\/(jpeg|png|webp)$/.test(ftype) && file.size > 500 * 1024;
     return new Promise(function (resolve, reject) {
       if (!compress) {
         var fr = new FileReader();
@@ -1562,16 +2354,301 @@
     }).then(function (res) { return res.attachment; });
   }
 
-  /* job = { context:'compose'|'msg', taskId, messageId, files, nextIndex, results, onAttachment } — 실패하면 nextIndex 부터 재시도 */
+  /* =====================================================================
+   * v1.6.0 백그라운드 업로드 큐
+   *  · job = { jobId, context:'group'|'msg'|'compose', taskId, messageId, files, nextIndex, results, status, percent, error, onAttachment }
+   *  · 한 번에 잡 1개(파일 1개씩 순차) — 나머지는 queued. 채팅 입력·새 메시지·오버레이 닫기는 막지 않는다.
+   *  · IndexedDB(≤50MB Blob)에 잡을 저장해 새로고침·앱 종료 뒤 자동 복원. 큰 파일은 upload.list 배너 → 재선택 이어올리기.
+   * ===================================================================== */
+  function newClientMsgId() {
+    return 'c' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 6);
+  }
+
+  function hasActiveUploads() {
+    if (state.upload && state.upload.active) return true;
+    return (state.uploadQueue || []).some(function (j) { return j.status === 'uploading' || j.status === 'queued'; });
+  }
+
+  function findGroupMessage(id) {
+    var msgs = (state.group && state.group.messages) || [];
+    for (var i = 0; i < msgs.length; i++) if (String(msgs[i].id) === String(id)) return msgs[i];
+    return null;
+  }
+
+  /* 업로드 완료 파일을 열려 있는 화면(단체창·대화방·작성 결과)에 붙인다 */
+  function applyUploadedAttachment(job, att) {
+    if (!job || !att) return;
+    if (job.context === 'group') {
+      var g = state.group;
+      if (g && g.messages) {
+        for (var i = 0; i < g.messages.length; i++) {
+          if (String(g.messages[i].id) === String(job.messageId)) {
+            g.messages[i].attachments = (g.messages[i].attachments || []).concat([att]);
+            break;
+          }
+        }
+        writeGroupCache();
+        if (state.view === 'group' && state.overlayMode === null) renderGroupMessagesOnly(true);
+      }
+    } else if (job.context === 'msg') {
+      var d = state.taskDetail;
+      if (d && state.overlayMode === 'task' && String(state.openTaskId) === String(job.taskId)) {
+        appendAttachmentToDetail(d, job.messageId, att);
+        updateRoomDynamic();
+        var scroller = $('chatScroll');
+        var near = !scroller || (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 160);
+        if (near) scrollRoomToBottom(true);
+      }
+    } else if (job.context === 'compose') {
+      if (state.composeResult && state.composeResult.detail) appendAttachmentToDetail(state.composeResult.detail, job.messageId, att);
+    }
+    renderUploadProgress();
+  }
+
+  /* ---------- IndexedDB (wt_uploads_v1) ---------- */
+  function openUploadDb() {
+    return new Promise(function (resolve, reject) {
+      try {
+        if (typeof indexedDB === 'undefined') { reject(new Error('no indexedDB')); return; }
+        var req = indexedDB.open(UPLOAD_IDB_NAME, 1);
+        req.onupgradeneeded = function () { try { if (!req.result.objectStoreNames.contains(UPLOAD_IDB_STORE)) req.result.createObjectStore(UPLOAD_IDB_STORE, { keyPath: 'jobId' }); } catch (e) { /* ignore */ } };
+        req.onsuccess = function () { resolve(req.result); };
+        req.onerror = function () { reject(req.error || new Error('idb open error')); };
+      } catch (e) { reject(e); }
+    });
+  }
+  function idbPutJob(rec) {
+    return openUploadDb().then(function (db) {
+      return new Promise(function (resolve) {
+        try {
+          var tx = db.transaction(UPLOAD_IDB_STORE, 'readwrite');
+          tx.objectStore(UPLOAD_IDB_STORE).put(rec);
+          tx.oncomplete = function () { resolve(true); };
+          tx.onerror = function () { resolve(false); };
+        } catch (e) { resolve(false); }
+      });
+    }).catch(function () { return false; });
+  }
+  function idbDeleteJob(jobId) {
+    return openUploadDb().then(function (db) {
+      return new Promise(function (resolve) {
+        try {
+          var tx = db.transaction(UPLOAD_IDB_STORE, 'readwrite');
+          tx.objectStore(UPLOAD_IDB_STORE).delete(jobId);
+          tx.oncomplete = function () { resolve(true); };
+          tx.onerror = function () { resolve(false); };
+        } catch (e) { resolve(false); }
+      });
+    }).catch(function () { return false; });
+  }
+  function idbGetAllJobs() {
+    return openUploadDb().then(function (db) {
+      return new Promise(function (resolve) {
+        try {
+          var tx = db.transaction(UPLOAD_IDB_STORE, 'readonly');
+          var rq = tx.objectStore(UPLOAD_IDB_STORE).getAll();
+          rq.onsuccess = function () { resolve(rq.result || []); };
+          rq.onerror = function () { resolve([]); };
+        } catch (e) { resolve([]); }
+      });
+    }).catch(function () { return []; });
+  }
+
+  function saveUploadJobToIdb(job) {
+    try {
+      if (!job || job.context === 'compose' || !state.token) return;
+      var rec = { jobId: job.jobId, tokenHash: hashStr(state.token), context: job.context, taskId: job.taskId, messageId: job.messageId, nextIndex: job.nextIndex, files: [] };
+      for (var i = 0; i < job.files.length; i++) {
+        var f = job.files[i];
+        var blob = f.file || null;
+        if (blob && Number(blob.size || 0) <= UPLOAD_IDB_MAX_BLOB) {
+          rec.files.push({ name: f.name, size: Number(f.size || blob.size || 0), mime: f.mime || blob.type || '', kind: f.kind || '', blob: blob });
+        } else {
+          rec.files.push({ name: f.name, size: Number(f.size || 0), mime: f.mime || '', kind: f.kind || '', blob: null });
+        }
+      }
+      idbPutJob(rec);
+    } catch (e) { /* ignore */ }
+  }
+
+  /* 로그인 뒤 IndexedDB 에 남은 잡 복원 — Blob 이 다 있는 잡만 자동 이어올리기(없으면 upload.list 배너로 안내) */
+  function restoreUploadsFromIdb() {
+    if (!state.token) return;
+    var th = hashStr(state.token);
+    idbGetAllJobs().then(function (list) {
+      var restored = 0;
+      (list || []).forEach(function (rec) {
+        if (!rec || rec.tokenHash !== th || !rec.files || !rec.files.length) return;
+        if ((state.uploadQueue || []).some(function (j) { return j.jobId === rec.jobId; })) return;
+        if (rec.files.some(function (f) { return !f.blob; })) return;   // 큰 파일(Blob 미보관)은 배너로 재선택
+        var files = rec.files.map(function (f) {
+          return { name: f.name, mime: f.mime, size: Number(f.size || 0), kind: f.kind || (Number(f.size || 0) > directThresholdBytes() ? 'direct' : 'small'), file: f.blob };
+        });
+        restored++;
+        var ctx = (rec.context === 'compose') ? 'msg' : rec.context;
+        enqueueUploadJob({ jobId: rec.jobId, context: ctx, taskId: rec.taskId, messageId: rec.messageId, files: files, nextIndex: 0, results: [], restored: true });
+      });
+      if (restored) toast('중단된 업로드 ' + restored + '건을 이어서 올리고 있어요.', 3500);
+    }).catch(function () { /* ignore */ });
+  }
+
+  /* upload.list 로 7일 이내 pending 세션을 확인해 「중단된 업로드」 배너로 안내 */
+  function syncPendingUploads() {
+    if (!state.loggedIn || !state.token) return Promise.resolve();
+    return api('upload.list', {}).then(function (data) {
+      var list = (data && data.uploads) || [];
+      var covered = {};
+      (state.uploadQueue || []).forEach(function (j) {
+        ((j.files || [])).forEach(function (f) { covered[String(j.messageId) + '|' + String(f.name) + '|' + Number(f.size || 0)] = true; });
+      });
+      state.pendingUploads = list.filter(function (u) { return !covered[String(u.messageId) + '|' + String(u.name) + '|' + Number(u.size || 0)]; });
+      if (state.view === 'tasks' || state.view === 'group') renderMain();
+    }).catch(function () { /* 업무 시간 밖 등은 무시 */ });
+  }
+
+  function handleResumeFiles(fileList) {
+    var all = Array.prototype.slice.call(fileList || []);
+    if (!all.length) return;
+    var list = (state.pendingUploads || []).slice();
+    var matched = 0;
+    all.forEach(function (file) {
+      var idx = -1;
+      for (var i = 0; i < list.length; i++) {
+        if (String(list[i].name) === String(file.name) && Number(list[i].size) === Number(file.size || 0)) { idx = i; break; }
+      }
+      if (idx < 0) { toast('이어올릴 중단 업로드와 같은 파일(이름·크기)이 아니에요: ' + file.name, 3200); return; }
+      var upload = list.splice(idx, 1)[0];
+      matched++;
+      resumePendingUpload(upload, file);
+    });
+    if (!matched) return;
+    state.pendingUploads = list;
+    renderPendingUploadBanner();
+  }
+
+  function nextSetResumeProgress(upload, file, sent, total) {
+    var pct = total > 0 ? Math.min(99, Math.floor(sent / total * 100)) : 0;
+    state.upload = { context: 'resume', active: true, index: 1, percent: pct, label: '이어올리기 · ' + upload.name + ' · ' + pct + '%', error: '', canRetry: false, remaining: 1 };
+    renderUploadProgress();
+  }
+
+  /* upload.resume 의 세션 URI 로 받은 만큼(오프셋 확인 후)부터 이어서 PUT → upload.complete */
+  function resumePendingUpload(upload, file) {
+    return api('upload.resume', { uploadId: upload.uploadId }).then(function (info) {
+      var total = Number(info.size || upload.size || file.size);
+      var chunkSize = Number(info.chunkSize || uploadChunkBytes());
+      var uploadUrl = info.uploadUrl;
+      nextSetResumeProgress(upload, file, 0, total);
+      return queryUploadStatus(uploadUrl, total).then(function (st) {
+        if (st.file) return st.file;
+        var sent = (st.next && st.next > 0) ? Math.min(st.next, total) : 0;
+        function next() {
+          if (sent >= total) return queryUploadStatus(uploadUrl, total).then(function (st3) { if (st3.file) return st3.file; throw makeErr('업로드가 끝나지 않았습니다.', 'UPLOAD'); });
+          var end = Math.min(sent + chunkSize, total) - 1;
+          var blob = file.slice(sent, end + 1);
+          return putChunkWithRetry(uploadUrl, blob, sent, end, total).then(function (r) {
+            if (r.file) return r.file;
+            var nextStart = (r.next === null || r.next === undefined) ? (end + 1) : r.next;
+            if (nextStart <= sent) nextStart = end + 1;
+            sent = Math.min(nextStart, total);
+            nextSetResumeProgress(upload, file, sent, total);
+            return next();
+          });
+        }
+        return next();
+      }).then(function (driveFile) {
+        if (!driveFile || !driveFile.id) throw makeErr('드라이브가 파일 ID를 돌려주지 않았습니다.', 'UPLOAD');
+        return api('upload.complete', { uploadId: upload.uploadId, fileId: driveFile.id }, { timeoutMs: 60000 });
+      });
+    }).then(function (res) {
+      state.upload = null; renderUploadProgress();
+      var att = res && res.attachment;
+      if (att) applyUploadedAttachment({ context: upload.target === GROUP_ID ? 'group' : 'msg', taskId: upload.taskId, messageId: upload.messageId }, att);
+      toast('이어올리기를 마쳤어요: ' + upload.name, 3200);
+    }).catch(function (e) {
+      state.upload = null; renderUploadProgress();
+      if (e && e.code === 'SESSION_EXPIRED') {
+        toast('업로드 세션이 오래되어(7일) 이어올릴 수 없어요. 메시지에서 파일을 다시 올려 주세요.', 4200);
+      } else {
+        toast('이어올리지 못했습니다: ' + (e && e.message ? e.message : e), 3600);
+      }
+    });
+  }
+
+  /* ---------- 잡 큐 엔진 ---------- */
+  function enqueueUploadJob(job) {
+    job.jobId = job.jobId || ('job-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8));
+    job.status = 'queued';
+    job.nextIndex = Number(job.nextIndex || 0);
+    job.results = job.results || [];
+    job.error = '';
+    job.percent = 0;
+    job.totalBytes = pendingTotalSize(job.files);
+    if (!job.onAttachment) job.onAttachment = function (att) { applyUploadedAttachment(job, att); };
+    state.uploadQueue.push(job);
+    saveUploadJobToIdb(job);
+    renderGlobalUploadBadge();
+    runNextUploadJob();
+    return job;
+  }
+
+  function runNextUploadJob() {
+    if (state.uploadJob) return;
+    var queue = state.uploadQueue || [];
+    var next = null;
+    for (var i = 0; i < queue.length; i++) { if (queue[i].status === 'queued') { next = queue[i]; break; } }
+    if (!next) { renderGlobalUploadBadge(); return; }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) { renderGlobalUploadBadge(); return; }   // online 이벤트에서 재개
+    state.uploadJob = next;
+    next.status = 'uploading';
+    var totalCount = next.files.length;
+    var totalBytes = pendingTotalSize(next.files);
+    var doneBefore = 0;
+    for (var k = 0; k < next.nextIndex; k++) doneBefore += Number(next.files[k].size || 0);
+    next.totalBytes = totalBytes;
+    state.upload = { context: next.context, active: true, index: next.nextIndex, percent: totalBytes ? Math.floor(doneBefore / totalBytes * 100) : 0, label: '업로드 준비 중…', error: '', canRetry: false, remaining: totalCount - next.nextIndex, jobId: next.jobId };
+    renderUploadProgress(); refreshOpenRoomFoot();
+    runUploadJob(next).then(function (list) {
+      next.status = 'done';
+      try { idbDeleteJob(next.jobId); } catch (e) { /* ignore */ }
+      if (state.uploadJob === next) state.uploadJob = null;
+      if (state.upload && state.upload.jobId === next.jobId) state.upload = null;
+      if (state.failedUploadJob === next) state.failedUploadJob = null;
+      var idx = state.uploadQueue.indexOf(next); if (idx >= 0) state.uploadQueue.splice(idx, 1);
+      renderUploadProgress(); renderGlobalUploadBadge(); refreshOpenRoomFoot();
+      if (next.onDone) { try { next.onDone(list); } catch (e2) { /* ignore */ } }
+      runNextUploadJob();
+    }, function (err) {
+      next.status = 'error';
+      next.error = (err && err.message) || String(err);
+      if (state.uploadJob === next) state.uploadJob = null;
+      state.failedUploadJob = next;
+      var totalCount2 = next.files.length;
+      if (state.upload && state.upload.jobId === next.jobId) {
+        state.upload.active = false;
+        state.upload.percent = Number(next.percent || state.upload.percent || 0);
+        state.upload.error = '파일 ' + Math.min(next.nextIndex + 1, totalCount2) + '/' + totalCount2 + '에서 멈췄어요: ' + next.error;
+        state.upload.canRetry = next.nextIndex < totalCount2;
+        state.upload.remaining = totalCount2 - next.nextIndex;
+      }
+      renderUploadProgress(); renderGlobalUploadBadge(); refreshOpenRoomFoot();
+      if (next.onError) { try { next.onError(err); } catch (e3) { /* ignore */ } }
+      // 다음 잡은 큐에 두되, 실패 배너(state.upload)가 남아 있지 않으면 이어서 실행
+      if (!state.upload) runNextUploadJob();
+    });
+  }
+
+  function refreshOpenRoomFoot() {
+    if (state.overlayMode === 'task' && state.overlayOpenRoomFoot) { /* noop */ }
+    if (state.overlayMode === 'task' && $('roomFoot') && state.taskDetail) renderRoomFoot();
+    if (state.view === 'group' && state.overlayMode === null && $('groupFoot')) renderGroupFoot();
+  }
+
   function runUploadJob(job) {
     var totalCount = job.files.length;
-    var totalBytes = pendingTotalSize(job.files);
+    var totalBytes = job.totalBytes || pendingTotalSize(job.files);
     var doneBefore = 0;
     for (var k = 0; k < job.nextIndex; k++) doneBefore += Number(job.files[k].size || 0);
-    job.totalBytes = totalBytes;
-    state.uploadJob = job;
-    state.upload = { context: job.context, active: true, index: job.nextIndex, percent: totalBytes ? Math.floor(doneBefore / totalBytes * 100) : 0, label: '업로드 준비 중…', error: '', canRetry: false, remaining: totalCount - job.nextIndex };
-    renderUploadProgress();
     function step(i, doneBytes) {
       if (job.cancelled) return Promise.reject(makeErr('업로드를 멈췄습니다.', 'CANCELLED'));
       if (i >= totalCount) return Promise.resolve(job.results.slice());
@@ -1585,16 +2662,18 @@
       }).then(function (att) {
         job.results.push(att);
         job.nextIndex = i + 1;
-        if (job.onAttachment) { try { job.onAttachment(att, i); } catch (e) { /* ignore */ } }
+        job.percent = totalBytes ? Math.min(99, Math.floor((doneBytes + Number(item.size || 0)) / totalBytes * 100)) : 0;
+        if (job.onAttachment) { try { job.onAttachment(att, i, job); } catch (e) { /* ignore */ } }
+        if (job.nextIndex < totalCount) saveUploadJobToIdb(job);
         return step(i + 1, doneBytes + Number(item.size || 0));
       });
     }
     return step(job.nextIndex, doneBefore).then(function (list) {
-      if (state.upload) { state.upload.active = false; state.upload.percent = 100; state.upload.label = '파일 ' + totalCount + '/' + totalCount + ' · 100% · 업로드 완료'; }
+      if (state.upload && state.upload.jobId === job.jobId) { state.upload.active = false; state.upload.percent = 100; state.upload.label = '파일 ' + totalCount + '/' + totalCount + ' · 100% · 업로드 완료'; }
       renderUploadProgress();
       return list;
     }, function (err) {
-      if (state.upload) {
+      if (state.upload && state.upload.jobId === job.jobId) {
         state.upload.active = false;
         state.upload.error = '파일 ' + Math.min(job.nextIndex + 1, totalCount) + '/' + totalCount + '에서 멈췄어요: ' + ((err && err.message) || err);
         state.upload.canRetry = job.nextIndex < totalCount;
@@ -1609,7 +2688,7 @@
     var res = state.composeResult;
     var detail = (res && res.detail && String(res.taskId) === String(taskId)) ? res.detail : null;
     state.compose = null; state.pendingFiles = []; state.composeCreatedTaskId = '';
-    state.upload = null; state.uploadJob = null; state.sendingTask = false;
+    state.sendingTask = false;
     state.composeResult = null;
     if (detail) openTask(taskId, { preloaded: detail });
     else openTask(taskId);
@@ -1643,7 +2722,6 @@
     var detail = (res.detail && res.detail.task && String(res.detail.task.id) === String(taskId)) ? res.detail : null;
     state.sendingTask = false;
     state.composeCreatedTaskId = '';
-    state.upload = null; state.uploadJob = null;
     state.composeResult = null;
     state.overlayMode = null; state.compose = null; state.pendingFiles = [];
     if (res.dataVersion) state.dataVersion = res.dataVersion;
@@ -1654,38 +2732,23 @@
   }
 
   function retryUpload() {
-    var job = state.uploadJob;
-    if (!job) return;
-    if (state.upload && state.upload.active) return;
-    job.cancelled = false;
-    if (job.context === 'compose') {
-      state.sendingTask = true;
-      state.upload = { context: 'compose', active: true, index: job.nextIndex, percent: 0, label: '업로드 준비 중…', error: '', canRetry: false, remaining: job.files.length - job.nextIndex };
-      renderCompose();
-      runUploadJob(job).then(function () {
-        finishComposeSuccess(state.composeResult || { taskId: job.taskId });
-      }).catch(function (e) {
-        state.sendingTask = false;
-        if (e && e.code === 'CANCELLED') { renderCompose(); return; }
-        renderCompose();
-        toast('파일을 올리다 또 멈췄어요: ' + e.message, 3500);
-      });
+    var job = state.failedUploadJob;
+    if (!job) {
+      // 대기 중(queued) 잡만 있으면 다시 실행
+      if (!state.uploadJob) runNextUploadJob();
       return;
     }
-    state.sendingMsg = true;
-    state.upload = { context: 'msg', active: true, index: job.nextIndex, percent: 0, label: '업로드 준비 중…', error: '', canRetry: false, remaining: job.files.length - job.nextIndex };
-    renderRoomFoot();
-    runUploadJob(job).then(function () {
-      state.sendingMsg = false; state.upload = null; state.uploadJob = null;
-      renderRoomFoot(); updateRoomDynamic();
-      toast('남은 파일을 모두 보냈어요.');
-      syncNow({ silent: true, badge: false, noRender: true }).then(function () { renderChrome(); });
-    }).catch(function (e) {
-      state.sendingMsg = false;
-      if (e && e.code === 'CANCELLED') { renderRoomFoot(); return; }
-      renderRoomFoot();
-      toast('파일을 올리다 또 멈췄어요: ' + e.message, 3500);
-    });
+    if (state.upload && state.upload.active) return;
+    job.status = 'queued';
+    job.cancelled = false;
+    job.error = '';
+    state.failedUploadJob = null;
+    if (job.context === 'compose' && state.overlayMode === 'compose') state.sendingTask = true;
+    state.upload = null;
+    renderUploadProgress();
+    if (job.context === 'compose' && state.overlayMode === 'compose') renderCompose();
+    if (job.context === 'msg' && state.overlayMode === 'task') renderRoomFoot();
+    runNextUploadJob();
   }
 
   function submitCompose() {
@@ -1693,7 +2756,6 @@
     var c = state.compose;
     if (!c) return;
     if (state.composeCreatedTaskId) { openTaskFromCompose(state.composeCreatedTaskId); return; }
-    if (state.upload && state.upload.active) return;
     var title = (c.title || '').trim();
     var body = (c.body || '').trim();
     if (!title) { toast('업무 제목을 입력하세요.'); var ti = $('composeTitle'); if (ti) ti.focus(); return; }
@@ -1710,22 +2772,35 @@
       if (res.dataVersion) state.dataVersion = res.dataVersion;
       upsertTaskSummary(res.task, res.taskId);   // 목록에도 바로 반영
       if (!files.length) { finishComposeSuccess(res); return null; }
-      state.upload = { context: 'compose', active: true, index: 0, percent: 0, label: '업로드 준비 중…', error: '', canRetry: false, remaining: files.length };
-      renderCompose();
-      return runUploadJob({
+      var job = enqueueUploadJob({
         context: 'compose', taskId: res.taskId, messageId: res.messageId, files: files, nextIndex: 0, results: [],
         onAttachment: function (att) { appendAttachmentToDetail(res.detail, res.messageId, att); }
-      }).then(function () {
-        finishComposeSuccess(res);
       });
+      job.onDone = function () {
+        // 업로드 중에 작성 화면을 닫았으면 화면 전환 없이 알림만
+        if (state.overlayMode === 'compose' && state.composeCreatedTaskId === res.taskId) finishComposeSuccess(res);
+        else {
+          state.sendingTask = false; state.composeCreatedTaskId = ''; state.composeResult = null;
+          toast('업무와 파일을 모두 보냈어요.');
+          syncNow({ silent: true, badge: false, noRender: true }).then(function () { renderChrome(); });
+        }
+      };
+      job.onError = function (e) {
+        if (e && e.code === 'CANCELLED') return;
+        state.sendingTask = false;
+        if (state.overlayMode === 'compose') { renderCompose(); toast('업무는 저장됐지만 파일을 올리다 멈췄어요: ' + (e && e.message ? e.message : e), 4000); }
+        else toast('파일을 올리다 멈췄어요: ' + (e && e.message ? e.message : e), 4000);
+      };
+      renderCompose();
+      return null;
     }).catch(function (e) {
       state.sendingTask = false;
       if (e && e.code === 'CANCELLED') { renderCompose(); return; }
       renderCompose();
-      if (state.composeCreatedTaskId) toast('업무는 저장됐지만 파일을 올리다 멈췄어요: ' + e.message, 4000);
-      else toast('지시를 보내지 못했습니다: ' + e.message);
+      toast('지시를 보내지 못했습니다: ' + e.message);
     });
   }
+
 
   /* ---------- 관리자 ---------- */
   function openAdmin(view) {
@@ -1742,11 +2817,16 @@
   }
 
   function memberEditFormHtml(m) {
+    var raw = m.flexHoursRaw || '';
     return '<form id="memberEditForm" class="member-edit-form" data-member="' + esc(m.id) + '">' +
       '<div class="row"><input class="input" id="editName" value="' + esc(m.name) + '" maxlength="20" placeholder="이름" aria-label="이름">' +
       '<select class="select" id="editGroup" aria-label="직군">' + groupSelectOptions(memberGroup(m)) + '</select></div>' +
       '<div class="row" style="margin-top:8px"><input class="input" id="editRole" list="roleOptions" value="' + esc(m.role || '') + '" maxlength="20" placeholder="직분 (예: 권사·집사·목사)" aria-label="직분">' +
-      '<button type="submit" class="btn btn-yellow btn-sm">저장</button><button type="button" class="btn btn-ghost btn-sm" data-action="member-edit-cancel">취소</button></div>' +
+      '<select class="select" id="editFlexHours" aria-label="근무시간">' +
+      '<option value=""' + (raw === '' ? ' selected' : '') + '>근무시간: 자동(역할 기본)</option>' +
+      '<option value="Y"' + (raw === 'Y' ? ' selected' : '') + '>유동(언제든)</option>' +
+      '<option value="N"' + (raw === 'N' ? ' selected' : '') + '>공통(09:30~17:30)</option></select></div>' +
+      '<div class="row" style="margin-top:8px; justify-content:flex-end"><button type="submit" class="btn btn-yellow btn-sm">저장</button><button type="button" class="btn btn-ghost btn-sm" data-action="member-edit-cancel">취소</button></div>' +
       '</form>';
   }
 
@@ -1769,7 +2849,7 @@
       var hasInvite = !!(m.active && m.token);
       html += '<div class="admin-member">' + avatarHtml(m.name, m.id) +
         '<div class="grow"><div class="admin-member-name">' + esc(m.name) + (m.role ? '<span class="member-role">' + esc(m.role) + '</span>' : '') + ' ' + groupPillHtml(memberGroup(m)) +
-        (m.isAdmin ? ' <span class="pill y">관리자</span>' : '') + (self ? ' <span class="pill b">나</span>' : '') + (!m.active ? ' <span class="pill r">비활성</span>' : '') + '</div>' +
+        (m.isAdmin ? ' <span class="pill y">관리자</span>' : '') + (m.flexHours ? ' <span class="pill flex">유동 근무</span>' : '') + (self ? ' <span class="pill b">나</span>' : '') + (!m.active ? ' <span class="pill r">비활성</span>' : '') + '</div>' +
         '<div class="admin-member-sub">' + (m.lastAccessAt ? '최근 접속 ' + esc(fmtDateShort(m.lastAccessAt)) + ' ' + esc(fmtClock(m.lastAccessAt)) : '아직 접속 전') + '</div>' +
         '<div class="admin-actions">' +
         (hasInvite ?
@@ -1840,7 +2920,13 @@
       '<div class="card"><div class="card-title">첨부파일 저장 폴더</div>' +
       '<div class="field-label">공유드라이브 「인천성산교회 행정 파일 공용」 안의 폴더 이름</div>' +
       '<div class="row"><input class="input" id="driveFolderName" value="' + esc(s.driveFolderName || '업무지시_자료') + '" maxlength="40"><button type="submit" class="btn btn-yellow btn-sm">저장</button></div>' +
-      '<p class="card-sub">파일은 <b>' + esc(s.driveFolderName || '업무지시_자료') + '/연도/월/날짜_업무ID_제목/</b> 구조로 저장됩니다. 교회 PC나 NAS에서 이 폴더를 Google Drive로 동기화하면 자동 백업됩니다.</p></div>' +
+      '<p class="card-sub">파일은 <b>' + esc(s.driveFolderName || '업무지시_자료') + '/연도/월/날짜_업무ID_제목/</b> 구조로 저장되고, 단체창 첨부는 <b>' + esc(s.driveFolderName || '업무지시_자료') + '/단체창/월/</b> 에 모입니다. 교회 PC나 NAS에서 이 폴더를 Google Drive로 동기화하면 자동 백업됩니다.</p></div>' +
+      '<div class="card"><div class="card-title">근무 시간 · 단체창 알림</div>' +
+      '<label class="switch-row"><span class="switch-label" style="font-size:13px">관리직원(관리권사) 근무시간 유동</span><span class="switch"><input type="checkbox" id="facilityFlexHours"' + (s.facilityFlexHours !== 'N' ? ' checked' : '') + '><span class="slider"></span></span></label>' +
+      '<p class="card-sub">켜면 관리직원은 업무 시간(화~토 09:30~17:30 · 주일 08:00~20:00) 밖에도 언제든 사용할 수 있어요. 기본 켜짐 — 개인별로는 직원 정보 수정에서 따로 정할 수 있습니다.</p>' +
+      '<label class="switch-row"><span class="switch-label" style="font-size:13px">단체창 새 메시지 알림</span><span class="switch"><input type="checkbox" id="groupNotify"' + (s.groupNotify !== 'N' ? ' checked' : '') + '><span class="slider"></span></span></label>' +
+      '<p class="card-sub">켜면 단체창에 새 메시지가 올 때마다 보낸 사람을 뺀 전원에게 알림을 보냅니다(방해금지·업무 시간 규칙은 그대로 적용).</p>' +
+      '<button type="submit" class="btn btn-yellow btn-block" style="margin-top:6px">설정 저장</button></div>' +
       '</form>' +
       '<div class="section"><div class="card"><div class="card-title">웹 푸시 (VAPID)</div>' +
       '<div class="row between"><span class="switch-label" style="font-size:13.5px">서버 푸시 키</span><span class="pill ' + (s.pushConfigured ? 'g' : 'r') + '">' + (s.pushConfigured ? '준비됨' : '없음') + '</span></div>' +
@@ -1857,10 +2943,13 @@
    * ===================================================================== */
   function switchTab(view) {
     state.view = view;
-    if (view !== 'tasks') { /* 필터는 유지 */ }
     renderChrome();
     renderMain();
     if (view === 'notifs') markNotifsRead();
+    if (view === 'group') {
+      if (!state.group.loaded) loadGroup();
+      else { scrollGroupToBottom(true); if (!document.hidden) scheduleGroupRead(); }
+    }
     $('main').scrollTop = 0;
   }
 
@@ -1869,9 +2958,25 @@
     state.statusBusy = true;
     var d = state.taskDetail;
     var mid = memberId || d.me.id;
+    // 낙관적 UI: 상태 칩·내 상태를 먼저 바꾸고 실패하면 되돌린다
+    var target = null;
+    d.targets.forEach(function (x) { if (String(x.memberId) === String(mid)) target = x; });
+    var prev = target ? { status: target.status, readAt: target.readAt, startedAt: target.startedAt, doneAt: target.doneAt } : null;
+    var prevMy = d.me.myStatus;
+    var nowIso = new Date().toISOString();
+    if (target) {
+      target.status = status;
+      if (!target.readAt) target.readAt = nowIso;
+      if (status === '진행중' && !target.startedAt) target.startedAt = nowIso;
+      target.doneAt = (status === '완료') ? nowIso : '';
+    }
+    if (String(mid) === String(d.me.id)) d.me.myStatus = status;
+    updateRoomDynamic();
+    if (state.sheetOpen) renderSheet();
     api('task.status', { taskId: d.task.id, status: status, memberId: memberId || undefined }).then(function (res) {
       state.statusBusy = false;
       if (state.overlayMode !== 'task' || state.openTaskId !== d.task.id) return;
+      if (res && res.unchanged) { updateRoomDynamic(); return; }
       // 대상자 목록 갱신
       var t = null;
       d.targets.forEach(function (x) { if (String(x.memberId) === String(mid)) t = x; });
@@ -1893,7 +2998,14 @@
       if (state.sheetOpen) renderSheet();
       toast(mid === d.me.id ? ('내 상태를 ‘' + status + '’' + roParticle(status) + ' 바꿨어요') : (memberName(mid) + ' 님 상태를 ‘' + status + '’' + roParticle(status) + ' 바꿨어요'));
       syncNow({ silent: true, badge: false, noRender: true }).then(function () { renderChrome(); });
-    }).catch(function (e) { state.statusBusy = false; toast(e.message); });
+    }).catch(function (e) {
+      state.statusBusy = false;
+      // 롤백
+      if (target && prev) { target.status = prev.status; target.readAt = prev.readAt; target.startedAt = prev.startedAt; target.doneAt = prev.doneAt; }
+      if (String(mid) === String(d.me.id)) d.me.myStatus = prevMy;
+      if (state.overlayMode === 'task' && state.openTaskId === d.task.id) { updateRoomDynamic(); if (state.sheetOpen) renderSheet(); }
+      toast(e.message);
+    });
   }
 
   function nudge(memberId) {
@@ -1925,64 +3037,68 @@
     }).catch(function (e) { toast(e.message); });
   }
 
+  /* 업무 대화방 댓글 — 낙관 말풍선(clientMsgId) → 서버 응답으로 교체, 첨부는 백그라운드 큐로 올린다 */
   function sendMessage() {
     if (state.sendingMsg || !state.taskDetail) return;
-    if (state.upload && state.upload.active) return;
+    var d = state.taskDetail;
     var body = (state.msgDraft || '').trim();
     var files = state.msgPendingFiles.slice();
     if (!body && !files.length) return;
-    if (state.uploadJob && state.uploadJob.context === 'msg' && state.upload && state.upload.canRetry) {
-      toast('먼저 「남은 파일 다시 시도」를 눌러 주세요.');
-      return;
-    }
+    var clientMsgId = newClientMsgId();
+    var nowIso = new Date().toISOString();
+    var tmpId = 'tmp-' + clientMsgId;
+    var nextSeq = Math.max(Number(state.taskLastSeq || 0), d.messages.length ? Number(d.messages[d.messages.length - 1].seq || 0) : 0) + 1;
+    var optimistic = { id: tmpId, seq: nextSeq, senderId: state.me.id, senderName: state.me.name, kind: 'comment', body: body, createdAt: nowIso, clientMsgId: clientMsgId, attachments: [], pending: true };
+    d.messages.push(optimistic);
+    state.taskLastSeq = Math.max(state.taskLastSeq || 0, nextSeq);
+    state.msgDraft = ''; state.msgPendingFiles = [];
     state.sendingMsg = true;
-    var d = state.taskDetail;
-    api('task.comment', { taskId: d.task.id, body: body, attachments: [], attachmentCount: files.length }, { timeoutMs: 90000 }).then(function (res) {
-      state.msgDraft = ''; state.msgPendingFiles = [];
+    updateRoomDynamic();
+    renderRoomFoot();
+    scrollRoomToBottom(true);
+    api('task.comment', { taskId: d.task.id, body: body, attachments: [], attachmentCount: files.length, clientMsgId: clientMsgId }, { timeoutMs: 90000 }).then(function (res) {
+      state.sendingMsg = false;
+      var msg = res.message || {};
       var dd = state.taskDetail;
       if (dd && state.openTaskId === d.task.id) {
-        if (!dd.messages.some(function (m) { return m.id === res.message.id; })) dd.messages.push(res.message);
+        var replaced = false;
+        for (var i = 0; i < dd.messages.length; i++) {
+          if (dd.messages[i].clientMsgId === clientMsgId) {
+            var m = dd.messages[i];
+            m.id = res.messageId || m.id; m.seq = Number(res.seq || m.seq);
+            m.createdAt = msg.createdAt || m.createdAt; m.senderName = msg.senderName || m.senderName;
+            m.attachments = msg.attachments || []; m.pending = false; m.failed = false;
+            replaced = true; break;
+          }
+        }
+        if (!replaced && !dd.messages.some(function (x) { return String(x.id) === String(res.messageId); })) {
+          msg.assignments = msg.assignments || [];
+          dd.messages.push(msg);
+        }
         dd.messages.sort(function (a, b) { return Number(a.seq) - Number(b.seq); });
-        state.taskLastSeq = Math.max(state.taskLastSeq, Number(res.seq));
+        state.taskLastSeq = Math.max(state.taskLastSeq, Number(res.seq || 0));
         updateRoomDynamic();
         renderRoomFoot();
-        scrollRoomToBottom();
+        scrollRoomToBottom(true);
       }
-      if (!files.length) {
-        state.sendingMsg = false; renderRoomFoot();
-        syncNow({ silent: true, badge: false, noRender: true }).then(function () { renderChrome(); });
-        return null;
-      }
-      var job = {
-        context: 'msg', taskId: d.task.id, messageId: res.message.id, files: files, nextIndex: 0, results: [],
-        onAttachment: function (att) {
-          var ddd = state.taskDetail;
-          if (!ddd) return;
-          for (var i = 0; i < ddd.messages.length; i++) {
-            if (String(ddd.messages[i].id) === String(res.message.id)) {
-              ddd.messages[i].attachments = (ddd.messages[i].attachments || []).concat([att]);
-              break;
-            }
-          }
-          updateRoomDynamic();
-        }
-      };
-      state.upload = { context: 'msg', active: true, index: 0, percent: 0, label: '업로드 준비 중…', error: '', canRetry: false, remaining: files.length };
-      renderRoomFoot();
-      return runUploadJob(job).then(function () {
-        state.sendingMsg = false; state.upload = null; state.uploadJob = null;
-        renderRoomFoot();
-        toast(files.length + '개 파일을 보냈어요.');
-        syncNow({ silent: true, badge: false, noRender: true }).then(function () { renderChrome(); });
-      });
+      removeOutbox(clientMsgId);
+      if (res.dataVersion) state.dataVersion = String(res.dataVersion);
+      if (!files.length) return null;
+      enqueueUploadJob({ context: 'msg', taskId: d.task.id, messageId: res.messageId, files: files, nextIndex: 0, results: [] });
+      return null;
     }).catch(function (e) {
       state.sendingMsg = false;
-      if (e && e.code === 'CANCELLED') { renderRoomFoot(); return; }
-      renderRoomFoot();
-      if (state.uploadJob && state.uploadJob.context === 'msg') toast('메시지는 전송됐지만 파일을 올리다 멈췄어요: ' + e.message, 4000);
-      else toast('메시지를 보내지 못했습니다: ' + e.message);
+      var dd = state.taskDetail;
+      if (dd) {
+        for (var j = 0; j < dd.messages.length; j++) if (dd.messages[j].clientMsgId === clientMsgId) { dd.messages[j].pending = false; dd.messages[j].failed = true; break; }
+        if (state.overlayMode === 'task' && state.openTaskId === d.task.id) { updateRoomDynamic(); renderRoomFoot(); }
+      }
+      addOutbox({ clientMsgId: clientMsgId, ctx: 'task', taskId: d.task.id, body: body, createdAt: nowIso });
+      if (files.length && state.overlayMode === 'task' && state.openTaskId === d.task.id) state.msgPendingFiles = files.concat(state.msgPendingFiles || []);
+      toast('메시지를 보내지 못했습니다: ' + (e && e.message ? e.message : e), 3600);
     });
   }
+
 
   function saveMe() {
     var name = ($('meName') ? $('meName').value : '').trim();
@@ -2129,6 +3245,7 @@
       if (n.readAt || n.type === 'test' || n.type === 'muted') return;
       if (shownNotifIds[n.id]) return;
       if (state.view === 'notifs' && !document.hidden) return;
+      if (n.type === 'group' && state.view === 'group' && !state.overlayMode && !document.hidden) return;
       if (state.overlayMode === 'task' && String(n.taskId) === String(state.openTaskId) && !document.hidden) return;
       shownNotifIds[n.id] = true;
       showLocalNotification(n);
@@ -2138,9 +3255,10 @@
 
   function showLocalNotification(n) {
     try {
+      var isGroup = n.type === 'group';
       var opts = {
         body: n.body || '', icon: './icons/icon-192.png', badge: './icons/badge-72.png', tag: n.id, renotify: true, vibrate: [180, 80, 180],
-        data: { url: location.pathname + (n.taskId ? '?task=' + encodeURIComponent(n.taskId) : ''), taskId: n.taskId || '' }
+        data: { url: location.pathname + (isGroup ? '?group=1' : (n.taskId ? '?task=' + encodeURIComponent(n.taskId) : '')), taskId: n.taskId || '', view: isGroup ? 'group' : '' }
       };
       if (navigator.serviceWorker && navigator.serviceWorker.ready) {
         navigator.serviceWorker.ready.then(function (reg) { reg.showNotification(n.title || '인천성산교회 업무지시', opts); }).catch(function () { new Notification(n.title || '인천성산교회 업무지시', { body: n.body || '', tag: n.id }); });
@@ -2172,11 +3290,10 @@
   }
 
   function addFiles(fileList, forTarget) {
-    if (state.upload && state.upload.active) return;
-    if (state.uploadJob && state.upload && state.upload.canRetry) { toast('남은 파일을 먼저 다시 시도하거나 대화방에서 추가해 주세요.'); return; }
-    var kind = (forTarget === 'msg' || forTarget === 'compose') ? forTarget : (state.fileTarget === 'msg' ? 'msg' : 'compose');
+    // v1.6.0: 업로드 중에도 침부 추가 가능(백그라운드 큐 — 메시지를 보내면 새 잡으로 쌓인다)
+    var kind = (forTarget === 'msg' || forTarget === 'compose' || forTarget === 'group') ? forTarget : (state.fileTarget === 'msg' || state.fileTarget === 'group' ? state.fileTarget : 'compose');
     state.fileTarget = kind;
-    var listTarget = kind === 'msg' ? state.msgPendingFiles : state.pendingFiles;
+    var listTarget = kind === 'msg' ? state.msgPendingFiles : (kind === 'group' ? state.group.pendingFiles : state.pendingFiles);
     var all = Array.prototype.slice.call(fileList || []);
     if (!all.length) return;
     var maxFiles = maxFilesPerMessage();
@@ -2218,6 +3335,8 @@
       }
       if (kind === 'msg') {
         if (state.overlayMode === 'task') renderRoomFoot();
+      } else if (kind === 'group') {
+        if (state.view === 'group' && !state.overlayMode) renderGroupFoot();
       } else {
         if (state.overlayMode === 'compose') renderCompose();
       }
@@ -2354,6 +3473,40 @@
   function handleAction(action, t) {
     switch (action) {
       case 'switch-tab': switchTab(t.getAttribute('data-view')); break;
+      case 'send-group-msg': sendGroupMessage(); break;
+      case 'open-assign-sheet': openAssignSheet(t.getAttribute('data-id')); break;
+      case 'close-assign': closeAssignSheet(); break;
+      case 'assign-toggle-target': {
+        if (!state.assign) break;
+        var atid = t.getAttribute('data-id');
+        var apos = state.assign.targetIds.indexOf(atid);
+        if (apos >= 0) state.assign.targetIds.splice(apos, 1); else state.assign.targetIds.push(atid);
+        recomputeAssignCategory();
+        syncAssignFromInputs();
+        renderSheet();
+        break;
+      }
+      case 'assign-toggle-group': {
+        if (!state.assign) break;
+        var agsel = t.getAttribute('data-group');
+        var agids = activeMembers().filter(function (m) { return String(m.id) !== String(state.me.id) && memberGroup(m) === agsel; }).map(function (m) { return m.id; });
+        var aallOn = agids.length > 0 && agids.every(function (id) { return state.assign.targetIds.indexOf(id) >= 0; });
+        if (aallOn) state.assign.targetIds = state.assign.targetIds.filter(function (id) { return agids.indexOf(id) < 0; });
+        else agids.forEach(function (id) { if (state.assign.targetIds.indexOf(id) < 0) state.assign.targetIds.push(id); });
+        recomputeAssignCategory();
+        syncAssignFromInputs();
+        renderSheet();
+        break;
+      }
+      case 'assign-set-category':
+        if (state.assign) { state.assign.category = t.getAttribute('data-category') || 'common'; state.assign.categoryAuto = false; syncAssignFromInputs(); renderSheet(); }
+        break;
+      case 'open-assigned-task': openAssignedTask(t.getAttribute('data-id')); break;
+      case 'open-origin-group': openGroupAtMessage(t.getAttribute('data-id')); break;
+      case 'resend-outgoing': resendOutgoing(t.getAttribute('data-client-id') || '', t.getAttribute('data-ctx') || 'group', t.getAttribute('data-task-id') || ''); break;
+      case 'remove-group-file': { var gi = Number(t.getAttribute('data-idx')); state.group.pendingFiles.splice(gi, 1); if (state.view === 'group' && !state.overlayMode) renderGroupFoot(); break; }
+      case 'clear-group-files': state.group.pendingFiles = []; if (state.view === 'group' && !state.overlayMode) renderGroupFoot(); break;
+      case 'resume-pick-file': state.fileTarget = 'resume'; var rfi = $('fileInput'); if (rfi) { rfi.value = ''; rfi.click(); } break;
       case 'set-filter': state.filter = t.getAttribute('data-filter'); renderMain(); break;
       case 'set-group-filter': state.groupFilter = t.getAttribute('data-group') || 'all'; renderMain(); break;
       case 'set-compose-category':
@@ -2376,8 +3529,10 @@
       case 'open-member': state.memberDetailId = t.getAttribute('data-id'); state.overlayMode = 'member'; renderOverlay(); break;
       case 'open-notif-task': {
         var tid = t.getAttribute('data-task');
+        var nkind = t.getAttribute('data-kind') || '';
         markNotifsRead();
-        if (tid) openTask(tid); else { /* no task */ }
+        if (nkind === 'group') { switchTab('group'); if (state.group.loaded) loadGroup(); }
+        else if (tid) openTask(tid);
         break;
       }
       case 'mark-all-read': markNotifsRead(); renderMain(); break;
@@ -2530,9 +3685,11 @@
     var name = ($('editName') ? $('editName').value : '').trim();
     var role = ($('editRole') ? $('editRole').value : '').trim();
     var group = $('editGroup') ? $('editGroup').value : memberGroup(m);
+    var flexHours = $('editFlexHours') ? $('editFlexHours').value : (m.flexHoursRaw || '');
     if (!name) { toast('이름을 입력하세요.'); return; }
-    api('member.update', { memberId: memberId, name: name, role: role, group: group }).then(function (res) {
+    api('member.update', { memberId: memberId, name: name, role: role, group: group, flexHours: flexHours }).then(function (res) {
       m.name = res.member.name; m.role = res.member.role; m.group = res.member.group; m.groupLabel = res.member.groupLabel;
+      m.flexHours = res.member.flexHours; m.flexHoursRaw = res.member.flexHoursRaw;
       state.memberEditId = null;
       toast('저장했어요.');
       adminRefresh();
@@ -2563,10 +3720,14 @@
   function saveSystem() {
     var fname = ($('driveFolderName') ? $('driveFolderName').value : '').trim();
     if (!fname) { toast('폴더 이름을 입력하세요.'); return; }
-    api('settings.update', { driveFolderName: fname }).then(function (res) {
+    var payload = { driveFolderName: fname };
+    if ($('facilityFlexHours')) payload.facilityFlexHours = $('facilityFlexHours').checked ? 'Y' : 'N';
+    if ($('groupNotify')) payload.groupNotify = $('groupNotify').checked ? 'Y' : 'N';
+    api('settings.update', payload).then(function (res) {
       state.settings = res.settings;
-      toast('자료 폴더 이름을 저장했어요.');
+      toast('설정을 저장했어요.');
       renderOverlay();
+      syncNow({ silent: true, badge: false, noRender: true }).then(function () { renderChrome(); });
     }).catch(function (e) { toast(e.message); });
   }
 
@@ -2615,6 +3776,7 @@
         return;
       }
       if (form.id === 'composeForm') { ev.preventDefault(); submitCompose(); return; }
+      if (form.id === 'assignForm') { ev.preventDefault(); submitAssign(); return; }
       if (form.id === 'meForm') { ev.preventDefault(); saveMe(); return; }
       if (form.id === 'notifyForm') { ev.preventDefault(); saveNotify(); return; }
       if (form.id === 'adminAddForm') { ev.preventDefault(); addMember(); return; }
@@ -2627,6 +3789,14 @@
       var t = ev.target;
       if (!t || !t.id) return;
       if (t.id === 'msgInput') { state.msgDraft = t.value; autoGrow(t); }
+      else if (t.id === 'groupInput') { state.group.draft = t.value; autoGrow(t); }
+      else if (t.id === 'assignTitle' || t.id === 'assignContent' || t.id === 'assignDue') {
+        if (state.assign) {
+          if (t.id === 'assignTitle') state.assign.title = t.value;
+          if (t.id === 'assignContent') state.assign.content = t.value;
+          if (t.id === 'assignDue') state.assign.dueDate = t.value;
+        }
+      }
       else if (t.id === 'composeTitle' || t.id === 'composeBody' || t.id === 'composeDue') {
         if (state.compose) {
           if (t.id === 'composeTitle') state.compose.title = t.value;
@@ -2641,12 +3811,17 @@
       if (t && t.id === 'msgInput' && ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
         ev.preventDefault();
         sendMessage();
+      } else if (t && t.id === 'groupInput' && ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
+        ev.preventDefault();
+        sendGroupMessage();
       }
     });
 
     document.addEventListener('change', function (ev) {
       if (ev.target && ev.target.id === 'fileInput') {
-        addFiles(ev.target.files);
+        if (state.fileTarget === 'resume') handleResumeFiles(ev.target.files);
+        else addFiles(ev.target.files);
+        ev.target.value = '';
       }
     });
 
@@ -2667,16 +3842,34 @@
 
     document.addEventListener('visibilitychange', function () {
       if (!document.hidden) {
-        if (state.loggedIn) syncNow({ silent: true, badge: false });
+        if (state.loggedIn) {
+          if (state.overlayMode === 'task' && state.openTaskId) pollTaskDetail();
+          else if (state.view === 'group' && !state.overlayMode && state.group.loaded) pollGroup();
+          else syncNow({ silent: true, badge: false });
+        }
         if (state.swReg) checkSWUpdate(state.swReg);
       }
+      if (state.loggedIn) reschedulePoll();
     });
-    // 창이 다시 활성화되거나(포커스) 인터넷이 돌아오면 바로 동기화한다(2초 내 중복은 건너뛸)
+    // 창이 다시 활성화되거나(포커스) 인터넷이 돌아오면 바로 동기화한다(2초 내 중복은 건너뛴다)
     window.addEventListener('focus', function () {
-      if (state.loggedIn && !document.hidden && Date.now() - (state.lastSyncAt || 0) > 2000) syncNow({ silent: true, badge: false });
+      reschedulePoll();
+      if (state.loggedIn && !document.hidden && Date.now() - (state.lastSyncAt || 0) > 2000) {
+        if (state.overlayMode === 'task' && state.openTaskId) pollTaskDetail();
+        else if (state.view === 'group' && !state.overlayMode && state.group.loaded) pollGroup();
+        else syncNow({ silent: true, badge: false });
+      }
     });
+    window.addEventListener('blur', function () { reschedulePoll(); });
     window.addEventListener('online', function () {
-      if (state.loggedIn) { state.dataVersion = ''; syncNow({ silent: true, badge: false }); }
+      if (state.loggedIn) {
+        state.dataVersion = '';
+        syncNow({ silent: true, badge: false });
+        // 오프라인으로 멈춘 업로드 큐 재개
+        if (state.uploadQueue && state.uploadQueue.some(function (j) { return j.status === 'queued'; })) runNextUploadJob();
+        syncPendingUploads();
+      }
+      reschedulePoll();
     });
 
     window.addEventListener('hashchange', function () {
@@ -2700,7 +3893,7 @@
 
     // 업로드 중에 탭을 닫거나 페이지를 떠나지 않게 경고한다
     window.addEventListener('beforeunload', function (ev) {
-      if (state.upload && state.upload.active) {
+      if (hasActiveUploads()) {
         ev.preventDefault();
         ev.returnValue = '';
         return '';
@@ -2711,6 +3904,9 @@
       navigator.serviceWorker.addEventListener('message', function (ev) {
         if (ev.data && ev.data.type === 'openTask' && state.loggedIn) {
           if (ev.data.taskId) openTask(ev.data.taskId);
+        } else if (ev.data && ev.data.type === 'openGroup' && state.loggedIn) {
+          switchTab('group');
+          if (state.group.loaded) loadGroup();
         }
       });
     }
@@ -2733,7 +3929,7 @@
 
   function onSWControllerChange() {
     if (!state.swHadController) { state.swHadController = true; return; }   // 첫 설치: 지금 페이지가 이미 새 파일로 동작 중
-    if (state.upload && state.upload.active) { state.swPendingReload = true; return; }   // 업로드 중엔 나중에
+    if (hasActiveUploads()) { state.swPendingReload = true; return; }   // 업로드 중엔 나중에
     var now = Date.now(), last = 0;
     try { last = Number(sessionStorage.getItem(SW_RELOAD_KEY) || 0); } catch (e) { last = 0; }
     if (last && now - last < 30000) return;   // 30초 안 연속 전환 → 무한 새로고침 방지
@@ -2769,6 +3965,7 @@
       return;
     }
     if (parsed.task) state.pendingTaskFromUrl = parsed.task;
+    if (parsed.group) state.pendingGroupFromUrl = true;
     var saved = localStorage.getItem(LS_TOKEN);
     if (saved) {
       var cached = readCache(saved);

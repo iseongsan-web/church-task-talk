@@ -30,7 +30,7 @@ import run_tests as T  # noqa: E402
 
 API_URL = 'http://127.0.0.1:8766/api/exec'
 BASE = 'http://127.0.0.1:8766/'
-LABEL = '화~토 09:30~18:00 · 주일 08:00~20:00 (월요일 휴무)'
+LABEL = '화~토 09:30~17:30 · 주일 08:00~20:00 (월요일 휴무)'
 
 
 class QuietHandler(SimpleHTTPRequestHandler):
@@ -102,8 +102,8 @@ def main():
         pa.wait_for_selector('.wh-block', timeout=30000)
         txt = pa.inner_text('.wh-block')
         check('일반 교역자 비업무 시간: 「지금은 업무 시간이 아니에요」 안내', '지금은 업무 시간이 아니에요' in txt, txt)
-        check('안내 화면: 운영 시간(화~토 09:30~18:00 · 주일 08:00~20:00 · 월 휴무) 표시',
-              '화~토 09:30~18:00' in txt and '주일 08:00~20:00' in txt and '월요일 휴무' in txt, txt)
+        check('안내 화면: 운영 시간(화~토 09:30~17:30 · 주일 08:00~20:00 · 월 휴무) 표시',
+              '화~토 09:30~17:30' in txt and '주일 08:00~20:00' in txt and '월요일 휴무' in txt, txt)
         check('안내 화면: 다음 업무 시작 안내(내일(수요일) 09:30)', '다음 업무 시작' in txt and '내일(수요일) 09:30' in txt, txt)
         check('안내 화면: 업무 목록·탭바·＋ 버튼 숨김',
               pa.locator('.task-item').count() == 0 and not pa.is_visible('#tabBar') and not pa.is_visible('#fab'),

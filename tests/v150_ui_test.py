@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""v1.5.0 UI 검증 — 자동 업데이트(SW network-first·버전 표시)·빠른 지시 보내기·경량 sync·계정 전환 가드·PC/모바일 초대 UI.
+"""v1.6.0 UI 검증 — 자동 업데이트(SW network-first·버전 표시)·빠른 지시 보내기·경량 sync·계정 전환 가드·PC/모바일 초대 UI.
 
- · index.html 자산 ?v=1.5.0 · sw.js v6 network-first/skipWaiting/clients.claim · register(updateViaCache:'none')
+ · index.html 자산 ?v=1.6.0 · sw.js v6 network-first/skipWaiting/clients.claim · register(updateViaCache:'none')
  · 새 워커 controllerchange → 한 번 자동 새로고침(30초 가드) · 화면 복귀 시 reg.update()
- · 버전 표시(상단 v1.5.0 · 설정 「앱 v1.5.0 · 서버 v1.5.0」 · 새 업무 화면 · 관리자 시스템 정보)
+ · 버전 표시(상단 v1.6.0 · 설정 「앱 v1.6.0 · 서버 v1.6.0」 · 새 업무 화면 · 관리자 시스템 정보)
  · 빠른 지시 보내기: 버튼 즉시 「지시 보내는 중…」·중복 클릭 1회만·응답 detail 로 대화방 바로 열기(task.get 0회)·목록 즉시 반영
  · 지시 실패 시 작성 화면 유지·다시 보내기 · 소용량 첨부 task.get 없이 대화방 표시
  · 경량 sync: 폴링이 since 를 보내고, 다른 사람의 변경은 자동 반영 · 새로고침 버튼(전체 sync) · 화면 복귀 즉시 sync
@@ -122,10 +122,10 @@ def main():
     html_text = (ROOT / 'index.html').read_text(encoding='utf-8')
     sw_text = (ROOT / 'sw.js').read_text(encoding='utf-8')
     app_text = (ROOT / 'app.js').read_text(encoding='utf-8')
-    check('index.html: app.js?v=1.5.0 · styles.css?v=1.5.0 · manifest.json?v=1.5.0', 'app.js?v=1.5.0' in html_text and 'styles.css?v=1.5.0' in html_text and 'manifest.json?v=1.5.0' in html_text)
-    check('index.html: 로그인 화면에 앱 v1.5.0 표시', 'class="app-ver">앱 v1.5.0<' in html_text)
-    check('sw.js: CACHE_NAME v6 + ?v=1.5.0 셸 + skipWaiting/clients.claim/old cache delete',
-          "CACHE_NAME = 'church-task-talk-v6'" in sw_text and './app.js?v=1.5.0' in sw_text and 'self.skipWaiting()' in sw_text
+    check('index.html: app.js?v=1.6.0 · styles.css?v=1.6.0 · manifest.json?v=1.6.0', 'app.js?v=1.6.0' in html_text and 'styles.css?v=1.6.0' in html_text and 'manifest.json?v=1.6.0' in html_text)
+    check('index.html: 로그인 화면에 앱 v1.6.0 표시', 'class="app-ver">앱 v1.6.0<' in html_text)
+    check('sw.js: CACHE_NAME v6 + ?v=1.6.0 셸 + skipWaiting/clients.claim/old cache delete',
+          "CACHE_NAME = 'church-task-talk-v7'" in sw_text and './app.js?v=1.6.0' in sw_text and 'self.skipWaiting()' in sw_text
           and 'self.clients.claim()' in sw_text and 'caches.delete' in sw_text)
     core_i = sw_text.index('if (req.mode === \'navigate\' || isCoreAsset(url))')
     net_i = sw_text.index("fetch(req, { cache: 'no-cache' })", core_i)
@@ -190,15 +190,15 @@ def main():
         check('SW 등록: ./sw.js + updateViaCache none', bool(reg_calls) and reg_calls[0]['url'] == './sw.js' and (reg_calls[0].get('opts') or {}).get('updateViaCache') == 'none', reg_calls)
         sw_ready = page.evaluate("navigator.serviceWorker.ready.then(function(reg){ return !!reg.active; }).catch(function(){ return false; })")
         check('SW 활성화됨', sw_ready is True, sw_ready)
-        cache_ok = page.evaluate("caches.open('church-task-talk-v6').then(function(c){ return c.keys().then(function(keys){ return keys.map(function(r){ return r.url; }); }); }).catch(function(){ return []; })")
-        check('SW 캐시 v6 에 index.html·app.js?v=1.5.0 저장', any('index.html' in u for u in cache_ok) and any('app.js?v=1.5.0' in u for u in cache_ok), cache_ok)
+        cache_ok = page.evaluate("caches.open('church-task-talk-v7').then(function(c){ return c.keys().then(function(keys){ return keys.map(function(r){ return r.url; }); }); }).catch(function(){ return []; })")
+        check('SW 캐시 v6 에 index.html·app.js?v=1.6.0 저장', any('index.html' in u for u in cache_ok) and any('app.js?v=1.6.0' in u for u in cache_ok), cache_ok)
 
         ver_top = page.inner_text('#topbarVer')
-        check('상단 버전 표시 v1.5.0', ver_top.strip() == 'v1.5.0', ver_top)
+        check('상단 버전 표시 v1.6.0', ver_top.strip() == 'v1.6.0', ver_top)
         page.locator('.topbar-me').click()
         page.wait_for_selector('#meForm')
         settings_text = page.inner_text('#main')
-        check('설정 하단: 「앱 v1.5.0 · 서버 v1.5.0」', '앱 v1.5.0 · 서버 v1.5.0' in settings_text, settings_text[-120:])
+        check('설정 하단: 「앱 v1.6.0 · 서버 v1.6.0」', '앱 v1.6.0 · 서버 v1.6.0' in settings_text, settings_text[-120:])
         page.locator('[data-action="switch-tab"][data-view="tasks"]').click()
         page.wait_for_selector('.task-item')
 
@@ -207,9 +207,9 @@ def main():
         page.locator('#fab').click()
         page.wait_for_selector('#composeForm')
         compose_text = page.inner_text('#composeForm')
-        check('새 업무 화면: 첨부 점선 영역이 「지시 내용」 바로 아래 · 「최대 1GB · 100개」 · 앱 v1.5.0',
+        check('새 업무 화면: 첨부 점선 영역이 「지시 내용」 바로 아래 · 「최대 1GB · 100개」 · 앱 v1.6.0',
               page.evaluate("(() => { const b = document.getElementById('composeBody'); const d = document.getElementById('composeDropzone'); return !!(b && d && b.compareDocumentPosition(d) & Node.DOCUMENT_POSITION_FOLLOWING) && d.closest('.attach-field'); })()")
-              and '최대 1GB' in compose_text and '100개' in compose_text and '앱 v1.5.0' in compose_text, compose_text[:200])
+              and '최대 1GB' in compose_text and '100개' in compose_text and '앱 v1.6.0' in compose_text, compose_text[:200])
         page.fill('#composeTitle', '빠른 지시 시험')
         page.fill('#composeBody', '버튼 누르면 바로 지시됩니다.')
         page.locator('[data-action="toggle-target"]', has_text='김은혜').click()
@@ -250,7 +250,7 @@ def main():
         page.fill('#composeBody', '파일 하나와 함께')
         page.locator('[data-action="toggle-target"]', has_text='김은혜').click()
         tmpf = pathlib.Path('/tmp/v150_안내_파일.txt')
-        tmpf.write_text('v1.5.0 첨부 시험 내용', encoding='utf-8')
+        tmpf.write_text('v1.6.0 첨부 시험 내용', encoding='utf-8')
         page.set_input_files('#fileInput', str(tmpf))
         page.wait_for_selector('#composeForm .file-chip')
         page.locator('#composeSubmit').click()
@@ -481,7 +481,7 @@ def main():
     failed = [c for c in CHECKS if not c['ok']]
     out = {'total': len(CHECKS), 'passed': passed, 'failed': len(failed), 'checks': CHECKS}
     (ROOT / 'tests' / 'v150_ui_report.json').write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding='utf-8')
-    print(f"\n=== v1.5.0 UI 결과: {passed}/{len(CHECKS)} 통과, 실패 {len(failed)} ===")
+    print(f"\n=== v1.6.0 UI 결과: {passed}/{len(CHECKS)} 통과, 실패 {len(failed)} ===")
     return 0 if not failed else 1
 
 

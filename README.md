@@ -25,14 +25,20 @@
 | **재알림** | 미확인 대상자에게 한 명씩 또는 모두에게 다시 알림(`task.nudge`) |
 | **파일 저장·NAS 백업 연계** | 첨부파일을 교회 공유드라이브 「인천성산교회 행정 파일 공용」 아래 `업무지시_자료/YYYY/MM/YYYY-MM-DD_<업무ID>_<제목>/파일명` 으로 저장. **모든 첨부는 예외 없이 `업무지시_자료` 공유드라이브에 저장** |
 | **이중 파일 업로드 (v1.4.0)** | 한 번에 최대 **100개**, 파일당 최대 **1GB**. **10MB 이하**는 기존처럼 Apps Script 경유(`upload.simple`, 파일마다 요청 1개로 순차 전송 → 50MB 요청 한도 회피), **10MB 초과~1GB**는 Apps Script가 만든 **Google Drive API v3 Resumable Upload 세션 URL**에 브라우저가 **8MB 청크**를 공유드라이브로 **직접 PUT**(일시 오류 최대 3회 재시도) 후 `upload.complete` 가 폴더·세션 일치를 검증하고 첨부로 연결합니다. 파일 목록 스크롤·총 N개/용량 요약·전체 비우기, 진행률(`파일 3/12 · 42% · 공유드라이브 직접 업로드 중`), `beforeunload` 경고 |
-| **자동 업데이트·버전 표시 (v1.5.0)** | Service Worker `church-task-talk-v6` — 앱 핵심 파일(HTML·JS·CSS·manifest)은 **network-first**(오프라인일 때만 캐시)라 배포 즉시 최신 화면을 받습니다. `register('./sw.js', {updateViaCache:'none'})`, 페이지 진입·화면 복귀(`visibilitychange`)마다 `reg.update()`, 새 워커 활성화(`controllerchange`) 시 **한 번 자동 새로고침**(30초 가드·업로드 중 보류). 자산 URL `?v=1.5.0`, 상단·설정·새 업무 화면·관리자 시스템 정보에 `v1.5.0` 표시 |
+| **단체창 (v1.6.0)** | 첫 번째 탭 「단체」. `taskId='group'` 예약 값으로 `메시지`·`첨부파일`·`읽음` 시트를 그대로 재사용합니다(업무 행 없음, 첨부는 `업무지시_자료/단체창/월/`). 활성 교역자·직원 모두 글쓰기 가능, 안 읽음 배지, `group.poll` 증분 폴링, 메시지마다 **「업무로 배정」** 버튼(관리자·교역자만) |
+| **업무로 배정 (v1.6.0)** | 단체창 메시지에서 바텀 시트로 제목(본문 앞 40자 자동)·지시 내용·대상자(직군 묶음)·분류(대상자 직군 자동)·마감일을 정해 **파생 업무**(`업무.originMessageId` = 원본 메시지)를 만듭니다. 원본 메시지 아래 **진행 배지**(대상자별 상태·모두 완료·「대화방 열기」)는 읽을 때마다 서버가 살아있는 상태로 집계하며, 열람 권한(`canOpen`: 관리자·작성자·대상자)도 서버가 정합니다. 파생 업무 대화방에는 「단체창에서 배정」 표시와 「단체창 원본 보기」 링크가 있습니다. 보관·삭제된 파생 업무는 배지에서 빠집니다 |
+| **교역자 이상 작성·배정 (v1.6.0)** | `isLeader_ = isAdmin || group==='pastor'`. `task.create`·`task.assign` 은 교역자 이상만(사무·관리직원은 FORBIDDEN), 사무·관리직원도 단체창 글쓰기(`group.post`)·대상 업무 댓글(`task.comment`)·본인 상태 변경(`task.status`)은 할 수 있습니다(＋ 버튼은 교역자 이상에게만) |
+| **유동 근무 (v1.6.0)** | 업무 시간 **화~토 09:30~17:30 · 주일 08:00~20:00 (월 휴무)**. 관리직원은 기본 **유동**(`설정.facilityFlexHours='Y'` — 업무 시간과 무관하게 언제든 사용, 알림도 즉시), 교역자·사무직원은 공통 시간. 직원 정보 수정에서 개인별 `교역자.flexHours`(`''` 자동 / `'Y'` 유동 / `'N'` 공통)로 따로 정할 수 있고, 유동 근무자는 설정 화면에 「유동 근무시간」 배지가 붙습니다 |
+| **속도·동시성 (v1.6.0)** | 캐시 최우선 렌더링 + **낙관적 UI**(`메시지.clientMsgId` 멱등: 임시 말풍선 → 서버 ID 교체, 실패 시 빨간 말풍선 + 「다시 보내기」/아웃박스). 폴링은 `document.hasFocus()` 기준 **포커스 4초 / 비포커스 8초 / 숨김 60초**. 읽기 API(`group.poll`·`task.poll`·`upload.list`·`upload.resume`·`sync`)는 `LockService` 없이 동작(`task.poll` 은 쓰기 0 — 열람 확인 처리 없음), `CacheService` 90KB 청크 스냅샷 캐시(`cachePutBig_`/`cacheGetBig_`), 웹 푸시 발송은 락 **밖**으로 옮기고 상태 기록만 짧게 다시 잠급니다 |
+| **백그라운드 업로드 큐 (v1.6.0)** | 대화방·단체창에서는 전송 버튼을 누르면 메시지가 먼저 나가고 파일은 큐로 올라갑니다 — 업로드 중에도 계속 채팅·다른 메시지 전송 가능, 상단 전역 배지 `📎 업로드 N건 · P%`, 실패한 파일만 「남은 파일 다시 시도」. 50MB 이하 파일은 IndexedDB(`wt_uploads_v1`)에 Blob 을 저장해 새로고침 후 자동 복원, 큰 파일은 `upload.list`/`upload.resume` 으로 재선택 안내 배너. 7일 지난 pending 세션은 자동 `expired` 정리(정원 누수 방지) |
+| **자동 업데이트·버전 표시 (v1.5.0)** | Service Worker `church-task-talk-v7`(v1.6.0) — 앱 핵심 파일(HTML·JS·CSS·manifest)은 **network-first**(오프라인일 때만 캐시)라 배포 즉시 최신 화면을 받습니다. `register('./sw.js', {updateViaCache:'none'})`, 페이지 진입·화면 복귀(`visibilitychange`)마다 `reg.update()`, 새 워커 활성화(`controllerchange`) 시 **한 번 자동 새로고침**(30초 가드·업로드 중 보류). 자산 URL `?v=1.6.0`, 상단·설정·새 업무 화면·관리자 시스템 정보에 `v1.6.0` 표시. v1.6.0 알림(`view:'group'`) 클릭은 단체창 탭(`?group=1`·`openGroup`)으로 엽니다 |
 | **빠른 지시 보내기 (v1.5.0)** | `task.create` 가 시트별 **한 번의 setValues**(대상자·메시지·알림 배치)로 쓰고, 응답에 목록 요약(`task`)과 대화방 상세(`detail`)를 함께 돌려줍니다 → 프런트가 `task.get`·전체 `sync` 재호출 없이 대화방을 바로 열고 목록에 끼워 넣습니다. 버튼 즉시 「지시 보내는 중…」·비활성(중복 클릭 1회), 실패 시 작성 화면 유지 |
 | **경량 동기화 (v1.5.0)** | `CacheService`+ScriptProperties `WT_DATA_VERSION` — 모든 쓰기 성공 시 버전을 올리고, `sync` 에 `since=<버전>` 을 보내면 바뀐 게 없을 때 시트를 읽지 않고 `{unchanged:true, dataVersion}` 만 즉시 돌려줍니다. 앱이 화면에 보이면 **8초**마다 폴링(숨김 상태 60초), 창 포커스·인터넷 복귀·화면 복귀 시 즉시 동기화, 상단 **↻ 새로고침** 버튼 |
 | **계정 전환 가드 (v1.5.0)** | 이미 다른 계정으로 로그인된 기기에서 `#token=` 초대 링크를 열면 **「지금 [김은혜] 계정으로 로그인되어 있습니다. [박준호] 계정으로 전환할까요?」** 확인 창을 띄우고, 취소하면 기존 세션 유지(잘못된 링크도 로그아웃하지 않음) |
 | **PC·모바일 초대 보내기 (v1.5.0)** | 교역자·직원 관리에서 **💬 카톡용 문구 복사**(이름·직분+링크+앱 주소+순수 초대 코드), **🔗 초대 링크 복사**, **# 초대 코드 복사**, **📤 공유하기**(Web Share), **보기·직접 복사** 창. 클립보드 API → textarea+execCommand 폴백 → 둘 다 막히면 수동 복사 창. 다른 사람 초대는 `<a href>` 링크를 쓰지 않습니다 |
 | **웹 푸시(PWA)** | Service Worker + `PushManager` 구독, Apps Script가 **VAPID(ES256) 서명 + RFC 8291 aes128gcm 암호화**를 직접 계산해 발송 |
 | **방해금지 시간** | 교역자별 야간 억제(기본 22:00~07:00) + 예배 시간 억제(주일 낮·저녁, 수요, 금요 — 관리자가 편집). 억제 중 알림은 대기했다가 시간이 끝나면 5분 주기 트리거가 모아서 발송 |
-| **업무 시간 제한** | `Asia/Seoul` 기준 **화~토 09:30~18:00 · 주일 08:00~20:00 · 월요일 휴무**. 일반 교역자·직원(non-admin — 직군과 무관하게 교역자·사무직원·관리직원 모두)은 업무 시간에만 업무·알림을 보고(시간 밖에는 「지금은 업무 시간이 아니에요」 안내 화면 + 다음 시작 시각), 비업무 시간에 쌓인 알림은 5분 트리거가 업무 시간이 열리면 발송합니다. **관리자(isAdmin)는 업무 시간과 무관하게** 항상 작성·열람 가능(시간 밖에는 상단 안내 배지) |
+| **업무 시간 제한** | `Asia/Seoul` 기준 **화~토 09:30~17:30 · 주일 08:00~20:00 · 월요일 휴무**. 관리자·**유동 근무자**(관리직원 기본, 또는 개인 `flexHours='Y'`)·직군이 아닌 일반 교역자·직원은 업무 시간에만 업무·알림을 보고(시간 밖에는 「지금은 업무 시간이 아니에요」 안내 화면 + 다음 시작 시각), 비업무 시간에 쌓인 알림은 5분 트리거가 업무 시간이 열리면 발송합니다. **관리자(isAdmin)는 업무 시간과 무관하게** 항상 작성·열람 가능(시간 밖에는 상단 안내 배지) |
 | **복수 관리자** | `isAdmin` 교역자는 여러 명일 수 있습니다(관리자 추가·해제, 활성 관리자 최소 1명 보장). 관리자 전원이 전체 업무 작성·열람·상태 변경·관리 기능을 같게 가집니다. |
 | **알림함** | 앱 안 알림 목록(읽음 처리), 앱을 열고 있을 때도 새 알림을 로컬 알림으로 표시(웹 푸시 미지원 브라우저의 대체) |
 | **관리자** | 교역자·직원 추가(이름·직군·직분·관리자 권한)·초대 링크 복사·카톡용 문구·링크 재발급·정보(이름/직군/직분) 수정·비활성화·완전 삭제, 예배 시간 억제 구간 편집, 자료 폴더 이름 변경, VAPID/릴레이 상태 보기 |
@@ -55,7 +61,7 @@
 2. 기본 `Code.gs` 를 지우고 이 저장소의 **`gas-backend/Code.gs` 전체**를 붙여넣고 저장
 3. ⚙ 프로젝트 설정 → **`appsscript.json` 매니페스트 파일 표시** 켜고 `gas-backend/appsscript.json` 내용으로 교체
 4. 함수 목록에서 **`firstSetup`** 실행 → 권한 승인
-   - 새 스프레드시트 「교회 업무지시 DB」 생성(시트 9종), VAPID 키 생성, 공유드라이브 「인천성산교회 행정 파일 공용」 아래 `업무지시_자료` 폴더 연결, 관리자 계정 1명 생성
+   - 새 스프레드시트 「교회 업무지시 DB」 생성(시트 10종), VAPID 키 생성, 공유드라이브 「인천성산교회 행정 파일 공용」 아래 `업무지시_자료` 폴더 연결, 관리자 계정 1명 생성
    - 실행 로그에 초기 설정 정보(`showSetupInfo()` 결과)와 **관리자 초대 링크**가 출력됩니다
 5. 함수 목록에서 **`installTriggers`** 실행 → 5분마다 `flushNotificationQueue`(방해금지 후 대기 알림 발송) 트리거 등록
 6. **배포 → 새 배포 → 웹 앱**
@@ -114,7 +120,7 @@
   - 앱에서 **업무를 삭제**하면 드라이브 파일이 휴지통으로 이동하므로 NAS 백업본이 휴지통 이동 전 상태를 지켜 줍니다(미러가 아니라 `복사` 모드 권장).
 - 앱에서의 파일 다운로드는 교역자 토큰으로 인증된 API(`file.get`)를 거치므로 교역자가 Google Workspace 계정이 없어도 받을 수 있습니다. 파일 1개 최대 **10MB**, 한 메시지에 **100개**까지.
   - **10MB 초과 파일**은 앱이 base64로 내려받지 않고(Apps Script 응답 한도) 「Google 드라이브에서 열기」 링크(`drive.google.com/file/d/<파일ID>/view`)로 엽니다. 이 파일을 열려면 교회 공유드라이브 접근 권한이 있는 Google 계정으로 로그인해야 할 수 있습니다.
-- **이중 업로드 저장 위치**: 두 경로 모두 같은 업무 폴더(`업무지시_자료/연도/월/날짜_업무ID_제목/`)에 저장됩니다.
+- **이중 업로드 저장 위치**: 두 경로 모두 같은 업무 폴더(`업무지시_자료/연도/월/날짜_업무ID_제목/`)에 저장됩니다. 단체창 첨부는 `업무지시_자료/단체창/월/` 에 모입니다.
   - 소용량(≤10MB): 브라우저 → Apps Script `upload.simple` → `DriveApp` 폴더 생성·파일 저장
   - 대용량(10MB 초과~1GB): Apps Script `upload.session` 이 `ScriptApp.getOAuthToken()`(서버에서만 사용, 브라우저에 절대 미전달)으로 Drive API v3 Resumable 세션을 만들고(`Origin: https://iseongsan-web.github.io` 로 CORS 응답 헤더 활성화, 메타데이터에 `parents:[업무폴더]`, `appProperties:{wtupload:<세션ID>}`) **세션 URI만** 브라우저에 돌려줍니다. 브라우저는 `Content-Range: bytes start-end/total` 로 8MB(256KB 배수) 청크를 PUT → 308(Range)/200(파일 JSON) → `upload.complete` 가 Drive API로 ① 파일이 정말 그 업무 폴더(업무지시_자료 아래)에 있고 ② `appProperties.wtupload` 가 이 세션이며 ③ 크기가 맞는지 확인한 뒤 첨부(`첨부파일` 시트)로 연결합니다.
   - 세션 기록은 `업로드세션` 시트에 남고, 업무를 삭제하면 행과 함께 드라이브 파일도 휴지통으로 갑니다.
@@ -138,7 +144,7 @@ Apps Script V8 에는 WebCrypto·Node crypto 가 없지만, `Code.gs` 안에 **�
 ### 알림 흐름과 방해금지
 
 1. 새 업무·댓글·상태 변경·재알림이 생기면 대상자별로 `알림` 시트에 기록합니다.
-2. 각 교역자의 **방해금지(야간) / 예배 시간 억제** 설정과 **업무 시간**(화~토 09:30~18:00 · 주일 08:00~20:00 · 월 휴무)을 계산해, 지금이 억제·비업무 시간이면 `status=pending`, `deliverAfter=둘 중 더 늦은 시각`으로 대기시킵니다. 아니면 즉시 발송합니다. (관리자 대상 알림은 업무 시간 제한을 받지 않습니다.)
+2. 각 교역자의 **방해금지(야간) / 예배 시간 억제** 설정과 **업무 시간**(화~토 09:30~17:30 · 주일 08:00~20:00 · 월 휴무)을 계산해, 지금이 억제·비업무 시간이면 `status=pending`, `deliverAfter=둘 중 더 늦은 시각`으로 대기시킵니다. 아니면 즉시 발송합니다. (관리자·유동 근무자 대상 알림은 업무 시간 제한을 받지 않습니다.)
 3. **5분마다 도는 트리거**(`flushNotificationQueue`)가 시간이 지난 대기 알림을 보냅니다. 비업무 시간에는 일반 교역자 대상 알림을 보내지 않고 큐에 남겨 두었다가, 업무 시간이 열린 뒤 첫 트리거에서 발송합니다. 억제 구간이 바뀌거나 꺼지면 다음 트리거에서 바로 내보냅니다.
 4. 교역자의 기기 구독이 없으면 `inapp`(앱 알림함에만 표시)으로 기록하고, 앱을 열고 있을 때의 폴링으로도 새 알림을 로컬 알림으로 띄웁니다.
 
@@ -154,20 +160,20 @@ Apps Script V8 에는 WebCrypto·Node crypto 가 없지만, `Code.gs` 안에 **�
 
 | 시트 | 열 |
 | --- | --- |
-| `교역자` | id, token, name, role, isAdmin, active, createdAt, lastAccessAt, notifyJson, group(pastor·office·facility — 빈 값은 교역자) |
-| `업무` | id, title, content, createdBy, createdAt, updatedAt, dueDate, archived, archivedAt, category(pastor·office·facility·common — 빈 값은 공통) |
+| `교역자` | id, token, name, role, isAdmin, active, createdAt, lastAccessAt, notifyJson, group(pastor·office·facility — 빈 값은 교역자), flexHours(빈 값 자동 · Y 유동 · N 공통 — v1.6.0) |
+| `업무` | id, title, content, createdBy, createdAt, updatedAt, dueDate, archived, archivedAt, category(pastor·office·facility·common — 빈 값은 공통), originMessageId(파생 업무의 원본 단체창 메시지 — v1.6.0) |
 | `대상자` | id, taskId, memberId, status, assignedAt, readAt, startedAt, doneAt |
-| `메시지` | id, taskId, seq, senderId, kind(instruction·comment·system), body, createdAt |
+| `메시지` | id, taskId, seq, senderId, kind(instruction·comment·system), body, createdAt, clientMsgId(중복 전송 방지 멱등 키 — v1.6.0. `taskId='group'` 이면 단체창) |
 | `첨부파일` | id, taskId, messageId, name, mime, size, driveId, drivePath, uploaderId, createdAt |
 | `읽음` | taskId, memberId, lastReadSeq, updatedAt |
-| `설정` | key, value (`appName`, `driveFolderName`, `sharedDriveName`, `defaultNotify`, `worshipWindows`) |
-| `알림` | id, memberId, type(task·comment·status·nudge·test), taskId, title, body, createdAt, deliverAfter, status(pending·sent·failed·inapp·muted·skipped), channel(webpush·relay·inapp), sentAt, readAt, error, actorId |
+| `설정` | key, value (`appName`, `driveFolderName`, `sharedDriveName`, `defaultNotify`, `worshipWindows`, `facilityFlexHours` 기본 `Y`, `groupNotify` 기본 `Y` — v1.6.0) |
+| `알림` | id, memberId, type(task·comment·status·nudge·test·group), taskId, title, body, createdAt, deliverAfter, status(pending·sent·failed·inapp·muted·skipped), channel(webpush·relay·inapp), sentAt, readAt, error, actorId |
 | `푸시구독` | id, memberId, endpoint, p256dh, auth, ua, createdAt, updatedAt, active, failCount |
 | `업로드세션` | id, memberId, taskId, messageId, name, mime, size, folderId, drivePath, sessionUri, status(pending·done), fileId, createdAt, completedAt — 대용량 직접 업로드 세션(서버 전용, 브라우저에 반환하지 않는 값은 sessionUri뿐 아니라 모든 열이 비공개 스프레드시트에만 있음) |
 
 ## 8. API (모두 `POST …/exec`, 본문 JSON `{action, token, …}`)
 
-`ping` · `sync` · `task.create` · `task.get` · `task.comment` · `task.status` · `task.nudge` · `task.archive` · `task.delete` · `member.add` · `member.update` · `member.reissue` · `member.delete` · `me.update` · `push.subscribe` · `push.unsubscribe` · `push.test` · `settings.update` · `file.get` · `upload.simple` · `upload.session` · `upload.complete` · `notif.readAll`
+`ping` · `sync` · `task.create` · `task.get` · `task.poll` · `task.comment` · `task.status` · `task.nudge` · `task.archive` · `task.delete` · `task.assign` · `group.get` · `group.poll` · `group.post` · `group.read` · `member.add` · `member.update` · `member.reissue` · `member.delete` · `me.update` · `push.subscribe` · `push.unsubscribe` · `push.test` · `settings.update` · `file.get` · `upload.simple` · `upload.session` · `upload.complete` · `upload.list` · `upload.resume` · `upload.discard` · `notif.readAll`
 
 - **이중 업로드(v1.4.0)**: `task.create`·`task.comment` 는 `attachmentCount`(0~100)를 받아, 파일은 나중에 하나씩 올린다고 알려 줍니다(내용이 비어도 파일이 있으면 허용). `upload.simple` `{taskId, messageId, file:{name, mime, data}}`(10MB 이하, 1요청 1파일) · `upload.session` `{taskId, messageId, name, mime, size}`(10MB 초과~1GB → `{uploadId, uploadUrl, chunkSize, name, size}`) · `upload.complete` `{uploadId, fileId}`. 첨부는 그 메시지를 보낸 사람 또는 관리자만 그 메시지에 붙일 수 있고, 메시지당 100개까지입니다. `sync.settings` 에 `maxFileMB:1024`, `maxFiles:100`, `directThresholdMB:10`, `chunkSizeBytes:8388608` 이 포함됩니다. 10MB 초과 첨부 메타에는 `direct:true` 와 `driveUrl` 이 붙습니다.
 
@@ -177,22 +183,25 @@ Apps Script V8 에는 WebCrypto·Node crypto 가 없지만, `Code.gs` 안에 **�
 - 기존 시트에 새 열(`교역자.group`, `업무.category`)이 없으면 서버가 머리글만 자동으로 덧붙이며 기존 행·토큰은 바뀌지 않습니다.
 - 업무 시간 밖 일반 교역자·직원: `sync` 는 `{outsideWorkHours:true, workHoursLabel, nextOpenAt}` 안내 메타와 빈 목록(`tasks:[]`, `notifications:[]`, `members:[]`)을 돌려주고, `task.*`·`file.get` 은 `code: OUTSIDE_WORK_HOURS` (+ `info:{outsideWorkHours, workHoursLabel, nextOpenAt}`)로 막습니다. 관리자는 항상 통과하며 `outsideWorkHours` 는 지금 시각이 업무 시간 밖인지만 알려 줍니다(배지 표시용).
 - **v1.5.0 API**: `task.create` 응답 `{taskId, messageId, attachments, attachmentPending, category, categoryLabel, task(목록 요약), detail(task.get 과 같은 상세), dataVersion}`. `task.comment` 응답에도 `dataVersion`. `sync` 는 `dataVersion` 을 돌려주고 `since=<dataVersion>` 이면 `{unchanged:true, dataVersion, outsideWorkHours, workHoursLabel, nextOpenAt, serverTime, version}` 만 반환(시트를 읽지 않음). 비업무 시간 차단 응답의 `dataVersion` 은 `blocked:<버전>` 표식이라 업무 시간이 열린 첫 sync 는 항상 전체를 받습니다. `task.get` 은 실제 변화(`addedSystem`: 미확인→확인)가 있을 때만 데이터 버전을 올립니다. 다른 교역자의 `token` 은 관리자 `sync`·`member.add`·`member.reissue`(관리자 전용) 외에는 어떤 응답에도 포함되지 않습니다.
-- 쓰기 API는 `LockService` 로 직렬화합니다.
+- **v1.6.0 API**: `group.get {limit, aroundMessageId, markRead}` → `{channel:{id,title,lastSeq,readSeq,memberCount}, messages[{id,seq,senderId,senderName,kind,body,createdAt,clientMsgId,attachments,assignments:[{taskId,title,dueDate,archived,statusCounts,total,allDone,canOpen,createdBy,createdByName,targets:[{memberId,name,status}]}]}], me:{id,isAdmin,isLeader,canCreate,flexHours}, dataVersion, serverTime}`. `group.poll {afterSeq, sinceData}` → 변동 없으면 `{unchanged:true,lastSeq,readSeq,dataVersion,serverTime,outsideWorkHours,nextOpenAt}`(시트 읽기 0, 락 없음), 변동 있으면 `{unchanged:false, messages, lastSeq, readSeq, badgeUpdates:{msgId:[배지…]}, dataVersion, …}`. `group.post {body, attachments?, attachmentCount?, clientMsgId}` → `{messageId, seq, message, clientMsgId, dataVersion, duplicate?}` (`groupNotify='N'` 이면 알림 생략). `group.read {seq}` → `{readSeq}`(줄지 않음). `task.assign {messageId, title?, content?, targetIds, dueDate?, category?, clientMsgId}` → `task.create` 와 같은 모양 + `originMessageId`, `groupSystemSeq`. `task.poll {taskId, afterSeq?, sinceData}` → 변동 없으면 `{unchanged:true,lastSeq,archived,dataVersion}`, 변동 있으면 `task.get` 과 같은 상세 + `addedSystem:false`(쓰기 0). `upload.list` → `{uploads:[{uploadId,taskId,target,messageId,name,mime,size,createdAt}]}`(본인 것만, 세션 URI 없음). `upload.resume {uploadId}` → `{uploadId, uploadUrl, chunkSize, name, mime, size, taskId, messageId}`(본인 것만, 7일 지났거나 버려진 세션은 `SESSION_EXPIRED`/`BAD_REQUEST`). `upload.discard {uploadId}` → `{discarded:true}`. `clientMsgId` 는 `group.post`·`task.comment`·`task.create`·`task.assign` 모두에서 멱등(같은 발신자·같은 키 → 기존 결과 + `duplicate:true`). `sync` 응답에 `group` 요약(`{id,title,lastSeq,readSeq,unreadCount,lastMessage}`)과 `me.isLeader`·`me.canCreate`·`me.flexHours` 가 추가되고, 비업무 시간 차단 응답에는 `group:null` 이 들어갑니다. `settings.update`·`member.update` 는 `facilityFlexHours`/`groupNotify`/`flexHours` 를 받습니다. `알림` 행 type `group` 은 `view:'group'`, `url:…?group=1` 로 발송됩니다.
+- **읽기/쓰기 락 분리(v1.6.0)**: 쓰기 API만 `LockService` 로 직렬화합니다. `sync`·`file.get`·`ping`·`group.poll`·`task.poll`·`upload.list`·`upload.resume` 은 락을 잡지 않으며, `task.poll`·`group.poll` 은 시트에 쓰지 않습니다. `task.create`·`task.comment`·`task.assign`·`group.post` 의 웹 푸시 발송은 락을 놓은 뒤에 하고, 발송 상태(`sent`/`failed`/`pending`) 기록만 짧게 다시 잠급니다. 스냅샷 캐시는 `CacheService` 90KB 청크(`WT_SNAP_<dataVersion>_<시트>`)이고, 쓰기 요청 처리 중에는 스냅샷을 읽지 않고(`__dirtyExec`) 버전이 바뀌면 새 키가 됩니다. 7일 지난 `pending` 업로드 세션은 `upload.list`/`upload.session`/`upload.complete` 때 `expired` 로 정리됩니다.
 
 ## 9. 검증
 
 ```bash
 python3 tests/run_tests.py          # 백엔드 95개 확인 (QuickJS 모의 Google 환경)
-python3 tests/workhours_test.py     # 업무 시간 경계값·차단·알림 큐·방해금지 결합 83개 확인
-python3 tests/groups_test.py        # 직군(교역자·사무직원·관리직원)·업무 분류·기존 데이터 호환·직군별 업무 시간 43개 확인
+python3 tests/workhours_test.py     # 업무 시간 경계값(17:30)·차단·알림 큐·방해금지 결합 85개 확인
+python3 tests/groups_test.py        # 직군(교역자·사무직원·관리직원)·업무 분류·기존 데이터 호환·직군별 업무 시간·관리직원 유동 기본 47개 확인
 python3 tests/ui_test.py            # 모바일 390×844 Playwright UI 44개 확인
 python3 tests/workhours_ui_test.py  # 업무 시간 밖 안내 화면·관리자 배지 UI 17개 확인
 python3 tests/groups_ui_test.py     # 직군 필터·직군별 전체 선택·업무 분류·관리자 직군 수정 UI 37개 확인
 python3 tests/dragdrop_ui_test.py   # 업무지시 바로 아래 파일 첨부 드롭존·드래그 앤 드롭·누적/중복/삭제·최대 100개·모바일·데스크톱 UI 32개 확인
 python3 tests/upload_test.py        # 이중 업로드 백엔드 58개 확인(세션·Origin 헤더·폴더/세션/크기 검증·정원 100개·중복 이름·시트 자동 생성)
 python3 tests/upload_ui_test.py     # 이중 업로드 UI 30개 확인(100개 순차 전송·진행률·beforeunload·11MB 직접 2청크 PUT·청크 500 재시도·댓글 첨부·데스크톱)
-python3 tests/v150_test.py          # v1.5.0 백엔드 35개 확인(배치 쓰기·응답 task/detail·경량 sync·토큰 비노출)
+python3 tests/v150_test.py          # v1.5.0 백엔드 36개 확인(배치 쓰기·응답 task/detail·경량 sync·스냅샷 캐시·토큰 비노출)
 python3 tests/v150_ui_test.py       # v1.5.0 UI 52개 확인(SW network-first·자동 새로고침·버전 표시·빠른 지시·경량 sync·계정 전환 가드·PC/모바일 초대·수동 복사 창·데스크톱 1280)
+python3 tests/v160_test.py          # v1.6.0 백엔드 152개 확인(17:30 경계·유동 근무·권한·단체창·업무로 배정·배지·멱등·무락 폴링·스냅샷 캐시·업로드 복구·하위 호환)
+python3 tests/v160_ui_test.py       # v1.6.0 UI 78개 확인(5탭·단체창·낙관 말풍선·실패 재보내기·배정 시트·배지·task.poll/group.poll 4/8/60초·백그라운드 업로드·재시도·IndexedDB 복원·배너·17:30 안내·유동 근무·관리자 설정·데스크톱 1280)
 ```
 
 `ui_test.py` 는 같은 백엔드(`Code.gs`)를 QuickJS로 돌려 API 응답을 만들고, Playwright Chromium(390×844)으로 실제 화면을 조작해 검증합니다. 스크린샷은 `downloads/church-task-talk/` 에 저장됩니다.
@@ -204,4 +213,4 @@ python3 tests/v150_ui_test.py       # v1.5.0 UI 52개 확인(SW network-first·�
 - 선택된 파일 목록은 `max-height` 스크롤 영역에 **총 N개 · 용량** 요약과 **전체 비우기** 버튼과 함께 표시됩니다. 10MB를 넘는 파일은 칩에 **드라이브 직접** 배지가 붙고, 전송 시 브라우저가 공유드라이브로 직접 청크 업로드합니다.
 - 전송 중에는 진행 바와 `파일 3/12 · 42% · 공유드라이브 직접 업로드 중` 상태가 표시되고, 업로드 중 탭을 닫으려 하면 브라우저가 이탈 경고(`beforeunload`)를 띄웁니다. 중간에 실패하면 「남은 파일 다시 시도」 버튼으로 멈춘 파일부터 이어서 올립니다(이미 만들어진 업무·메시지에 그대로 붙음).
 - 업무 상세 대화방의 댓글 입력 영역(`.composer`)에도 파일을 끌어다 놓을 수 있습니다.
-- v1.5.0 부터 앱 핵심 파일은 **network-first** 라 새 배포가 바로 반영됩니다. 그래도 `index.html` 의 자산 쿼리(`?v=1.5.0`)와 `sw.js` 의 `CACHE_NAME`(`church-task-talk-v6`), `app.js` 의 `APP_VERSION`, `gas-backend/Code.gs` 의 `APP.VERSION` 은 함께 올립니다.
+- v1.5.0 부터 앱 핵심 파일은 **network-first** 라 새 배포가 바로 반영됩니다. 그래도 `index.html` 의 자산 쿼리(`?v=1.6.0`)와 `sw.js` 의 `CACHE_NAME`(`church-task-talk-v7`), `app.js` 의 `APP_VERSION`, `gas-backend/Code.gs` 의 `APP.VERSION` 은 함께 올립니다.

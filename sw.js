@@ -6,10 +6,10 @@
  *  · 오프라인일 때만 캐시로 대신합니다.
  *  · 새 워커는 즉시 활성화(skipWaiting + clients.claim)되고, 페이지는 controllerchange 에서 한 번 새로고침합니다.
  */
-const SW_VERSION = '1.5.0';
-const CACHE_NAME = 'church-task-talk-v6';
+const SW_VERSION = '1.6.0';
+const CACHE_NAME = 'church-task-talk-v7';
 const CORE_ASSETS = [
-  './', './index.html', './styles.css?v=1.5.0', './app.js?v=1.5.0', './manifest.json?v=1.5.0',
+  './', './index.html', './styles.css?v=1.6.0', './app.js?v=1.6.0', './manifest.json?v=1.6.0',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png'
 ];
 
@@ -93,7 +93,7 @@ self.addEventListener('push', (event) => {
     tag: data.tag || data.id || undefined,
     renotify: !!(data.tag || data.id),
     vibrate: [180, 80, 180],
-    data: { url: data.url || './', taskId: data.taskId || '' }
+    data: { url: data.url || './', taskId: data.taskId || '', view: data.view || '' }
   };
   event.waitUntil(self.registration.showNotification(title, options));
 });
@@ -106,7 +106,8 @@ self.addEventListener('notificationclick', (event) => {
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
       for (const client of list) {
         if (client.url.indexOf(self.registration.scope) === 0) {
-          client.postMessage({ type: 'openTask', taskId: data.taskId || '' });
+          if (data.view === 'group') client.postMessage({ type: 'openGroup' });
+          else client.postMessage({ type: 'openTask', taskId: data.taskId || '' });
           return client.focus();
         }
       }

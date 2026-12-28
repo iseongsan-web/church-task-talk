@@ -56,7 +56,7 @@ def main():
     admin = info['adminInviteUrl'].split('#token=')[1]
 
     ping = env.call_raw('ping')
-    check('ping: 버전 1.5.0', ping['ok'] and ping['data']['version'] == '1.5.0', ping.get('data'))
+    check('ping: 버전 1.6.0(v1.5.0 기능 위에 누적)', ping['ok'] and ping['data']['version'] == '1.6.0', ping.get('data'))
 
     a = env.ok('member.add', admin, name='김은혜', role='전도사')['member']
     b = env.ok('member.add', admin, name='박준호', role='목사')['member']
@@ -118,15 +118,20 @@ def main():
     check('sync 응답에 dataVersion 포함', bool(d1), d1)
     same = env.ok('sync', admin, since=d1)
     check('변경 없음 + since == dataVersion → unchanged 만', same.get('unchanged') is True and 'tasks' not in same
-          and same.get('dataVersion') == d1 and same.get('outsideWorkHours') is False and same.get('version') == '1.5.0', same)
+          and same.get('dataVersion') == d1 and same.get('outsideWorkHours') is False and same.get('version') == '1.6.0', same)
     env.ctx.eval('_tableCache = {}; _ssCache = null; __env.sheetOps = {}')
     same2 = env.ok('sync', admin, since=d1)
     ops_unch = json.loads(env.ctx.eval('JSON.stringify(__env.sheetOps)'))
-    check('unchanged sync 는 시트를 거의 읽지 않음(인증용 교역자 표만)', same2.get('unchanged') is True and ops_unch.get('getValues', 99) <= 1, ops_unch)
-    env.ctx.eval('_tableCache = {}; _ssCache = null; __env.sheetOps = {}')
-    env.ok('sync', admin)   # 비교: 전체 sync 는 여러 시트를 읽는다
+    check('unchanged sync 는 시트를 거의 읽지 않음(스냅샷 캐시·인증용 표 포함 1회 이하)', same2.get('unchanged') is True and ops_unch.get('getValues', 0) <= 1, ops_unch)
+    # v1.6.0: CacheService 스냅샷 캐시 — 캐시가 비어 있는(콜드) 상태의 전체 sync 는 시트를 읽고, 데워진 뒤에는 캐시로 처리한다
+    env.ctx.eval('_tableCache = {}; _ssCache = null; __env.sheetOps = {}; __env.cache = {}')
+    env.ok('sync', admin)   # 비교: 콜드 캐시 전체 sync 는 여러 시트를 읽는다
     ops_full = json.loads(env.ctx.eval('JSON.stringify(__env.sheetOps)'))
-    check('전체 sync 대비 unchanged 의 시트 읽기 수가 훨씬 적다', ops_unch.get('getValues', 0) < ops_full.get('getValues', 0) and ops_full.get('getValues', 0) >= 5, (ops_unch, ops_full))
+    check('전체 sync 대비 unchanged 의 시트 읽기 수가 훨씬 적다(콜드 캐시 기준)', ops_unch.get('getValues', 0) < ops_full.get('getValues', 0) and ops_full.get('getValues', 0) >= 5, (ops_unch, ops_full))
+    env.ctx.eval('_tableCache = {}; _ssCache = null; __env.sheetOps = {}')
+    env.ok('sync', admin)   # 웜 캐시(스냅샷) 전체 sync 는 시트를 거의 읽지 않는다
+    ops_warm = json.loads(env.ctx.eval('JSON.stringify(__env.sheetOps)'))
+    check('스냅샷 캐시 웜 상태의 전체 sync 는 시트 읽기 0', ops_warm.get('getValues', 0) == 0, ops_warm)
     same_a = env.ok('sync', ta, since=d1)
     check('일반 교역자도 since == dataVersion → unchanged', same_a.get('unchanged') is True and 'tasks' not in same_a, same_a)
 

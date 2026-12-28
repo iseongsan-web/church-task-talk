@@ -35,14 +35,14 @@ KST = timezone(timedelta(hours=9))
 
 
 def is_work_hours_kst(dt):
-    """업무 시간(Asia/Seoul): 월 휴무, 화~토 09:30~18:00, 주일 08:00~20:00."""
+    """업무 시간(Asia/Seoul): 월 휴무, 화~토 09:30~17:30, 주일 08:00~20:00."""
     dow = (dt.weekday() + 1) % 7  # JS getDay: 0=Sun
     mins = dt.hour * 60 + dt.minute
     if dow == 1:
         return False
     if dow == 0:
         return 480 <= mins < 1200
-    return 570 <= mins < 1080
+    return 570 <= mins < 1050
 
 
 def kst_now(env):
@@ -109,6 +109,15 @@ class PushService:
     def __init__(self):
         self.subs = {}  # endpoint -> dict(priv, pub, auth)
         self.requests = []
+        self.env = None
+    def _now_sec(self):
+        """VAPID exp 검증 기준 시각 — 모의 환경의 고정 시계(Date.now)를 따른다(실제 벽시계를 쓰면 날짜가 지나면 "시간폭탄")."""
+        if self.env is not None:
+            try:
+                return float(self.env.ctx.eval('Date.now()')) / 1000.0
+            except Exception:  # noqa
+                pass
+        return time.time()
 
     def make_subscription(self, name: str):
         priv = ec.generate_private_key(ec.SECP256R1())
@@ -154,7 +163,7 @@ class PushService:
             vapid_pub.verify(der, (jwt_parts[0] + '.' + jwt_parts[1]).encode(), ec.ECDSA(hashes.SHA256()))
             claims = json.loads(b64u_decode(jwt_parts[1]))
             assert claims['aud'] == '/'.join(url.split('/')[:3]), f"aud 불일치 {claims.get('aud')}"
-            assert claims['exp'] > time.time() - 5, 'exp 만료'
+            assert claims['exp'] > self._now_sec() - 5, 'exp 만료'
             assert claims.get('sub', '').startswith('mailto:'), 'sub 없음'
             body = bytes(params['payload'])
             salt, rs = body[:16], int.from_bytes(body[16:20], 'big')
@@ -260,6 +269,7 @@ class Env:
         self.push = PushService()
         self.drive = DriveMock()
         self.drive.env = self
+        self.push.env = self
         self.ctx.add_callable('__pyUuid', lambda: str(uuid.uuid4()))
         self.ctx.add_callable('__pyFetch', self._py_fetch)
         self.ctx.eval(MOCK)

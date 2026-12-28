@@ -12,3 +12,5 @@ node_modules/
 .DS_Store
 tests/v150_report.json
 tests/v150_ui_report.json
+tests/v160_report.json
+tests/v160_ui_report.json

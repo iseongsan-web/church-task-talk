@@ -20,7 +20,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'tests'))
 from run_tests import Env, check, CHECKS, set_kst  # noqa: E402
 
-LABEL = '화~토 09:30~18:00 · 주일 08:00~20:00 (월요일 휴무)'
+LABEL = '화~토 09:30~17:30 · 주일 08:00~20:00 (월요일 휴무)'
 
 
 def at(s):
@@ -164,21 +164,36 @@ def main():
     # 관리자(교역자)는 직군 무관 전체 조회·관리
     check('관리자: 모든 직군의 업무·멤버 조회', len(sa['tasks']) >= 7 and len(sa['members']) == 8, (len(sa['tasks']), len(sa['members'])))
 
-    # ---------- 8. 업무 시간 제한은 사무직원·관리직원에도 동일 ----------
+    # ---------- 8. 업무 시간 제한 — 사무직원은 공통, 관리직원(관리권사)은 기본 유동 근무(v1.6.0) ----------
     set_kst(env, at('2026-12-29T19:00:00+09:00'))  # 화 19:00 (비업무 시간)
     bo = env.ok('sync', o1['token'])
     check('비업무 시간 사무직원 sync: 안내 메타 + 빈 목록',
-          bo.get('outsideWorkHours') is True and bo.get('workHoursLabel') == LABEL and bo['tasks'] == [] and bo['members'] == [] and bo['notifications'] == [],
+          bo.get('outsideWorkHours') is True and bo.get('workHoursLabel') == LABEL and bo['tasks'] == [] and bo['members'] == [] and bo['notifications'] == [] and bo.get('group') is None,
           (bo.get('outsideWorkHours'), len(bo['tasks'])))
     bf = env.ok('sync', f1['token'])
-    check('비업무 시간 관리직원 sync: 안내 메타 + 빈 목록',
-          bf.get('outsideWorkHours') is True and bf.get('workHoursLabel') == LABEL and bf['tasks'] == [], bf.get('outsideWorkHours'))
+    check('비업무 시간 관리직원(기본 유동 근무) sync: 예외로 업무 열람(me.flexHours=true)',
+          bf['me'].get('flexHours') is True and any(t['id'] == t_fac['taskId'] for t in bf['tasks']), (bf['me'].get('flexHours'), len(bf['tasks'])))
     go = env.call_raw('task.get', o1['token'], taskId=t_office['taskId'])
     check('비업무 시간 사무직원 task.get: OUTSIDE_WORK_HOURS + info',
           go['ok'] is False and go['code'] == 'OUTSIDE_WORK_HOURS' and go.get('info', {}).get('outsideWorkHours') is True
           and go['info'].get('nextOpenAt') == '2026-12-30T09:30:00+09:00', go)
-    cf = env.call_raw('task.comment', f1['token'], taskId=t_fac['taskId'], body='야간 댓글')
-    check('비업무 시간 관리직원 댓글: OUTSIDE_WORK_HOURS', cf['ok'] is False and cf['code'] == 'OUTSIDE_WORK_HOURS', cf)
+    cf_office = env.call_raw('task.comment', o1['token'], taskId=t_office['taskId'], body='야간 댓글')
+    check('비업무 시간 사무직원 댓글: OUTSIDE_WORK_HOURS', cf_office['ok'] is False and cf_office['code'] == 'OUTSIDE_WORK_HOURS', cf_office)
+    cf = env.call_raw('task.comment', f1['token'], taskId=t_fac['taskId'], body='야간 댓글(유동 근무)')
+    check('비업무 시간 관리직원(기본 유동) 댓글: 허용', cf['ok'] is True, cf)
+    # 설정 facilityFlexHours='N' → 관리직원도 공통 시간 적용
+    env.ok('settings.update', admin_token, facilityFlexHours='N')
+    bf_off = env.ok('sync', f1['token'])
+    check('facilityFlexHours=N: 비업무 시간 관리직원 sync 차단 + group:null',
+          bf_off.get('outsideWorkHours') is True and bf_off['tasks'] == [] and bf_off['me'].get('flexHours') is False and bf_off.get('group') is None,
+          (bf_off.get('outsideWorkHours'), len(bf_off['tasks']), bf_off['me'].get('flexHours')))
+    cf_off = env.call_raw('task.comment', f1['token'], taskId=t_fac['taskId'], body='야간 댓글2')
+    check('facilityFlexHours=N: 비업무 시간 관리직원 댓글 OUTSIDE_WORK_HOURS', cf_off['ok'] is False and cf_off['code'] == 'OUTSIDE_WORK_HOURS', cf_off)
+    env.ok('member.update', admin_token, memberId=f1['id'], flexHours='Y')  # 개별 유동 재정의
+    bf_ind = env.ok('sync', f1['token'])
+    check('facilityFlexHours=N 이어도 멤버 flexHours=Y 개인 예외는 업무 열람', bf_ind['me'].get('flexHours') is True and len(bf_ind['tasks']) >= 1, (bf_ind['me'].get('flexHours'), len(bf_ind['tasks'])))
+    env.ok('member.update', admin_token, memberId=f1['id'], flexHours='')
+    env.ok('settings.update', admin_token, facilityFlexHours='Y')
     cc = env.call_raw('task.create', o1['token'], title='야간 작성', content='안 됨', targetIds=[f1['id']])
     check('비업무 시간 사무직원 업무 작성: OUTSIDE_WORK_HOURS', cc['ok'] is False and cc['code'] == 'OUTSIDE_WORK_HOURS', cc)
     # 관리자는 비업무 시간에도 작성 가능 + 알림은 업무 시간까지 보류
