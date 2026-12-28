@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""v1.7.0 UI 검증 — 5탭(단체·업무·대상자별·알림·설정)·단체창·낙관 말풍선·실패 재보내기·업무로 배정·배지·
+"""v1.7.1 UI 검증 — 5탭(단체·업무·대상자별·알림·설정)·단체창·낙관 말풍선·실패 재보내기·업무로 배정·배지·
 task.poll/group.poll 4/8/60초 폴링·백그라운드 업로드 큐·전역 배지·재시도·IndexedDB 복원·upload.list 배너·
-17:30 안내·유동 근무·관리자 유동 설정·버전 1.7.0/SW v7 (390×844 모바일 + 1280 데스크톱).
+17:30 안내·유동 근무·관리자 유동 설정·버전 1.7.1/SW v7 (390×844 모바일 + 1280 데스크톱).
 
 사용: python3 tests/v160_ui_test.py
 결과: tests/v160_ui_report.json
@@ -74,13 +74,13 @@ def main():
     html_text = (ROOT / 'index.html').read_text(encoding='utf-8')
     sw_text = (ROOT / 'sw.js').read_text(encoding='utf-8')
     app_text = (ROOT / 'app.js').read_text(encoding='utf-8')
-    check('index.html: ?v=1.7.0 자산·앱 v1.7.0·전역 업로드 배지 요소',
-          'app.js?v=1.7.0' in html_text and 'styles.css?v=1.7.0' in html_text and 'manifest.json?v=1.7.0' in html_text
-          and '앱 v1.7.0' in html_text and 'id="uploadBadge"' in html_text)
-    check('sw.js: v7 캐시·SW_VERSION 1.7.0·?v=1.7.0 셸', "CACHE_NAME = 'church-task-talk-v8'" in sw_text and "SW_VERSION = '1.7.0'" in sw_text and './app.js?v=1.7.0' in sw_text)
+    check('index.html: ?v=1.7.1 자산·앱 v1.7.1·전역 업로드 배지 요소',
+          'app.js?v=1.7.1' in html_text and 'styles.css?v=1.7.1' in html_text and 'manifest.json?v=1.7.1' in html_text
+          and '앱 v1.7.1' in html_text and 'id="uploadBadge"' in html_text)
+    check('sw.js: v7 캐시·SW_VERSION 1.7.1·?v=1.7.1 셸', "CACHE_NAME = 'church-task-talk-v9'" in sw_text and "SW_VERSION = '1.7.1'" in sw_text and './app.js?v=1.7.1' in sw_text)
     check('sw.js notificationclick: view=group → openGroup 메시지', "data.view === 'group'" in sw_text and "type: 'openGroup'" in sw_text and "view: data.view || ''" in sw_text)
-    check('app.js: APP_VERSION 1.7.0·4/8/60초 폴링 상수·document.hasFocus',
-          "var APP_VERSION = '1.7.0'" in app_text and 'SYNC_FOCUSED_MS = 4000' in app_text and 'SYNC_UNFOCUSED_MS = 8000' in app_text
+    check('app.js: APP_VERSION 1.7.1·4/8/60초 폴링 상수·document.hasFocus',
+          "var APP_VERSION = '1.7.1'" in app_text and 'SYNC_FOCUSED_MS = 4000' in app_text and 'SYNC_UNFOCUSED_MS = 8000' in app_text
           and 'SYNC_HIDDEN_MS = 60000' in app_text and 'document.hasFocus' in app_text)
     check('app.js: group.poll·task.poll·clientMsgId·IndexedDB 복원·업로드 큐 코드 포함',
           "api('group.poll'" in app_text and "api('task.poll'" in app_text and 'clientMsgId' in app_text
@@ -190,7 +190,7 @@ def main():
         admin.wait_for_selector('.rooms-view .room-item[data-room-id="group"]')
         tab_labels = [re.sub(r'\s+', ' ', t).strip() for t in admin.locator('#tabBar button').all_inner_texts()]
         check('6탭: 채팅방·업무·일정·대상자별·알림·설정', [re.sub(r'[\d\s]+', '', x) for x in tab_labels] == ['채팅방', '업무', '일정', '대상자별', '알림', '설정'], tab_labels)
-        check('첫 화면: 기본 채팅방 탭(채팅방 목록)·상단 v1.7.0·＋ 채팅방 버튼', admin.locator('.rooms-view .room-item').count() >= 1 and admin.inner_text('#topbarVer').strip() == 'v1.7.0' and admin.is_visible('.rooms-add-btn') and not admin.is_visible('#fab'))
+        check('첫 화면: 기본 채팅방 탭(채팅방 목록)·상단 v1.7.1·＋ 채팅방 버튼', admin.locator('.rooms-view .room-item').count() >= 1 and admin.inner_text('#topbarVer').strip() == 'v1.7.1' and admin.is_visible('.rooms-add-btn') and not admin.is_visible('#fab'))
         check('채팅방 탭 data-view=group 이 첫 번째 탭', admin.locator('#tabBar button').first.get_attribute('data-view') == 'group')
         # 업무 탭: 기본 업무 카드·관리자 + 버튼
         admin.locator('#tabBar button[data-view="tasks"]').click()
@@ -367,7 +367,7 @@ def main():
         # 관리자: 멤버 유동 근무 pill·수정 폼·저장
         admin.locator('#tabBar button[data-view="settings"]').click()
         admin.wait_for_selector('#meForm')
-        check('설정 하단: 앱 v1.7.0 · 서버 v1.7.0', '앱 v1.7.0 · 서버 v1.7.0' in admin.inner_text('#main'), admin.inner_text('#main')[-120:])
+        check('설정 하단: 앱 v1.7.1 · 서버 v1.7.1', '앱 v1.7.1 · 서버 v1.7.1' in admin.inner_text('#main'), admin.inner_text('#main')[-120:])
         admin.locator('[data-action="admin-open"][data-admin="members"]').click()
         admin.wait_for_selector('#adminAddForm')
         check('교역자·직원 관리: 관리직원(최관리)에 「유동 근무」 pill·개별 N(한공통)에는 없음',
@@ -655,7 +655,7 @@ def main():
     failed = len(CHECKS) - passed
     out = {'total': len(CHECKS), 'passed': passed, 'failed': failed, 'checks': CHECKS}
     (ROOT / 'tests' / 'v160_ui_report.json').write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding='utf-8')
-    print(f"\n=== v1.7.0 UI 결과: {passed}/{len(CHECKS)} 통과, 실패 {failed} ===")
+    print(f"\n=== v1.7.1 UI 결과: {passed}/{len(CHECKS)} 통과, 실패 {failed} ===")
     return 0 if not failed else 1
 
 

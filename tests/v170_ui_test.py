@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""v1.7.0 UI 검증 — 채팅방 공지(고정 바 접기/펼치기·이전 공지·관리자 등록/수정/고정 해제/삭제 vs 비관리자 읽기 전용),
-NAS ↗ 버튼(설정됨/설정 안 됨), 버전 1.7.0/SW v8, 콘솔·페이지 오류 0,
+"""v1.7.1 UI 검증 — 채팅방 공지(고정 바 접기/펼치기·이전 공지·관리자 등록/수정/고정 해제/삭제 vs 비관리자 읽기 전용),
+NAS ↗ 버튼(설정됨/설정 안 됨), 버전 1.7.1/SW v8, 콘솔·페이지 오류 0,
 그리고 <1,000ms 체감 지연 예산(캐시 방 전환·낙관적 공지 조작·NAS 열기).
 
 사용: python3 tests/v170_ui_test.py
@@ -70,11 +70,11 @@ def main():
     sw_text = (ROOT / 'sw.js').read_text(encoding='utf-8')
     app_text = (ROOT / 'app.js').read_text(encoding='utf-8')
     css_text = (ROOT / 'styles.css').read_text(encoding='utf-8')
-    check('index.html: ?v=1.7.0 자산·앱 v1.7.0',
-          'app.js?v=1.7.0' in html_text and 'styles.css?v=1.7.0' in html_text and 'manifest.json?v=1.7.0' in html_text and '앱 v1.7.0' in html_text)
-    check('sw.js: v8 캐시·SW_VERSION 1.7.0·?v=1.7.0 셸', "CACHE_NAME = 'church-task-talk-v8'" in sw_text and "SW_VERSION = '1.7.0'" in sw_text and './app.js?v=1.7.0' in sw_text)
-    check('app.js: APP_VERSION 1.7.0·공지 바/이전 공지/낙관 공지·NAS 함수 포함',
-          "var APP_VERSION = '1.7.0'" in app_text and 'function renderNoticeBarHtml' in app_text and 'function renderNoticeHistorySheet' in app_text
+    check('index.html: ?v=1.7.1 자산·앱 v1.7.1',
+          'app.js?v=1.7.1' in html_text and 'styles.css?v=1.7.1' in html_text and 'manifest.json?v=1.7.1' in html_text and '앱 v1.7.1' in html_text)
+    check('sw.js: v9 캐시·SW_VERSION 1.7.1·?v=1.7.1 셸', "CACHE_NAME = 'church-task-talk-v9'" in sw_text and "SW_VERSION = '1.7.1'" in sw_text and './app.js?v=1.7.1' in sw_text)
+    check('app.js: APP_VERSION 1.7.1·공지 바/이전 공지/낙관 공지·NAS 함수 포함',
+          "var APP_VERSION = '1.7.1'" in app_text and 'function renderNoticeBarHtml' in app_text and 'function renderNoticeHistorySheet' in app_text
           and 'function submitNoticeEditor' in app_text and 'function openNasPortal' in app_text and 'function nasUrlSafe' in app_text)
     check('app.js: 관리자 전용 조건·동기 window.open·esc 렌더', 'state.me && state.me.isAdmin' in app_text and "window.open(url, '_blank', 'noopener,noreferrer')" in app_text and 'esc(n.title)' in app_text)
     check('styles.css: notice-bar·notice-admin·topbar-nas 스타일', '.notice-bar' in css_text and '.notice-admin' in css_text and '.topbar-nas' in css_text)
@@ -180,15 +180,18 @@ def main():
         admin.goto(BASE + '#token=' + ta)
         admin.wait_for_selector('#tabBar button[data-view="group"]')
         admin.wait_for_selector('.rooms-view .room-item[data-room-id="group"]')
-        check('상단 v1.7.0 · NAS ↗ 버튼 헤더에 표시', admin.inner_text('#topbarVer').strip() == 'v1.7.0' and admin.is_visible('#topBarNas') and 'NAS' in admin.inner_text('#topBarNas'), admin.inner_text('#topBar'))
+        check('상단 v1.7.1 · NAS 주소 없으면 헤더 NAS 버튼 숨김(v1.7.1 개인별 NAS)', admin.inner_text('#topbarVer').strip() == 'v1.7.1' and admin.locator('#topBarNas').count() == 0, admin.inner_text('#topBar'))
 
-        # NAS 미설정 상태 → 안내 시트 (즉시)
-        TIMINGS['nas_unconfigured_open_ms'] = click_wait_ms(admin, '#topBarNas', "document.querySelector('#sheet') && document.querySelector('#sheet').innerText.includes('NAS 외부접속 주소가 설정되지 않았어요')")
-        sheet_txt = admin.inner_text('#sheet')
-        check('NAS 미설정: 관리자 설정 안내 + PC 탐색기 안내 표시', '설정되지 않았어요' in sheet_txt and '자료 폴더 · 시스템 정보' in sheet_txt and admin.locator('#nasSmbPath').count() == 1 and 'NAS주소' in admin.inner_text('#nasSmbPath'), sheet_txt)
-        check('NAS 미설정 시트 열기 < 1,000ms', TIMINGS['nas_unconfigured_open_ms'] < 1000, TIMINGS['nas_unconfigured_open_ms'])
-        admin.locator('#sheet [data-action="close-sheet"]').first.click()
-        admin.wait_for_function("document.getElementById('sheetWrap').classList.contains('hidden')")
+        # v1.7.1: NAS 미설정 → 헤더 버튼 숨김, 설정의 「내 NAS 접속 설정」 카드에서 주소 없음 안내
+        t_card0 = admin.evaluate('performance.now()')
+        admin.locator('#tabBar button[data-view="settings"]').click()
+        admin.wait_for_selector('#myNasCard')
+        TIMINGS['my_nas_card_open_ms'] = round(admin.evaluate('performance.now()') - t_card0, 1)
+        card_txt = admin.inner_text('#myNasCard')
+        check('NAS 미설정: 헤더 버튼 숨김 · 내 NAS 카드에 주소 없음·비밀번호 저장 안내', admin.locator('#topBarNas').count() == 0 and '주소 없음' in card_txt and '아직 NAS 주소가 없어요' in card_txt and '비밀번호는 보안상 앱에 저장하지 않아요' in card_txt, card_txt)
+        check('내 NAS 설정 카드 열기 < 1,000ms', TIMINGS['my_nas_card_open_ms'] < 1000, TIMINGS['my_nas_card_open_ms'])
+        admin.locator('#tabBar button[data-view="group"]').click()
+        admin.wait_for_selector('.rooms-view .room-item[data-room-id="group"]')
 
         # 방 전환(전체 채팅방) — 첫 진입
         admin.locator('.room-item[data-room-id="group"]').click()
@@ -307,8 +310,9 @@ def main():
 
         # 관리자 시스템 설정 — NAS 주소 클라이언트 검증·저장
         admin.locator('#tabBar button[data-view="settings"]').click()
-        admin.wait_for_selector('#settingsNasLink')
-        check('설정 바로가기: 행정도우미 옆 NAS 바로가기·헤더 NAS 버튼 유지', 'NAS' in admin.inner_text('#settingsNasLink') and admin.is_visible('#topBarNas'))
+        admin.wait_for_selector('#myNasForm')
+        check('설정: 내 NAS 접속 설정 카드·관리자 멤버별 NAS 메뉴(주소 없음 → 헤더·바로가기 숨김)',
+              admin.locator('#myNasCard').count() == 1 and admin.locator('[data-action="admin-open"][data-admin="nas"]').count() == 1 and admin.locator('#topBarNas').count() == 0 and admin.locator('#settingsNasLink').count() == 0)
         admin.locator('[data-action="admin-open"][data-admin="system"]').click()
         admin.wait_for_function("!!document.getElementById('nasPortalUrl')", timeout=8000)
         check('시스템 정보: NAS 외부접속 주소·PC 탐색기 안내 입력칸', admin.locator('#nasPortalUrl').count() == 1 and admin.locator('#nasSmbHint').count() == 1 and admin.input_value('#nasPortalUrl') == '')
@@ -326,6 +330,8 @@ def main():
         check('NAS 주소 저장: 서버 설정 nasPortalUrl·nasSmbHint 반영', srv_nas2 == 'https://nas.example.test/portal' and srv_hint == '\\\\NAS-TEST\\backup\\업무지시_자료', (srv_nas2, srv_hint))
         admin.locator('[data-action="admin-back"]').click()
         admin.wait_for_selector('#meForm')
+        admin.wait_for_selector('#topBarNas')
+        check('공통 주소 저장 후: 헤더 NAS 버튼·설정 NAS 바로가기 표시', admin.is_visible('#topBarNas') and admin.is_visible('#settingsNasLink'))
 
         # NAS 설정됨 → 클릭 즉시 동기 window.open (await 없음)
         admin.evaluate('window.__opened = []; window.__t0 = performance.now()')
@@ -412,7 +418,7 @@ def main():
     check('콘솔·페이지 오류 0건', len(errors) == 0, errors[:6])
 
     # 타이밍 요약
-    budget_keys = ['nas_unconfigured_open_ms', 'notice_expand_ms', 'notice_collapse_ms', 'history_first_open_ms', 'history_cached_open_ms',
+    budget_keys = ['my_nas_card_open_ms', 'notice_expand_ms', 'notice_collapse_ms', 'history_first_open_ms', 'history_cached_open_ms',
                    'notice_create_optimistic_ms', 'notice_create_fail_rollback_ms', 'notice_update_optimistic_ms',
                    'notice_unpin_optimistic_ms', 'notice_delete_optimistic_ms', 'nas_open_popup_ms',
                    'cached_room_switch_ms', 'room_switch_dm_notice_ms']
@@ -423,7 +429,7 @@ def main():
     report = {'passed': passed, 'failed': failed, 'total': len(CHECKS), 'checks': CHECKS, 'timings_ms': TIMINGS}
     (ROOT / 'tests' / 'v170_ui_report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
     print('\n[타이밍 ms] ' + json.dumps(TIMINGS, ensure_ascii=False))
-    print(f'\n=== v1.7.0 UI 결과: {passed}/{len(CHECKS)} 통과, 실패 {failed} ===')
+    print(f'\n=== v1.7.1 UI 결과: {passed}/{len(CHECKS)} 통과, 실패 {failed} ===')
     return 0 if failed == 0 else 1
 
 

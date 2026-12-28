@@ -26,6 +26,9 @@
  *    시트 「채팅방」에 activeNoticeId 열 1개 추가 · 새 시트 「공지」 · 공지 쓰기 즉시 CacheService 무효화 ·
  *    NAS 외부접속 주소 설정(nasPortalUrl·nasSmbHint — 주소는 시트 설정에만 저장, 코드에 하드코딩 금지) ·
  *    관리자 전용 백업 매니페스트(backup.manifest — 첨부파일 메타데이터만, 읽기 전용)
+ *  · v1.7.1 개인별 NAS 설정: 시트 「교역자」 끝에 nasEnabled·nasUrl·nasFolderHint·nasUserHint 4열 추가(빈 값 하위 호환) ·
+ *    관리자 지정(admin.member.nas.update·admin.members.list) + 본인 수정(settings.myNas.update — 자기 것만, 비밀번호 저장 금지) ·
+ *    sync/myNas 응답에는 로그인한 본인의 해석된 myNas 만(다른 멤버 nas 값은 비관리자에게 절대 비노출)
  *
  * 공개 저장소에 비밀값(토큰·시트 ID)을 두지 않습니다. 모든 설정은 ScriptProperties 에 저장됩니다.
  */
@@ -33,7 +36,7 @@
 var APP = {
   NAME: '인천성산교회 업무지시',
   CODE: 'church-task-talk',
-  VERSION: '1.7.0',
+  VERSION: '1.7.1',
   TIME_ZONE: 'Asia/Seoul',
   PUBLIC_URL: 'https://iseongsan-web.github.io/church-task-talk/',
   PUBLIC_ORIGIN: 'https://iseongsan-web.github.io',
@@ -82,6 +85,82 @@ function nasSmbHintSetting_() {
   return cleanText_(raw, 200);
 }
 
+/* ---------- v1.7.1 개인별 NAS 설정 (관리자 지정 + 본인 수정) ----------
+ * 「교역자」 시트 끝 4열: nasEnabled('Y'|'N'|'') · nasUrl · nasFolderHint · nasUserHint
+ *  · nasEnabled 빈 값: 개인 주소 또는 공통(nasPortalUrl) 주소가 있으면 허용('Y'), 둘 다 없으면 꺼짐('N')
+ *  · 비밀번호는 절대 받거나 저장하지 않는다(아이디 메모만). */
+var NAS_LIMITS = { URL: 500, FOLDER_HINT: 200, USER_HINT: 100 };
+
+function memberNasEnabledRaw_(m) {
+  var s = String(m && m.nasEnabled != null ? m.nasEnabled : '').trim().toUpperCase();
+  return (s === 'Y' || s === 'N') ? s : '';
+}
+function memberNasUrlRaw_(m) {
+  var v = normalizeNasUrl_(m && m.nasUrl);
+  return v || '';
+}
+function memberNasFolderHintRaw_(m) { return cleanText_(m && m.nasFolderHint, NAS_LIMITS.FOLDER_HINT); }
+function memberNasUserHintRaw_(m) { return cleanText_(m && m.nasUserHint, NAS_LIMITS.USER_HINT); }
+
+/** 로그인한 본인(또는 관리자가 보는 특정 멤버)의 NAS 설정을 해석한다. */
+function resolveMyNas_(m) {
+  var globalUrl = nasPortalUrlSetting_();
+  var enabledRaw = memberNasEnabledRaw_(m);
+  var ownUrl = memberNasUrlRaw_(m);
+  var effectiveUrl = ownUrl || globalUrl;
+  var disabledByAdmin = enabledRaw === 'N';
+  var enabled;
+  if (disabledByAdmin) enabled = false;
+  else if (enabledRaw === 'Y') enabled = true;
+  else enabled = !!effectiveUrl;   // 빈 값: 주소가 있으면 허용, 둘 다 없으면 꺼짐
+  return {
+    enabled: enabled,
+    disabledByAdmin: disabledByAdmin,
+    enabledRaw: enabledRaw,
+    url: ownUrl,
+    effectiveUrl: effectiveUrl,
+    isCustomUrl: !!ownUrl,
+    folderHint: memberNasFolderHintRaw_(m),
+    userHint: memberNasUserHintRaw_(m),
+    globalPortalUrl: globalUrl
+  };
+}
+
+/** 비밀번호 같은 비밀값이 요청에 실려 오면 받지 않는다(빈 값 키는 조용히 무시). */
+function assertNoNasPassword_(req) {
+  if (!req || typeof req !== 'object') return;
+  var keys = Object.keys(req);
+  for (var i = 0; i < keys.length; i++) {
+    var low = String(keys[i] || '').toLowerCase();
+    var isPw = low === 'password' || low === 'pass' || low === 'passwd' || low === 'pw' ||
+      low === 'naspassword' || low === 'nas_password' || low === 'naspass' || low === 'nas_pass' || low === 'naspw' || low === 'nas_pw';
+    if (isPw && String(req[keys[i]] == null ? '' : req[keys[i]]).trim() !== '') {
+      throw appError_('비밀번호는 보안상 앱에 저장할 수 없습니다. NAS 아이디 메모만 남겨 주세요.', 'BAD_REQUEST');
+    }
+  }
+}
+
+function parseNasEnabledInput_(value) {
+  var s = String(value == null ? '' : value).trim().toUpperCase();
+  if (s === '') return '';
+  if (s === 'Y' || s === 'TRUE' || s === '1' || s === 'YES') return 'Y';
+  if (s === 'N' || s === 'FALSE' || s === '0' || s === 'NO') return 'N';
+  throw appError_('NAS 허용 설정은 Y · N · 빈 값(자동) 중 하나만 쓸 수 있습니다.', 'BAD_REQUEST');
+}
+
+/** 요청에서 nasUrl·nasFolderHint·nasUserHint 만 안전하게 패치로 뽑는다. */
+function nasPatchFromRequest_(req) {
+  var patch = {};
+  if (req.nasUrl !== undefined) {
+    var nurl = normalizeNasUrl_(req.nasUrl);
+    if (nurl === null) throw appError_('NAS 주소는 http:// 또는 https:// 로 시작하는 웹 주소만 쓸 수 있습니다.', 'BAD_REQUEST');
+    patch.nasUrl = nurl;
+  }
+  if (req.nasFolderHint !== undefined) patch.nasFolderHint = cleanText_(req.nasFolderHint, NAS_LIMITS.FOLDER_HINT);
+  if (req.nasUserHint !== undefined) patch.nasUserHint = cleanText_(req.nasUserHint, NAS_LIMITS.USER_HINT);
+  return patch;
+}
+
 function adminHelperUrl_() {
   var v = cleanText_(getSetting_('adminHelperUrl', DEFAULT_ADMIN_HELPER_URL), 300);
   if (!/^https?:\/\//i.test(v)) return DEFAULT_ADMIN_HELPER_URL;
@@ -95,7 +174,7 @@ function calendarIdSetting_() {
 }
 
 var SHEETS = {
-  MEMBERS: { name: '교역자', cols: ['id', 'token', 'name', 'role', 'isAdmin', 'active', 'createdAt', 'lastAccessAt', 'notifyJson', 'group', 'flexHours'] },
+  MEMBERS: { name: '교역자', cols: ['id', 'token', 'name', 'role', 'isAdmin', 'active', 'createdAt', 'lastAccessAt', 'notifyJson', 'group', 'flexHours', 'nasEnabled', 'nasUrl', 'nasFolderHint', 'nasUserHint'] },
   TASKS: { name: '업무', cols: ['id', 'title', 'content', 'createdBy', 'createdAt', 'updatedAt', 'dueDate', 'archived', 'archivedAt', 'category', 'originMessageId'] },
   TARGETS: { name: '대상자', cols: ['id', 'taskId', 'memberId', 'status', 'assignedAt', 'readAt', 'startedAt', 'doneAt'] },
   MESSAGES: { name: '메시지', cols: ['id', 'taskId', 'seq', 'senderId', 'kind', 'body', 'createdAt', 'clientMsgId'] },
@@ -1142,7 +1221,11 @@ function requireAdmin_(m) {
 function publicMember_(m, includeToken) {
   var g = memberGroup_(m);
   var o = { id: m.id, name: m.name, role: m.role, group: g, groupLabel: groupLabel_(g), isAdmin: isY_(m.isAdmin), active: isY_(m.active), createdAt: m.createdAt, lastAccessAt: m.lastAccessAt, flexHours: memberFlexHours_(m), flexHoursRaw: memberFlexHoursRaw_(m) };
-  if (includeToken) o.token = m.token;
+  if (includeToken) {
+    o.token = m.token;
+    // v1.7.1: 관리자 전용(토큰 포함 응답)에서만 멤버별 NAS 설정을 함께 내려준다. 비관리자 응답에는 절대 넣지 않는다.
+    o.nas = resolveMyNas_(m);
+  }
   return o;
 }
 
@@ -2299,8 +2382,10 @@ function apiSync_(me, req) {
     blockedMe.canCreate = isLeader_(me);
     var mySubs = readTable_('SUBS').filter(function (s) { return String(s.memberId) === String(me.id) && isY_(s.active); });
     blockedMe.hasPush = mySubs.length > 0;
+    var myNasBlocked = resolveMyNas_(me);
+    blockedMe.myNas = myNasBlocked;
     return {
-      app: APP.CODE, version: APP.VERSION, serverTime: toIsoKst_(nowDate), me: blockedMe, members: [],
+      app: APP.CODE, version: APP.VERSION, serverTime: toIsoKst_(nowDate), me: blockedMe, myNas: myNasBlocked, members: [],
       settings: publicSettings_(me), tasks: [], notifications: [], unreadNotif: 0, group: null, rooms: null,
       outsideWorkHours: true, workHoursLabel: whInfo.workHoursLabel, nextOpenAt: whInfo.nextOpenAt,
       // 차단 중에는 실제 업무 데이터를 주지 않았으니 'blocked:' 표식을 돌려준다 → 업무 시간이 열린 첫 sync 는
@@ -2355,6 +2440,8 @@ function apiSync_(me, req) {
   meOut.hasPush = subs.length > 0;
   meOut.isLeader = isLeader_(me);
   meOut.canCreate = isLeader_(me);
+  var myNasOut = resolveMyNas_(me);
+  meOut.myNas = myNasOut;
   var groupOut = buildGroupSummary_(me, ctx);
   var roomsOut = listRoomsFor_(me, false, ctx);
   // 마지막 접속 시각 (30분 이상 지난 경우에만 기록) — CacheService 로 먼저 확인해 4초 폴링마다 시트에 쓰지 않는다
@@ -2373,7 +2460,7 @@ function apiSync_(me, req) {
   var nextOpenIsoEnd = '';
   if (!nowInWorkEnd) { var nx = nextWorkHourStart_(nowDate); nextOpenIsoEnd = nx ? toIsoKst_(nx) : ''; }
   return {
-    app: APP.CODE, version: APP.VERSION, serverTime: nowIso_(), me: meOut, members: memberList,
+    app: APP.CODE, version: APP.VERSION, serverTime: nowIso_(), me: meOut, myNas: myNasOut, members: memberList,
     settings: publicSettings_(me), tasks: summaries, notifications: myNotifs, unreadNotif: unreadNotif, group: groupOut, rooms: roomsOut,
     outsideWorkHours: !nowInWorkEnd, workHoursLabel: workHoursLabel_(), nextOpenAt: nextOpenIsoEnd, dataVersion: dataVersion
   };
@@ -2774,6 +2861,51 @@ function apiMemberUpdate_(me, req) {
   return { member: publicMember_(updated, false) };
 }
 
+/** v1.7.1 — 본인 NAS 설정 수정(로그인한 본인 것만). nasEnabled 는 관리자 전용이라 거부, 비밀번호는 저장하지 않는다. */
+function apiSettingsMyNasUpdate_(me, req) {
+  assertNoNasPassword_(req);
+  if (req.memberId !== undefined && String(req.memberId) !== String(me.id)) {
+    throw appError_('자기 자신의 NAS 설정만 바꿀 수 있습니다.', 'FORBIDDEN');
+  }
+  if (req.nasEnabled !== undefined) {
+    throw appError_('NAS 접근 허용 여부는 관리자만 바꿀 수 있습니다.', 'FORBIDDEN');
+  }
+  var current = resolveMyNas_(me);
+  if (current.disabledByAdmin) {
+    throw appError_('관리자가 이 계정의 NAS 접근을 꺼 두었어요. 관리자에게 다시 허용을 요청하세요.', 'FORBIDDEN');
+  }
+  var patch = nasPatchFromRequest_(req);
+  if (Object.keys(patch).length) updateRow_('MEMBERS', me._row, patch);
+  try { snapshotClear_('MEMBERS'); } catch (e1) { /* ignore */ }
+  var updated = getMemberById_(me.id);
+  var myNas = resolveMyNas_(updated);
+  return { myNas: myNas };
+}
+
+/** v1.7.1 — 관리자 전용: 멤버 한 명의 NAS 허용 여부·기본 주소·메모를 지정한다. */
+function apiAdminMemberNasUpdate_(me, req) {
+  requireAdmin_(me);
+  assertNoNasPassword_(req);
+  var target = getMemberById_(req.memberId);
+  if (!target) throw appError_('교역자·직원을 찾을 수 없습니다.', 'NOT_FOUND');
+  var patch = nasPatchFromRequest_(req);
+  if (req.nasEnabled !== undefined) patch.nasEnabled = parseNasEnabledInput_(req.nasEnabled);
+  if (Object.keys(patch).length) updateRow_('MEMBERS', target._row, patch);
+  try { snapshotClear_('MEMBERS'); } catch (e2) { /* ignore */ }
+  var updated = getMemberById_(target.id);
+  var out = { member: publicMember_(updated, true) };
+  if (String(target.id) === String(me.id)) out.myNas = resolveMyNas_(updated);
+  return out;
+}
+
+/** v1.7.1 — 관리자 전용: 멤버별 NAS 설정이 포함된 전체 멤버 목록. */
+function apiAdminMembersList_(me, req) {
+  requireAdmin_(me);
+  var rows = readTable_('MEMBERS');
+  var list = rows.map(function (m) { return publicMember_(m, true); });
+  return { members: list, globalPortalUrl: nasPortalUrlSetting_() };
+}
+
 function apiMemberReissue_(me, req) {
   requireAdmin_(me);
   var target = getMemberById_(req.memberId);
@@ -2832,7 +2964,9 @@ function apiMeUpdate_(me, req) {
   }
   var outMe = publicMember_(updated, false);
   outMe.notify = parseNotify_(updated);
-  return { me: outMe };
+  var myNasMe = resolveMyNas_(updated);
+  outMe.myNas = myNasMe;
+  return { me: outMe, myNas: myNasMe };
 }
 
 function apiPushSubscribe_(me, req) {
@@ -3953,6 +4087,9 @@ var API_ACTIONS = {
   'notice.delete': { write: true, fn: apiNoticeDelete_ },
   'backup.manifest': { write: false, fn: apiBackupManifest_ },
   'calendar.list': { write: false, fn: apiCalendarList_ },
+  'settings.myNas.update': { write: true, fn: apiSettingsMyNasUpdate_ },
+  'admin.member.nas.update': { write: true, fn: apiAdminMemberNasUpdate_ },
+  'admin.members.list': { write: false, fn: apiAdminMembersList_ },
   'member.add': { write: true, fn: apiMemberAdd_ },
   'member.update': { write: true, fn: apiMemberUpdate_ },
   'member.reissue': { write: true, fn: apiMemberReissue_ },
@@ -4027,7 +4164,7 @@ function handleApiRequest_(request) {
       var shouldBump = (action === 'task.get') ? !!(data && data.addedSystem) : !(action === 'group.read' || action === 'group.get');
       if (shouldBump) {
         var dvAfter = bumpDataVersion_();
-        if (data && typeof data === 'object' && (action === 'task.create' || action === 'task.comment' || action === 'task.assign' || action === 'group.post' || action === 'room.create' || action === 'room.update' || action === 'notice.create' || action === 'notice.update' || action === 'notice.unpin' || action === 'notice.delete')) data.dataVersion = dvAfter;
+        if (data && typeof data === 'object' && (action === 'task.create' || action === 'task.comment' || action === 'task.assign' || action === 'group.post' || action === 'room.create' || action === 'room.update' || action === 'notice.create' || action === 'notice.update' || action === 'notice.unpin' || action === 'notice.delete' || action === 'settings.myNas.update' || action === 'admin.member.nas.update')) data.dataVersion = dvAfter;
       }
     }
     // 락을 먼저 풀고(또는 읽기 요청이면 그대로) 미뤄 둔 푸시를 보낸다 — 푸시 네트워크가 다른 요청을 막지 않게.

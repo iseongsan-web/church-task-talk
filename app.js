@@ -5,7 +5,7 @@
   /* =====================================================================
    * 0. 상수·상태
    * ===================================================================== */
-  var APP_VERSION = '1.7.0';   // index.html 의 ?v=1.7.0 · sw.js CACHE_NAME v8 · gas-backend APP.VERSION 과 함께 올린다
+  var APP_VERSION = '1.7.1';   // index.html 의 ?v=1.7.1 · sw.js CACHE_NAME v9 · gas-backend APP.VERSION 과 함께 올린다
   var SW_RELOAD_KEY = 'wt_sw_reloaded_at';
   var DEFAULT_API_URL = 'https://script.google.com/macros/s/AKfycbyX6-iEgmtZHEd11DFt9N85uL4x3GZJ6kAoGBKR3BKiogp_vKVE998UaboAuPJOOhae/exec';
   var LS_TOKEN = 'wt_token_v1';
@@ -44,13 +44,13 @@
   }
 
   var state = {
-    token: '', me: null, members: [], settings: { worshipWindows: [], defaultNotify: {} }, tasks: [], notifications: [], unreadNotif: 0,
+    token: '', me: null, myNas: null, members: [], settings: { worshipWindows: [], defaultNotify: {} }, tasks: [], notifications: [], unreadNotif: 0,
     serverTime: '', version: '', cachedAt: 0,
     outsideWorkHours: false, workHoursLabel: '', nextOpenAt: '',
     view: 'group', rooms: [], roomsLoaded: false, roomsLoading: false, activeRoomId: null, roomCreate: null, roomEdit: null,
     calendar: { year: 0, month: 0, selected: '', data: null, loading: false, error: '' },
     filter: 'all', groupFilter: 'all', targetFilter: '', showArchived: false,
-    memberDetailId: null, memberEditId: null,
+    memberDetailId: null, memberEditId: null, nasEditId: null,
     overlayMode: null, openTaskId: null, taskDetail: null, taskLastSeq: 0, taskReturnTo: null, loadingTask: false, pollingTask: false,
     compose: null, pendingFiles: [], msgPendingFiles: [], msgDraft: '', fileTarget: '',
     composeCreatedTaskId: '', composeResult: null, upload: null, uploadJob: null,
@@ -318,6 +318,7 @@
         unreadNotif: data.unreadNotif, serverTime: data.serverTime, version: data.version, __cachedAt: Date.now(),
         outsideWorkHours: data.outsideWorkHours, workHoursLabel: data.workHoursLabel, nextOpenAt: data.nextOpenAt,
         group: data.group || null, rooms: data.rooms || state.rooms || [],
+        myNas: data.myNas || (data.me && data.me.myNas) || null,
         dataVersion: data.dataVersion || ''
       };
       localStorage.setItem(cacheKey(token), JSON.stringify(copy));
@@ -332,6 +333,7 @@
   }
   function applySnapshot(data) {
     state.me = data.me; state.members = data.members || []; state.settings = data.settings || state.settings;
+    state.myNas = data.myNas || (data.me && data.me.myNas) || state.myNas || null;
     state.tasks = data.tasks || []; state.notifications = data.notifications || []; state.unreadNotif = Number(data.unreadNotif || 0);
     state.serverTime = data.serverTime || ''; state.version = data.version || ''; state.cachedAt = data.__cachedAt || 0;
     state.outsideWorkHours = !!data.outsideWorkHours;
@@ -379,20 +381,56 @@
       return d && Array.isArray(d.rooms) ? d.rooms : null;
     } catch (e) { return null; }
   }
-  /* ---------- v1.7.0 NAS 바로가기 · 채팅방 공지 (로컬 캐시 우선 + 서버 무효화) ---------- */
-  function nasUrlSafe() {
-    var u = String((state.settings && state.settings.nasPortalUrl) || '').trim();
-    if (!u || u.length > 500) return '';
+  /* ---------- v1.7.0 NAS 바로가기 · v1.7.1 개인별 NAS 설정 (로컬 캐시 우선 + 서버 무효화) ---------- */
+  function safeHttpUrl(u, max) {
+    u = String(u == null ? '' : u).trim();
+    if (!u || u.length > (max || 500)) return '';
     if (/[\u0000-\u001f\u007f\s]/.test(u)) return '';
     if (!/^https?:\/\/[^\s]+$/i.test(u)) return '';
     return u;
+  }
+  function myNasInfo() {
+    var n = state.myNas || (state.me && state.me.myNas) || null;
+    if (!n) return { enabled: false, disabledByAdmin: false, enabledRaw: '', url: '', effectiveUrl: '', isCustomUrl: false, folderHint: '', userHint: '', globalPortalUrl: (state.settings && state.settings.nasPortalUrl) || '' };
+    return n;
+  }
+  function cloneNas(n) { return JSON.parse(JSON.stringify(n || {})); }
+  /* 해석된 내 NAS 주소 — 관리자가 꺼 둔 경우(enabled=false)는 빈 값. */
+  function nasUrlSafe() {
+    var n = myNasInfo();
+    if (!n.enabled) return '';
+    return safeHttpUrl(n.effectiveUrl, 500);
+  }
+  function nasEnabledNow() { return !!nasUrlSafe(); }
+  /* v1.7.1: 입력값으로 낙관적 myNas 객체를 조립한다(enabled 는 관리자 값·빈 값 규칙 유지). */
+  function composeNas(nextValues) {
+    var base = cloneNas(myNasInfo());
+    var prevGlobal = base.globalPortalUrl || (state.settings && state.settings.nasPortalUrl) || '';
+    base.globalPortalUrl = prevGlobal;
+    if (nextValues.url !== undefined) base.url = nextValues.url;
+    if (nextValues.folderHint !== undefined) base.folderHint = nextValues.folderHint;
+    if (nextValues.userHint !== undefined) base.userHint = nextValues.userHint;
+    base.url = safeHttpUrl(base.url, 500);
+    base.isCustomUrl = !!base.url;
+    var g = safeHttpUrl(prevGlobal, 500);
+    base.effectiveUrl = base.url || g;
+    if (base.enabledRaw === 'Y') base.enabled = true;
+    else if (base.enabledRaw === 'N' || base.disabledByAdmin) base.enabled = false;
+    else base.enabled = !!base.effectiveUrl;
+    return base;
+  }
+  function applyMyNasOptimistic(next) {
+    state.myNas = next;
+    if (state.me) state.me.myNas = next;
+    renderChrome();
+    if (state.view === 'settings' && !state.overlayMode) renderMain();
   }
   function nasSmbHintText() {
     var h = String((state.settings && state.settings.nasSmbHint) || '').trim();
     return h || '\\\\NAS주소\\backup\\업무지시_자료';
   }
-  /* NAS ↗ 탭: 캐시된 설정으로 클릭 핸들러 안에서 동기적으로 창을 연다(await 없음 → 팝업 차단·지연 없음).
-   * 주소가 비어 있거나 http(s) 가 아니면 안내 시트를 바로 보여준다. */
+  /* NAS ↗ 탭: 캐시된 myNas.effectiveUrl 로 클릭 핸들러 안에서 동기적으로 창을 연다(await 없음 → 팝업 차단·지연 없음).
+   * 꺼져 있거나 주소가 없으면 안내 시트를 보여준다. */
   function openNasPortal() {
     var url = nasUrlSafe();
     if (url) {
@@ -403,12 +441,14 @@
   }
   function renderNasSheet(sheet) {
     var smb = nasSmbHintText();
+    var n = myNasInfo();
+    var disabledMsg = n.disabledByAdmin ? '관리자가 이 계정의 NAS 접근을 꺼 두었어요.' : '';
     sheet.innerHTML = '<div class="sheet-grip"></div>' +
       '<div class="sheet-title">NAS 바로가기 <button type="button" class="btn btn-ghost btn-sm" data-action="close-sheet">닫기</button></div>' +
       '<div class="nas-empty-box">' +
         '<div class="nas-empty-icon" aria-hidden="true">🗂</div>' +
-        '<div class="nas-empty-title">아직 NAS 외부접속 주소가 설정되지 않았어요</div>' +
-        '<p class="card-sub">관리자가 <b>내 설정 → 관리자 → 자료 폴더 · 시스템 정보</b>에서 <b>NAS 외부접속 주소</b>(https://…)를 넣으면 이 버튼으로 바로 열려요.<br>주소는 서버 설정에만 저장되고 앱 코드에는 들어가지 않습니다.</p>' +
+        '<div class="nas-empty-title">' + (disabledMsg || '아직 NAS 외부접속 주소가 설정되지 않았어요') + '</div>' +
+        '<p class="card-sub">설정 → <b>내 NAS 접속 설정</b>에서 내 NAS 주소를 넣거나, 관리자에게 <b>공통 기본 주소</b>(<b>자료 폴더 · 시스템 정보</b>)를 요청하세요.<br>주소는 서버 설정에만 저장되고 앱 코드에는 들어가지 않습니다.</p>' +
         '<div class="nas-smb-box"><div class="field-label">PC 탐색기에서 열기 (같은 교회 네트워크)</div><div class="nas-smb-path" id="nasSmbPath">' + esc(smb) + '</div>' +
         '<button type="button" class="btn btn-soft btn-sm" data-action="copy-nas-smb" data-text="' + esc(smb) + '">주소 복사</button></div>' +
       '</div>';
@@ -1007,7 +1047,7 @@
     var me = state.me || { name: '', id: '' };
     $('topBar').innerHTML =
       '<div class="topbar-title">' + esc(pageTitle) + '<span class="topbar-ver" id="topbarVer" title="앱 버전">v' + esc(APP_VERSION) + '</span></div>' +
-      '<button type="button" class="topbar-icon topbar-nas" id="topBarNas" data-action="open-nas" aria-label="NAS 바로가기" title="NAS 바로가기">NAS ↗</button>' +
+      (nasEnabledNow() ? '<button type="button" class="topbar-icon topbar-nas" id="topBarNas" data-action="open-nas" aria-label="NAS 바로가기" title="NAS 바로가기">NAS ↗</button>' : '') +
       '<button type="button" class="topbar-icon" data-action="refresh-now" aria-label="새로고침" title="새로고침">↻</button>' +
       '<button type="button" class="topbar-me" data-action="switch-tab" data-view="settings" aria-label="내 설정">' +
       avatarHtml(me.name, me.id) + '<span class="name">' + esc(me.name) + '</span></button>';
@@ -1276,7 +1316,7 @@
       '<div class="cal-top-title"><div class="cal-title">교회 주요일정</div><div class="cal-sub">' + year + '년 ' + month + '월</div></div>' +
       '<div class="cal-top-links">' +
       '<a class="btn btn-soft btn-sm cal-helper-link" id="adminHelperLink" href="' + esc(helper) + '" target="_blank" rel="noopener noreferrer">행정도우미 ↗</a>' +
-      '<button type="button" class="btn btn-soft btn-sm cal-helper-link" id="calendarNasLink" data-action="open-nas" aria-label="NAS 바로가기">NAS ↗</button>' +
+      (nasEnabledNow() ? '<button type="button" class="btn btn-soft btn-sm cal-helper-link" id="calendarNasLink" data-action="open-nas" aria-label="NAS 바로가기">NAS ↗</button>' : '') +
       '</div></div>';
     html += '<div class="cal-nav">' +
       '<button type="button" class="icon-btn cal-nav-btn" data-action="cal-prev" aria-label="이전 달">‹</button>' +
@@ -1479,6 +1519,90 @@
     var body = $('pushCardBody'); if (body) body.innerHTML = renderPushCardBody();
   }
 
+  /* ---------- v1.7.1: 내 NAS 접속 설정 카드(모든 멤버) ---------- */
+  function renderMyNasCard() {
+    var n = myNasInfo();
+    var hasGlobal = safeHttpUrl(n.globalPortalUrl, 500);
+    var eff = safeHttpUrl(n.effectiveUrl, 500);
+    var badge = n.isCustomUrl ? '<span class="pill b" id="myNasBadge">개인 지정</span>'
+      : (hasGlobal ? '<span class="pill g" id="myNasBadge">공통 기본값</span>' : '<span class="pill" id="myNasBadge">주소 없음</span>');
+    var html = '<div class="card nas-settings-card" id="myNasCard"><div class="card-title"><span>내 NAS 접속 설정</span>' + badge + '</div>';
+    if (n.disabledByAdmin) {
+      html += '<div class="nas-disabled-note" id="myNasDisabledNote">관리자가 이 계정의 NAS 접근을 꺼 두었어요. 다시 필요하면 관리자에게 허용을 요청하세요.</div>';
+      if (n.folderHint || n.userHint) {
+        html += '<div class="nas-memo-view" style="margin-top:10px">' +
+          (n.folderHint ? '<div class="nas-memo-row"><span class="nas-memo-k">폴더/권한 메모</span><span class="nas-memo-v">' + esc(n.folderHint) + '</span></div>' : '') +
+          (n.userHint ? '<div class="nas-memo-row"><span class="nas-memo-k">아이디 메모</span><span class="nas-memo-v">' + esc(n.userHint) + '</span></div>' : '') +
+          '</div>';
+      }
+      html += '</div>';
+      return html;
+    }
+    html += '<div class="nas-effective"><div class="field-label">지금 연결되는 NAS 주소</div>' +
+      (eff ? '<div class="nas-effective-url" id="myNasEffectiveUrl">' + esc(eff) + '</div>'
+        : '<div class="card-sub" id="myNasEffectiveUrl" style="margin:0">아직 NAS 주소가 없어요. 아래에 개인 NAS 주소를 넣거나 관리자에게 공통 주소를 요청하세요.</div>') +
+      (n.isCustomUrl && hasGlobal ? '<div class="card-sub" style="margin:6px 0 0">공통 기본값은 <span class="nas-default-url">' + esc(hasGlobal) + '</span> 이에요.</div>' : '') +
+      '</div>';
+    if (n.folderHint || n.userHint) {
+      html += '<div class="nas-memo-view">' +
+        (n.folderHint ? '<div class="nas-memo-row"><span class="nas-memo-k">폴더/권한 메모</span><span class="nas-memo-v">' + esc(n.folderHint) + '</span></div>' : '') +
+        (n.userHint ? '<div class="nas-memo-row"><span class="nas-memo-k">아이디 메모</span><span class="nas-memo-v">' + esc(n.userHint) + '</span></div>' : '') +
+        '</div>';
+    }
+    html += '<form id="myNasForm" class="form nas-form" autocomplete="off">' +
+      '<div><div class="field-label">개인 NAS 주소 <span class="hint">비우면 공통 기본값</span></div>' +
+      '<div class="row nas-url-row"><input class="input" id="myNasUrl" value="' + esc(n.url || '') + '" maxlength="500" placeholder="https://nas.example.com/" inputmode="url" spellcheck="false" autocomplete="off" aria-label="개인 NAS 주소">' +
+      '<button type="button" class="btn btn-ghost btn-sm" id="myNasResetUrl" data-action="my-nas-reset-url">기본값으로 되돌리기</button></div></div>' +
+      '<div><div class="field-label">폴더/권한 메모 <span class="hint">선택</span></div>' +
+      '<input class="input" id="myNasFolderHint" value="' + esc(n.folderHint || '') + '" maxlength="200" placeholder="예: 교육부 사진 폴더" spellcheck="false" autocomplete="off" aria-label="폴더/권한 메모"></div>' +
+      '<div><div class="field-label">NAS 아이디 메모 <span class="hint">아이디만 · 비밀번호 저장 안 함</span></div>' +
+      '<input class="input" id="myNasUserHint" value="' + esc(n.userHint || '') + '" maxlength="100" placeholder="예: jungg (비밀번호는 넣지 마세요)" spellcheck="false" autocomplete="off" aria-label="NAS 아이디 메모"></div>' +
+      '<p class="card-sub nas-pw-note" id="myNasPasswordNote">비밀번호는 보안상 앱에 저장하지 않아요. 브라우저/휴대폰 자동완성을 써 주세요.</p>' +
+      '<button type="submit" class="btn btn-yellow btn-block" id="myNasSaveBtn">NAS 설정 저장</button>' +
+      '</form></div>';
+    return html;
+  }
+
+  function saveMyNas() {
+    var n = myNasInfo();
+    if (n.disabledByAdmin) { toast('관리자가 이 계정의 NAS 접근을 꺼 두었어요. 관리자에게 허용을 요청하세요.'); return; }
+    var urlVal = ($('myNasUrl') ? $('myNasUrl').value : '').trim();
+    var fhVal = ($('myNasFolderHint') ? $('myNasFolderHint').value : '').trim();
+    var uhVal = ($('myNasUserHint') ? $('myNasUserHint').value : '').trim();
+    if (urlVal && !safeHttpUrl(urlVal, 500)) { toast('NAS 주소는 http:// 또는 https:// 로 시작하는 웹 주소만 쓸 수 있습니다.'); return; }
+    var prev = cloneNas(n);
+    var optimistic = composeNas({ url: urlVal, folderHint: fhVal, userHint: uhVal });
+    applyMyNasOptimistic(optimistic);   // 낙관적 반영 — 서버 응답을 기다리지 않고 화면 먼저
+    api('settings.myNas.update', { nasUrl: urlVal, nasFolderHint: fhVal, nasUserHint: uhVal }).then(function (res) {
+      var next = (res && res.myNas) ? res.myNas : optimistic;
+      state.myNas = next; if (state.me) state.me.myNas = next;
+      renderChrome(); if (state.view === 'settings' && !state.overlayMode) renderMain();
+      toast('내 NAS 설정을 저장했어요.');
+    }).catch(function (e) {
+      state.myNas = prev; if (state.me) state.me.myNas = prev;
+      renderChrome(); if (state.view === 'settings' && !state.overlayMode) renderMain();
+      toast('NAS 설정을 저장하지 못했어요: ' + (e && e.message ? e.message : e), 3600);
+    });
+  }
+
+  function resetMyNasUrl() {
+    var n = myNasInfo();
+    if (n.disabledByAdmin) { toast('관리자가 이 계정의 NAS 접근을 꺼 두었어요.'); return; }
+    var prev = cloneNas(n);
+    var optimistic = composeNas({ url: '' });
+    applyMyNasOptimistic(optimistic);
+    api('settings.myNas.update', { nasUrl: '' }).then(function (res) {
+      var next = (res && res.myNas) ? res.myNas : optimistic;
+      state.myNas = next; if (state.me) state.me.myNas = next;
+      renderChrome(); if (state.view === 'settings' && !state.overlayMode) renderMain();
+      toast(safeHttpUrl(next.globalPortalUrl, 500) ? '공통 기본값으로 되돌렸어요.' : '개인 NAS 주소를 비웠어요.');
+    }).catch(function (e) {
+      state.myNas = prev; if (state.me) state.me.myNas = prev;
+      renderChrome(); if (state.view === 'settings' && !state.overlayMode) renderMain();
+      toast('NAS 설정을 되돌리지 못했어요: ' + (e && e.message ? e.message : e), 3600);
+    });
+  }
+
   function renderSettingsTab() {
     var me = state.me;
     var notify = me.notify || {};
@@ -1486,8 +1610,9 @@
     var html = '<div class="section">';
     html += '<div class="card helper-card"><div class="card-title">바로가기</div>' +
       '<a class="menu-item helper-link-row" id="settingsHelperLink" href="' + esc(adminHelperUrlSafe()) + '" target="_blank" rel="noopener noreferrer">🗓 교회 행정 도우미 <span class="chev">↗</span></a>' +
-      '<button type="button" class="menu-item helper-link-row" id="settingsNasLink" data-action="open-nas">🗂 NAS 바로가기 <span class="chev">↗</span></button>' +
+      (nasEnabledNow() ? '<button type="button" class="menu-item helper-link-row" id="settingsNasLink" data-action="open-nas">🗂 NAS 바로가기 <span class="chev">↗</span></button>' : '') +
       '<p class="card-sub">주보·예배·일정 등 교회 행정은 행정 도우미에서, 첨부파일 보관함은 NAS에서 바로 확인할 수 있어요.</p></div>';
+    html += renderMyNasCard();
     html += '<div class="card"><div class="card-title">내 정보</div>' +
       '<div class="row">' + avatarHtml(me.name, me.id, 'lg') + '<div class="grow"><div class="member-name">' + esc(me.name) + '</div><div class="member-role" style="margin-left:0">' + esc(groupLabel(memberGroup(me))) + ' · ' + esc(me.role || '직분 없음') + (me.isAdmin ? ' · 관리자' : '') + (me.flexHours ? ' <span class="pill flex" title="업무 시간과 상관없이 언제든 사용">유동 근무시간</span>' : '') + '</div></div></div>' +
       '<form id="meForm" class="row" style="margin-top:12px; align-items:stretch">' +
@@ -1518,6 +1643,7 @@
     if (me.isAdmin) {
       html += '<div class="card"><div class="card-title">관리자</div><div class="menu-list">' +
         '<button type="button" class="menu-item" data-action="admin-open" data-admin="members">👥 교역자·직원 관리 · 초대 링크 <span class="chev">›</span></button>' +
+        '<button type="button" class="menu-item" data-action="admin-open" data-admin="nas">📁 멤버별 NAS 권한·기본값 관리 <span class="chev">›</span></button>' +
         '<button type="button" class="menu-item" data-action="admin-open" data-admin="worship">⏰ 예배 시간 알림 억제 구간 <span class="chev">›</span></button>' +
         '<button type="button" class="menu-item" data-action="admin-open" data-admin="system">🗂 자료 폴더 · 시스템 정보 <span class="chev">›</span></button>' +
         '</div></div>';
@@ -3942,12 +4068,14 @@
   function openAdmin(view) {
     state.adminView = view;
     state.memberEditId = null;
+    state.nasEditId = null;
     state.overlayMode = 'admin';
     renderOverlay();
   }
 
   function renderAdmin() {
     if (state.adminView === 'members') return renderAdminMembers();
+    if (state.adminView === 'nas') return renderAdminNas();
     if (state.adminView === 'worship') return renderAdminWorship();
     return renderAdminSystem();
   }
@@ -4003,6 +4131,125 @@
     });
     html += '</div><p class="card-sub" style="padding:4px 4px 24px">초대 링크를 가진 사람은 그 링크로 로그인할 수 있습니다. 링크가 새어 나갔다면 「링크 재발급」으로 이전 링크를 무효화하세요.<br>같은 휴대폰에서 다른 사람의 초대 링크를 누르면 그 계정으로 전환할지 먼저 물어봅니다.</p></div></div>';
     $('overlay').innerHTML = html;
+  }
+
+  /* ---------- v1.7.1: 관리자 — 멤버별 NAS 권한·기본값 관리 ---------- */
+  function memberNasOf(m) {
+    return (m && m.nas) ? m.nas : { enabled: false, disabledByAdmin: false, enabledRaw: '', url: '', effectiveUrl: '', isCustomUrl: false, folderHint: '', userHint: '', globalPortalUrl: (state.settings && state.settings.nasPortalUrl) || '' };
+  }
+  function updateMemberNasLocal(memberId, nasObj) {
+    var m = memberById(memberId);
+    if (m) m.nas = nasObj;
+    if (state.me && String(state.me.id) === String(memberId)) { state.myNas = nasObj; state.me.myNas = nasObj; }
+  }
+  function adminNasEditFormHtml(m) {
+    var nas = memberNasOf(m);
+    return '<form class="admin-nas-form form" data-member="' + esc(m.id) + '" autocomplete="off">' +
+      '<div class="field-label">개인 NAS 주소 <span class="hint">비우면 공통 기본값</span></div>' +
+      '<input class="input admin-nas-url" value="' + esc(nas.url || '') + '" maxlength="500" placeholder="https://nas.example.com/" inputmode="url" spellcheck="false" autocomplete="off" aria-label="개인 NAS 주소">' +
+      '<div class="field-label" style="margin-top:8px">폴더/권한 메모</div>' +
+      '<input class="input admin-nas-folder" value="' + esc(nas.folderHint || '') + '" maxlength="200" placeholder="예: 교육부 사진 폴더" spellcheck="false" autocomplete="off" aria-label="폴더/권한 메모">' +
+      '<div class="field-label" style="margin-top:8px">NAS 아이디 메모 <span class="hint">비밀번호 저장 안 함</span></div>' +
+      '<input class="input admin-nas-user" value="' + esc(nas.userHint || '') + '" maxlength="100" placeholder="예: jungg" spellcheck="false" autocomplete="off" aria-label="NAS 아이디 메모">' +
+      '<p class="card-sub" style="margin:2px 0 0">비밀번호는 보안상 앱에 저장하지 않아요.</p>' +
+      '<div class="row"><button type="submit" class="btn btn-yellow btn-sm">저장</button><button type="button" class="btn btn-ghost btn-sm" data-action="admin-nas-edit-cancel">취소</button></div>' +
+      '</form>';
+  }
+  function renderAdminNas() {
+    var members = state.members.slice().sort(function (a, b) { return (b.active ? 1 : 0) - (a.active ? 1 : 0) || String(a.createdAt).localeCompare(String(b.createdAt)); });
+    var globalUrl = safeHttpUrl(state.settings && state.settings.nasPortalUrl, 500);
+    var html = '<div class="overlay-head"><button type="button" class="icon-btn" data-action="admin-back" aria-label="뒤로">←</button>' +
+      '<div class="overlay-title">멤버별 NAS 권한·기본값 관리<span class="overlay-sub">관리자가 기본값을 정하고, 각자 설정에서 주소를 바꿀 수 있어요</span></div></div>' +
+      '<div class="overlay-body"><div class="section" style="padding-bottom:0"><div class="card nas-admin-help"><div class="card-title">공통 기본 NAS 주소</div>' +
+      (globalUrl ? '<div class="nas-effective-url">' + esc(globalUrl) + '</div>' : '<p class="card-sub" style="margin:0">아직 공통 기본 주소가 없어요. <b>자료 폴더 · 시스템 정보</b>에서 넣거나, 아래에서 멤버별 주소를 지정하세요.</p>') +
+      '<p class="card-sub">멤버의 개인 주소가 비어 있으면 이 공통 주소로 연결돼요. 비밀번호는 저장하지 않으며 아이디·폴더 메모만 남깁니다.</p></div></div>' +
+      '<div class="section"><div class="card"><div class="card-title">교역자·직원 ' + members.length + '명</div>';
+    members.forEach(function (m) {
+      var nas = memberNasOf(m);
+      var self = String(m.id) === String(state.me.id);
+      var disabled = !!nas.disabledByAdmin;
+      var enabledNow = !!nas.enabled;
+      var eff = safeHttpUrl(nas.effectiveUrl, 500);
+      var statusPill = disabled ? '<span class="pill r">차단</span>'
+        : (nas.isCustomUrl ? '<span class="pill b">개인 지정</span>'
+          : (enabledNow && eff ? '<span class="pill g">공통 기본값</span>' : '<span class="pill">주소 없음</span>'));
+      html += '<div class="admin-nas-member" data-member="' + esc(m.id) + '">' +
+        '<div class="admin-nas-head">' + avatarHtml(m.name, m.id) +
+        '<div class="grow"><div class="admin-member-name">' + esc(m.name) + (m.role ? '<span class="member-role">' + esc(m.role) + '</span>' : '') + ' ' + groupPillHtml(memberGroup(m)) +
+        (self ? ' <span class="pill b">나</span>' : '') + (!m.active ? ' <span class="pill r">비활성</span>' : '') + '</div>' +
+        '<div class="admin-member-sub">' + statusPill + (eff ? '<span class="nas-mini-url">' + esc(eff) + '</span>' : '') + '</div></div></div>' +
+        '<div class="admin-nas-controls">' +
+        '<label class="switch-row nas-allow-row"><span class="switch-label" style="font-size:13px">NAS 허용</span><span class="switch"><input type="checkbox" class="admin-nas-enabled" data-member="' + esc(m.id) + '"' + (enabledNow ? ' checked' : '') + ' aria-label="' + esc(m.name) + ' NAS 허용"><span class="slider"></span></span></label>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-action="admin-nas-edit" data-member="' + esc(m.id) + '">' + (state.nasEditId === m.id ? '닫기' : '주소·메모 수정') + '</button>' +
+        '</div>' +
+        ((nas.folderHint || nas.userHint) ? '<div class="admin-nas-memo">' + (nas.folderHint ? '폴더: ' + esc(nas.folderHint) : '') + (nas.folderHint && nas.userHint ? ' · ' : '') + (nas.userHint ? '아이디: ' + esc(nas.userHint) : '') + '</div>' : '') +
+        (state.nasEditId === m.id ? adminNasEditFormHtml(m) : '') +
+        '</div>';
+    });
+    html += '</div><p class="card-sub" style="padding:4px 4px 24px">NAS 허용을 끄면 그 멤버는 NAS ↗ 버튼이 숨겨지고 설정에서도 직접 바꿀 수 없어요. 다시 켜면 이전에 적어 둔 주소·메모가 그대로 연결됩니다.</p></div></div>';
+    $('overlay').innerHTML = html;
+  }
+
+  function toggleAdminMemberNas(memberId, allow) {
+    var m = memberById(memberId); if (!m) return;
+    var prev = m.nas ? cloneNas(m.nas) : null;
+    var optimistic = cloneNas(memberNasOf(m));
+    optimistic.enabledRaw = allow ? 'Y' : 'N';
+    optimistic.disabledByAdmin = !allow;
+    optimistic.enabled = allow ? true : false;
+    if (allow) optimistic.effectiveUrl = optimistic.url || safeHttpUrl(optimistic.globalPortalUrl || (state.settings && state.settings.nasPortalUrl) || '', 500);
+    updateMemberNasLocal(memberId, optimistic);
+    renderChrome();
+    if (state.overlayMode === 'admin') renderOverlay();
+    api('admin.member.nas.update', { memberId: memberId, nasEnabled: allow ? 'Y' : 'N' }).then(function (res) {
+      if (res && res.member && res.member.nas) updateMemberNasLocal(memberId, res.member.nas);
+      if (res && res.myNas && state.me && String(state.me.id) === String(memberId)) { state.myNas = res.myNas; state.me.myNas = res.myNas; }
+      renderChrome();
+      if (state.overlayMode === 'admin') renderOverlay();
+      toast(m.name + ' 님의 NAS 접근을 ' + (allow ? '허용했어요.' : '꺼 두었어요.'));
+    }).catch(function (e) {
+      if (prev) updateMemberNasLocal(memberId, prev); else if (m.nas) delete m.nas;
+      renderChrome();
+      if (state.overlayMode === 'admin') renderOverlay();
+      toast('NAS 허용 설정을 바꾸지 못했어요: ' + (e && e.message ? e.message : e), 3600);
+    });
+  }
+
+  function saveAdminMemberNas(memberId, form) {
+    var m = memberById(memberId); if (!m || !form) return;
+    var urlInput = form.querySelector('.admin-nas-url');
+    var folderInput = form.querySelector('.admin-nas-folder');
+    var userInput = form.querySelector('.admin-nas-user');
+    var urlVal = urlInput ? String(urlInput.value || '').trim() : '';
+    var fhVal = folderInput ? String(folderInput.value || '').trim() : '';
+    var uhVal = userInput ? String(userInput.value || '').trim() : '';
+    if (urlVal && !safeHttpUrl(urlVal, 500)) { toast('NAS 주소는 http:// 또는 https:// 로 시작하는 웹 주소만 쓸 수 있습니다.'); return; }
+    var prev = m.nas ? cloneNas(m.nas) : null;
+    var optimistic = cloneNas(memberNasOf(m));
+    optimistic.url = safeHttpUrl(urlVal, 500);
+    optimistic.isCustomUrl = !!optimistic.url;
+    optimistic.effectiveUrl = optimistic.url || safeHttpUrl(optimistic.globalPortalUrl || (state.settings && state.settings.nasPortalUrl) || '', 500);
+    optimistic.folderHint = fhVal;
+    optimistic.userHint = uhVal;
+    if (optimistic.enabledRaw === 'Y') optimistic.enabled = true;
+    else if (optimistic.enabledRaw === 'N' || optimistic.disabledByAdmin) optimistic.enabled = false;
+    else optimistic.enabled = !!optimistic.effectiveUrl;
+    updateMemberNasLocal(memberId, optimistic);
+    renderChrome();
+    if (state.overlayMode === 'admin') renderOverlay();
+    api('admin.member.nas.update', { memberId: memberId, nasUrl: urlVal, nasFolderHint: fhVal, nasUserHint: uhVal }).then(function (res) {
+      if (res && res.member && res.member.nas) updateMemberNasLocal(memberId, res.member.nas);
+      if (res && res.myNas && state.me && String(state.me.id) === String(memberId)) { state.myNas = res.myNas; state.me.myNas = res.myNas; }
+      state.nasEditId = null;
+      renderChrome();
+      if (state.overlayMode === 'admin') renderOverlay();
+      toast(m.name + ' 님의 NAS 설정을 저장했어요.');
+    }).catch(function (e) {
+      if (prev) updateMemberNasLocal(memberId, prev);
+      renderChrome();
+      if (state.overlayMode === 'admin') renderOverlay();
+      toast('NAS 설정을 저장하지 못했어요: ' + (e && e.message ? e.message : e), 3600);
+    });
   }
 
   function renderAdminWorship() {
@@ -4064,11 +4311,11 @@
       '<input class="input" id="calendarId" value="' + esc(s.calendarId || '') + '" maxlength="200" placeholder="…@group.calendar.google.com">' +
       '<p class="card-sub">비워 두면 캘린더 연동을 끄고 업무 마감 일정만 표시해요. 주소를 바꾸면 「행정도우미」 버튼 링크가 바뀝니다.</p></div>' +
       '<div class="card"><div class="card-title">NAS 바로가기 · 주 1회 백업</div>' +
-      '<div class="field-label">NAS 외부접속 주소 <span class="hint">비우면 버튼이 안내를 보여줘요</span></div>' +
+      '<div class="field-label">공통 기본 NAS 주소 <span class="hint">개인 주소가 없는 멤버에게 적용</span></div>' +
       '<input class="input" id="nasPortalUrl" value="' + esc(s.nasPortalUrl || '') + '" maxlength="500" placeholder="https://nas.example.com/" inputmode="url" spellcheck="false">' +
       '<div class="field-label" style="margin-top:10px">PC 탐색기 주소 안내 <span class="hint">선택</span></div>' +
       '<input class="input" id="nasSmbHint" value="' + esc(s.nasSmbHint || '') + '" maxlength="200" placeholder="\\\\NAS이름\\backup\\업무지시_자료" spellcheck="false">' +
-      '<p class="card-sub">주소는 <b>http:// 또는 https://</b> 로 시작해야 하며 서버 설정에만 저장됩니다. 앱 코드에는 주소·IP·계정을 넣지 않아요. 주 1회 NAS 백업은 저장소의 <b>ops/nas-weekly-backup/</b> 스크립트로 실행합니다.</p></div>' +
+      '<p class="card-sub">주소는 <b>http:// 또는 https://</b> 로 시작해야 하며 서버 설정에만 저장됩니다. 앱 코드에는 주소·IP·계정을 넣지 않아요. 멤버별 개인 주소·허용 여부는 <b>멤버별 NAS 권한·기본값 관리</b>에서 정하고, 각자 <b>설정 → 내 NAS 접속 설정</b>에서 주소를 바꿀 수 있어요. 주 1회 NAS 백업은 저장소의 <b>ops/nas-weekly-backup/</b> 스크립트로 실행합니다.</p></div>' +
       '<div class="card"><div class="card-title">근무 시간 · 채팅방 알림</div>' +
       '<label class="switch-row"><span class="switch-label" style="font-size:13px">관리직원(관리권사) 근무시간 유동</span><span class="switch"><input type="checkbox" id="facilityFlexHours"' + (s.facilityFlexHours !== 'N' ? ' checked' : '') + '><span class="slider"></span></span></label>' +
       '<p class="card-sub">켜면 관리직원은 업무 시간(화~토 09:30~17:30 · 주일 08:00~20:00) 밖에도 언제든 사용할 수 있어요. 기본 켜짐 — 개인별로는 직원 정보 수정에서 따로 정할 수 있습니다.</p>' +
@@ -4260,6 +4507,7 @@
     if (!name) { toast('이름을 입력하세요.'); return; }
     api('me.update', { name: name, role: role }).then(function (res) {
       state.me.name = res.me.name; state.me.role = res.me.role;
+      if (res.myNas) { state.myNas = res.myNas; state.me.myNas = res.myNas; }
       toast('내 정보를 저장했어요.');
       renderChrome(); renderMain();
     }).catch(function (e) { toast(e.message); });
@@ -4275,6 +4523,7 @@
     };
     api('me.update', { notify: notify }).then(function (res) {
       state.me.notify = res.me.notify;
+      if (res.myNas) { state.myNas = res.myNas; state.me.myNas = res.myNas; }
       toast('알림 설정을 저장했어요.');
       renderMain();
     }).catch(function (e) { toast(e.message); });
@@ -4663,6 +4912,9 @@
       case 'leave-room': leaveRoom(); break;
       case 'open-nas': openNasPortal(); break;
       case 'copy-nas-smb': copyWithFallback(t.getAttribute('data-text') || nasSmbHintText(), 'NAS 주소를 복사했어요.'); break;
+      case 'my-nas-reset-url': resetMyNasUrl(); break;
+      case 'admin-nas-edit': { var neId = t.getAttribute('data-member') || ''; state.nasEditId = (state.nasEditId === neId) ? null : neId; if (state.overlayMode === 'admin') renderOverlay(); break; }
+      case 'admin-nas-edit-cancel': state.nasEditId = null; if (state.overlayMode === 'admin') renderOverlay(); break;
       case 'toggle-notice': toggleNoticeExpanded(); break;
       case 'open-notice-editor': openNoticeEditor(t.getAttribute('data-id') || ''); break;
       case 'open-notice-history': openNoticeHistory(); break;
@@ -4778,7 +5030,7 @@
       case 'test-push': testPush(); break;
       case 'install-app': doInstall(); break;
       case 'admin-open': openAdmin(t.getAttribute('data-admin')); break;
-      case 'admin-back': state.adminView = null; state.memberEditId = null; state.overlayMode = null; renderOverlay(); renderChrome(); renderMain(); break;
+      case 'admin-back': state.adminView = null; state.memberEditId = null; state.nasEditId = null; state.overlayMode = null; renderOverlay(); renderChrome(); renderMain(); break;
       case 'refresh-now': refreshNow(); break;
       case 'copy-invite': {
         var m = memberById(t.getAttribute('data-member'));
@@ -4981,7 +5233,9 @@
 
     document.addEventListener('submit', function (ev) {
       var form = ev.target;
-      if (!form || !form.id) return;
+      if (!form) return;
+      if (form.classList && form.classList.contains('admin-nas-form')) { ev.preventDefault(); saveAdminMemberNas(form.getAttribute('data-member'), form); return; }
+      if (!form.id) return;
       if (form.id === 'loginForm') {
         ev.preventDefault();
         var tok = ($('loginToken') ? $('loginToken').value : '').trim();
@@ -4995,6 +5249,7 @@
       if (form.id === 'composeForm') { ev.preventDefault(); submitCompose(); return; }
       if (form.id === 'assignForm') { ev.preventDefault(); submitAssign(); return; }
       if (form.id === 'meForm') { ev.preventDefault(); saveMe(); return; }
+      if (form.id === 'myNasForm') { ev.preventDefault(); saveMyNas(); return; }
       if (form.id === 'notifyForm') { ev.preventDefault(); saveNotify(); return; }
       if (form.id === 'adminAddForm') { ev.preventDefault(); addMember(); return; }
       if (form.id === 'memberEditForm') { ev.preventDefault(); saveMemberEdit(form.getAttribute('data-member')); return; }
@@ -5041,6 +5296,9 @@
 
     document.addEventListener('change', function (ev) {
       if (ev.target && ev.target.id === 'noticeNotifyPush' && state.noticeUi && state.noticeUi.editor) state.noticeUi.editor.notifyPush = !!ev.target.checked;
+      if (ev.target && ev.target.classList && ev.target.classList.contains('admin-nas-enabled')) {
+        toggleAdminMemberNas(ev.target.getAttribute('data-member'), !!ev.target.checked);
+      }
       if (ev.target && ev.target.id === 'fileInput') {
         if (state.fileTarget === 'resume') handleResumeFiles(ev.target.files);
         else addFiles(ev.target.files);

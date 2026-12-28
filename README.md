@@ -45,6 +45,16 @@
 | **알림함** | 앱 안 알림 목록(읽음 처리), 앱을 열고 있을 때도 새 알림을 로컬 알림으로 표시(웹 푸시 미지원 브라우저의 대체) |
 | **관리자** | 교역자·직원 추가(이름·직군·직분·관리자 권한)·초대 링크 복사·카톡용 문구·링크 재발급·정보(이름/직군/직분) 수정·비활성화·완전 삭제, 예배 시간 억제 구간 편집, 자료 폴더 이름 변경, VAPID/릴레이 상태 보기 |
 
+## v1.7.1 변경 사항
+
+| 기능 | 내용 |
+| --- | --- |
+| **개인별 NAS 설정 (v1.7.1)** | NAS 접근 권한이 교역자·직원마다 달라, **관리자가 멤버별 기본값을 지정하고 각자 설정에서 주소·메모를 바꿀 수 있게** 했습니다. 시트 「교역자」 끝에 `nasEnabled`(Y·N·빈 값 자동) · `nasUrl`(개인 주소, 비우면 공통 기본값 `설정.nasPortalUrl` 로 폴백) · `nasFolderHint`(폴더/권한 메모) · `nasUserHint`(아이디 메모) 4열만 추가하며 빈 값 기존 행과 100% 호환됩니다. **비밀번호는 받지도 저장하지도 않습니다**(비밀번호 필드 전송 시 `BAD_REQUEST`, 아이디 메모만 저장 — 브라우저/휴대폰 자동완성 사용 안내). 서버·클라이언트 모두 `http://`·`https://` 만 허용(`javascript:`·`data:`·`file:` 등 거부) |
+| **본인 수정 (`settings.myNas.update`)** | 모든 로그인 멤버가 `설정 → 「내 NAS 접속 설정」` 카드에서 자기 개인 주소·폴더/권한 메모·아이디 메모를 수정하고 **「기본값으로 되돌리기」**로 공통 주소로 되돌릴 수 있습니다. 자기 자신만 수정 가능(다른 `memberId` 지정 시 `FORBIDDEN`), `nasEnabled` 변경은 관리자 전용(`FORBIDDEN`). 저장은 **낙관적 UI**(서버 실패 시 롤백+토스트). 관리자가 `nasEnabled='N'` 으로 꺼 두면 「관리자가 이 계정의 NAS 접근을 꺼 두었어요.」 안내만 보이고 저장이 차단됩니다 |
+| **관리자 지정 (`admin.member.nas.update`·`admin.members.list`)** | 설정 → 관리자 → **「멤버별 NAS 권한·기본값 관리」**에서 멤버별 `NAS 허용` 토글과 개인 주소·폴더/권한 메모·아이디 메모를 관리합니다(관리자만, 비관리자 `FORBIDDEN`). 390px 모바일에서 가로 넘침 없는 목록·펼침 편집 폼 |
+| **헤더 `NAS ↗` 버튼** | 로그인한 본인의 해석된 `myNas.effectiveUrl`(개인 주소 우선, 없으면 공통 기본값)로 엽니다. `!myNas.enabled || !myNas.effectiveUrl` 이면 헤더·일정·설정 바로가기에서 숨깁니다. `sync`/`me` 응답에는 **본인 `myNas` 만** 내려가며 다른 멤버의 NAS 주소·메모는 비관리자에게 절대 노출하지 않습니다. |
+| **캐시·성능 (v1.7.1)** | NAS 저장 시 `MEMBERS` 스냅샷을 즉시 무효화하고 `dataVersion` 을 올려 다음 `sync` 에 바로 반영합니다. 초기 로드 추가 왕복 0회(`sync` 번들). 390px·1280px UI 반응 측정값은 `tests/v171_ui_report.json` 의 `timings_ms` (모두 1,000ms 미만) |
+
 ## v1.7.0 변경 사항
 
 | 기능 | 내용 |
@@ -172,7 +182,7 @@ Apps Script V8 에는 WebCrypto·Node crypto 가 없지만, `Code.gs` 안에 **�
 
 | 시트 | 열 |
 | --- | --- |
-| `교역자` | id, token, name, role, isAdmin, active, createdAt, lastAccessAt, notifyJson, group(pastor·office·facility — 빈 값은 교역자), flexHours(빈 값 자동 · Y 유동 · N 공통 — v1.6.0) |
+| `교역자` | id, token, name, role, isAdmin, active, createdAt, lastAccessAt, notifyJson, group(pastor·office·facility — 빈 값은 교역자), flexHours(빈 값 자동 · Y 유동 · N 공통 — v1.6.0), nasEnabled(빈 값 자동 · Y 허용 · N 관리자 차단 — v1.7.1), nasUrl(개인 NAS 주소 — 비우면 공통 기본값), nasFolderHint(폴더/권한 메모), nasUserHint(아이디 메모 — 비밀번호 저장 안 함) |
 | `업무` | id, title, content, createdBy, createdAt, updatedAt, dueDate, archived, archivedAt, category(pastor·office·facility·common — 빈 값은 공통), originMessageId(파생 업무의 원본 단체창 메시지 — v1.6.0) |
 | `대상자` | id, taskId, memberId, status, assignedAt, readAt, startedAt, doneAt |
 | `메시지` | id, taskId, seq, senderId, kind(instruction·comment·system), body, createdAt, clientMsgId(중복 전송 방지 멱등 키 — v1.6.0. `taskId='group'` 이면 단체창) |
@@ -186,7 +196,7 @@ Apps Script V8 에는 WebCrypto·Node crypto 가 없지만, `Code.gs` 안에 **�
 
 ## 8. API (모두 `POST …/exec`, 본문 JSON `{action, token, …}`)
 
-`ping` · `sync` · `task.create` · `task.get` · `task.poll` · `task.comment` · `task.status` · `task.nudge` · `task.archive` · `task.delete` · `task.assign` · `group.get` · `group.poll` · `group.post` · `group.read` · `rooms.list` · `room.create` · `room.update` · `calendar.list` · `member.add` · `member.update` · `member.reissue` · `member.delete` · `me.update` · `push.subscribe` · `push.unsubscribe` · `push.test` · `settings.update` · `file.get` · `upload.simple` · `upload.session` · `upload.complete` · `upload.list` · `upload.resume` · `upload.discard` · `notif.readAll`
+`ping` · `sync` · `settings.myNas.update` · `admin.member.nas.update` · `admin.members.list` · `task.create` · `task.get` · `task.poll` · `task.comment` · `task.status` · `task.nudge` · `task.archive` · `task.delete` · `task.assign` · `group.get` · `group.poll` · `group.post` · `group.read` · `rooms.list` · `room.create` · `room.update` · `calendar.list` · `member.add` · `member.update` · `member.reissue` · `member.delete` · `me.update` · `push.subscribe` · `push.unsubscribe` · `push.test` · `settings.update` · `file.get` · `upload.simple` · `upload.session` · `upload.complete` · `upload.list` · `upload.resume` · `upload.discard` · `notif.readAll`
 
 - **이중 업로드(v1.4.0)**: `task.create`·`task.comment` 는 `attachmentCount`(0~100)를 받아, 파일은 나중에 하나씩 올린다고 알려 줍니다(내용이 비어도 파일이 있으면 허용). `upload.simple` `{taskId, messageId, file:{name, mime, data}}`(10MB 이하, 1요청 1파일) · `upload.session` `{taskId, messageId, name, mime, size}`(10MB 초과~1GB → `{uploadId, uploadUrl, chunkSize, name, size}`) · `upload.complete` `{uploadId, fileId}`. 첨부는 그 메시지를 보낸 사람 또는 관리자만 그 메시지에 붙일 수 있고, 메시지당 100개까지입니다. `sync.settings` 에 `maxFileMB:1024`, `maxFiles:100`, `directThresholdMB:10`, `chunkSizeBytes:8388608` 이 포함됩니다. 10MB 초과 첨부 메타에는 `direct:true` 와 `driveUrl` 이 붙습니다.
 
@@ -198,6 +208,7 @@ Apps Script V8 에는 WebCrypto·Node crypto 가 없지만, `Code.gs` 안에 **�
 - **v1.5.0 API**: `task.create` 응답 `{taskId, messageId, attachments, attachmentPending, category, categoryLabel, task(목록 요약), detail(task.get 과 같은 상세), dataVersion}`. `task.comment` 응답에도 `dataVersion`. `sync` 는 `dataVersion` 을 돌려주고 `since=<dataVersion>` 이면 `{unchanged:true, dataVersion, outsideWorkHours, workHoursLabel, nextOpenAt, serverTime, version}` 만 반환(시트를 읽지 않음). 비업무 시간 차단 응답의 `dataVersion` 은 `blocked:<버전>` 표식이라 업무 시간이 열린 첫 sync 는 항상 전체를 받습니다. `task.get` 은 실제 변화(`addedSystem`: 미확인→확인)가 있을 때만 데이터 버전을 올립니다. 다른 교역자의 `token` 은 관리자 `sync`·`member.add`·`member.reissue`(관리자 전용) 외에는 어떤 응답에도 포함되지 않습니다.
 - **v1.6.0 API**: `group.get {limit, aroundMessageId, markRead}` → `{channel:{id,title,lastSeq,readSeq,memberCount}, messages[{id,seq,senderId,senderName,kind,body,createdAt,clientMsgId,attachments,assignments:[{taskId,title,dueDate,archived,statusCounts,total,allDone,canOpen,createdBy,createdByName,targets:[{memberId,name,status}]}]}], me:{id,isAdmin,isLeader,canCreate,flexHours}, dataVersion, serverTime}`. `group.poll {afterSeq, sinceData}` → 변동 없으면 `{unchanged:true,lastSeq,readSeq,dataVersion,serverTime,outsideWorkHours,nextOpenAt}`(시트 읽기 0, 락 없음), 변동 있으면 `{unchanged:false, messages, lastSeq, readSeq, badgeUpdates:{msgId:[배지…]}, dataVersion, …}`. `group.post {body, attachments?, attachmentCount?, clientMsgId}` → `{messageId, seq, message, clientMsgId, dataVersion, duplicate?}` (`groupNotify='N'` 이면 알림 생략). `group.read {seq}` → `{readSeq}`(줄지 않음). `task.assign {messageId, title?, content?, targetIds, dueDate?, category?, clientMsgId}` → `task.create` 와 같은 모양 + `originMessageId`, `groupSystemSeq`. `task.poll {taskId, afterSeq?, sinceData}` → 변동 없으면 `{unchanged:true,lastSeq,archived,dataVersion}`, 변동 있으면 `task.get` 과 같은 상세 + `addedSystem:false`(쓰기 0). `upload.list` → `{uploads:[{uploadId,taskId,target,messageId,name,mime,size,createdAt}]}`(본인 것만, 세션 URI 없음). `upload.resume {uploadId}` → `{uploadId, uploadUrl, chunkSize, name, mime, size, taskId, messageId}`(본인 것만, 7일 지났거나 버려진 세션은 `SESSION_EXPIRED`/`BAD_REQUEST`). `upload.discard {uploadId}` → `{discarded:true}`. `clientMsgId` 는 `group.post`·`task.comment`·`task.create`·`task.assign` 모두에서 멱등(같은 발신자·같은 키 → 기존 결과 + `duplicate:true`). `sync` 응답에 `group` 요약(`{id,title,lastSeq,readSeq,unreadCount,lastMessage}`)과 `me.isLeader`·`me.canCreate`·`me.flexHours` 가 추가되고, 비업무 시간 차단 응답에는 `group:null` 이 들어갑니다. `settings.update`·`member.update` 는 `facilityFlexHours`/`groupNotify`/`flexHours` 를 받습니다. `알림` 행 type `group` 은 `view:'group'`, `url:…?group=1` 로 발송됩니다.
 - **다중 채팅방 · 일정 API (v1.6.0)**: `rooms.list` → `{rooms:[{id,name,type,members,memberIds,memberCount,lastSeq,readSeq,unreadCount,lastAt,lastMessage,canManage,archived}], me, outsideWorkHours, workHoursLabel, nextOpenAt, dataVersion}` (전체 채팅방 맨 위 + 나머지 lastAt 내림차순, 읽기 전용·락 없음). `room.create {type:'group'|'direct', name?, memberIds?, memberId?}` → `{room, existing, restored}` — 교역자 이상만(비교역자 `FORBIDDEN`), 만든 사람 자동 포함, 1:1 은 `dm:{작은id}_{큰id}` 로 중복 불가(보관된 방은 되살림). `room.update {roomId, name?, memberIds?/addMemberIds?/removeMemberIds?, archived?}` — 만든 사람·관리자·방에 속한 교역자 이상만, `all`(전체 채팅방)·`direct` 멤버 변경 불가. `group.get/poll/post/read`·`file.get`·`upload.*`·`task.assign` 은 선택적 `roomId`(기본 `group`)를 받아 **초대된 멤버만** 허용(관리자도 비회원 방은 FORBIDDEN), `group.post` 푸시는 그 방의 다른 활성 멤버에게만 `taskId=roomId` 로 발송. `calendar.list {year?, month?}` → `{connected, calendarConfigured, events:[{id,title,start,end,allDay,location,description}], tasks:[{id,title,dueDate,categoryLabel,createdByName,total,statusCounts,allDone,my}], year, month, ym, rangeStart, rangeEnd, calendarNote?, calendarId?(관리자만)}` (CalendarApp 권한/캘린더 없음 → 오류 없이 `connected:false`, 일정 5분 CacheService 캐시). `settings.update` 는 `adminHelperUrl`(기본 `https://iseongsan-web.github.io/church-admin-helper/`)과 `calendarId`를 받습니다.
+- **개인별 NAS API (v1.7.1)**: `sync`·`me.update` 응답에 본인 `myNas:{enabled, disabledByAdmin, enabledRaw, url, effectiveUrl, isCustomUrl, folderHint, userHint, globalPortalUrl}` 가 포함됩니다(관리자 `sync`·`admin.members.list` 의 각 멤버에는 `nas` 가 함께 내려가고, 비관리자 응답의 다른 멤버에는 `nas`·`token` 이 전혀 없습니다). `settings.myNas.update {nasUrl?, nasFolderHint?, nasUserHint?}`(본인만, 비우면 공통 폴백, `nasEnabled` 지정 시 `FORBIDDEN`, 관리자 차단 상태면 `FORBIDDEN`). `admin.member.nas.update {memberId, nasEnabled?, nasUrl?, nasFolderHint?, nasUserHint?}` · `admin.members.list`(관리자 전용). 비밀번호 필드(`password`·`nasPassword` 등)가 비어 있지 않으면 `BAD_REQUEST` 로 거부하며 응답·시트 어디에도 비밀번호를 저장하지 않습니다. 성공 시 `dataVersion` 이 갱신되고 `MEMBERS` 스냅샷 캐시가 즉시 무효화됩니다.
 - **읽기/쓰기 락 분리(v1.6.0)**: 쓰기 API만 `LockService` 로 직렬화합니다. `sync`·`file.get`·`ping`·`group.poll`·`task.poll`·`upload.list`·`upload.resume` 은 락을 잡지 않으며, `task.poll`·`group.poll` 은 시트에 쓰지 않습니다. `task.create`·`task.comment`·`task.assign`·`group.post` 의 웹 푸시 발송은 락을 놓은 뒤에 하고, 발송 상태(`sent`/`failed`/`pending`) 기록만 짧게 다시 잠급니다. 스냅샷 캐시는 `CacheService` 90KB 청크(`WT_SNAP_<dataVersion>_<시트>`)이고, 쓰기 요청 처리 중에는 스냅샷을 읽지 않고(`__dirtyExec`) 버전이 바뀌면 새 키가 됩니다. 7일 지난 `pending` 업로드 세션은 `upload.list`/`upload.session`/`upload.complete` 때 `expired` 로 정리됩니다.
 
 ## 9. 검증
@@ -217,14 +228,16 @@ python3 tests/v150_ui_test.py       # v1.5.0 UI 52개 확인(SW network-first·�
 python3 tests/v160_test.py          # v1.6.0 백엔드 152개 확인(17:30 경계·유동 근무·권한·단체창·업무로 배정·배지·멱등·무락 폴링·스냅샷 캐시·업로드 복구·하위 호환)
 python3 tests/v160_ui_test.py       # v1.6.0 UI 79개 확인(6탭·채팅방·낙관 말풍선·실패 재보내기·배정 시트·배지·task.poll/group.poll 4/8/60초·백그라운드 업로드·재시도·IndexedDB 복원·배너·17:30 안내·유동 근무·관리자 설정·데스크톱 1280)
 python3 tests/v170_test.py          # v1.7.0 백엔드 93개 확인(공지 RBAC·방 격리·버전 충돌·소프트 삭제·하위 호환·NAS 스킴 검증·backup.manifest·캐시 무효화)
-python3 tests/v170_ui_test.py       # v1.7.0 UI 51개 확인(공지 바 접기/펼치기·이전 공지·관리자 낙관 CRUD·비관리자 읽기 전용·NAS 설정됨/미설정·<1,000ms 타이밍)
+python3 tests/v170_ui_test.py       # v1.7.0 UI 52개 확인(공지 바 접기/펼치기·이전 공지·관리자 낙관 CRUD·비관리자 읽기 전용·공통 NAS 열기·<1,000ms 타이밍)
+python3 tests/v171_test.py          # v1.7.1 백엔드 80개 확인(개인별 NAS 4열 스키마·본인 수정·관리자 지정·비노출·스킴/비밀번호 거부·차단·캐시 무효화)
+python3 tests/v171_ui_test.py       # v1.7.1 UI 44개 확인(내 NAS 카드 낙관 저장/롤백/되돌리기·관리자 멤버 목록 9명 390px·차단 숨김·XSS·<1,000ms)
 python3 tests/backup_test.py        # NAS 백업 스크립트 38개 확인(정적 검사 + 규칙 미러 시뮬레이션)
 python3 tests/rooms_test.py         # 다중 채팅방 백엔드 97개 확인(채팅방 시트·rooms.list/create/update·1:1 중복 방지·멤버 전용 격리·푸시 수신자·task.assign·보관·정렬·안 읽음·근무시간)
 python3 tests/rooms_ui_test.py      # 다중 채팅방·일정·행정도우미 UI 58개 확인(6탭 390px·목록·만들기 시트 프리셋·1:1·방 설정·배정 미리 선택·알림 딥링크·월간 달력·흰색 불투명 시트·데스크톱 1280, 스크린샷 rooms-01~05)
 python3 tests/calendar_test.py      # 일정·행정도우미 백엔드 29개 확인(calendar.list 연결/폴백·5분 캐시·업무 마감 권한·adminHelperUrl 설정)
 ```
 
-`ui_test.py` 는 같은 백엔드(`Code.gs`)를 QuickJS로 돌려 API 응답을 만들고, Playwright Chromium(390×844)으로 실제 화면을 조작해 검증합니다. 스크린샷은 `downloads/church-task-talk/` 에 저장됩니다.
+`ui_test.py` 는 같은 백엔드(`Code.gs`)를 QuickJS로 돌려 API 응답을 만들고, Playwright Chromium(390×844)으로 실제 화면을 조작해 검증합니다. 스크린샷은 `downloads/church-task-talk/` 에 저장됩니다(v1.7.1: `v171-member-nas-settings.png`, `v171-admin-member-nas-list.png`).
 
 ## 10. 파일 첨부(새 업무 작성)
 
@@ -233,4 +246,4 @@ python3 tests/calendar_test.py      # 일정·행정도우미 백엔드 29개 �
 - 선택된 파일 목록은 `max-height` 스크롤 영역에 **총 N개 · 용량** 요약과 **전체 비우기** 버튼과 함께 표시됩니다. 10MB를 넘는 파일은 칩에 **드라이브 직접** 배지가 붙고, 전송 시 브라우저가 공유드라이브로 직접 청크 업로드합니다.
 - 전송 중에는 진행 바와 `파일 3/12 · 42% · 공유드라이브 직접 업로드 중` 상태가 표시되고, 업로드 중 탭을 닫으려 하면 브라우저가 이탈 경고(`beforeunload`)를 띄웁니다. 중간에 실패하면 「남은 파일 다시 시도」 버튼으로 멈춘 파일부터 이어서 올립니다(이미 만들어진 업무·메시지에 그대로 붙음).
 - 업무 상세 대화방의 댓글 입력 영역(`.composer`)에도 파일을 끌어다 놓을 수 있습니다.
-- v1.5.0 부터 앱 핵심 파일은 **network-first** 라 새 배포가 바로 반영됩니다. 그래도 `index.html` 의 자산 쿼리(`?v=1.7.0`)와 `sw.js` 의 `CACHE_NAME`(`church-task-talk-v8`), `app.js` 의 `APP_VERSION`, `gas-backend/Code.gs` 의 `APP.VERSION` 은 함께 올립니다.
+- v1.5.0 부터 앱 핵심 파일은 **network-first** 라 새 배포가 바로 반영됩니다. 그래도 `index.html` 의 자산 쿼리(`?v=1.7.1`)와 `sw.js` 의 `CACHE_NAME`(`church-task-talk-v9`), `app.js` 의 `APP_VERSION`, `gas-backend/Code.gs` 의 `APP.VERSION` 은 함께 올립니다.

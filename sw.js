@@ -6,10 +6,10 @@
  *  · 오프라인일 때만 캐시로 대신합니다.
  *  · 새 워커는 즉시 활성화(skipWaiting + clients.claim)되고, 페이지는 controllerchange 에서 한 번 새로고침합니다.
  */
-const SW_VERSION = '1.7.0';
-const CACHE_NAME = 'church-task-talk-v8';
+const SW_VERSION = '1.7.1';
+const CACHE_NAME = 'church-task-talk-v9';
 const CORE_ASSETS = [
-  './', './index.html', './styles.css?v=1.7.0', './app.js?v=1.7.0', './manifest.json?v=1.7.0',
+  './', './index.html', './styles.css?v=1.7.1', './app.js?v=1.7.1', './manifest.json?v=1.7.1',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png'
 ];
 

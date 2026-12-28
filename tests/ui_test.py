@@ -324,7 +324,7 @@ def main():
         admin.wait_for_selector('.task-item')
         admin.locator('.tabbar button[data-view="settings"]').click()
         admin.wait_for_selector('#meForm')
-        check('설정 탭(관리자): 관리자 메뉴 3개', admin.locator('[data-action="admin-open"]').count() == 3)
+        check('설정 탭(관리자): 관리자 메뉴 4개(교역자·직원 / 멤버별 NAS / 예배 시간 / 자료 폴더·시스템)', admin.locator('[data-action="admin-open"]').count() == 4 and admin.locator('[data-action="admin-open"][data-admin="nas"]').count() == 1)
         shot(admin, '15-settings-admin.png')
         admin.locator('[data-action="admin-open"][data-admin="members"]').click()
         admin.wait_for_selector('#adminAddForm')

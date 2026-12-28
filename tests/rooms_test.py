@@ -91,16 +91,16 @@ def main():
     # A. 「채팅방」 시트 자동 생성 · 기본 행 · 기존 시트 스키마 불변
     # =================================================================
     hdr_rooms = sheet_headers(env, '채팅방')
-    check('시트 「채팅방」 자동 생성·열 9개(v1.7.0 activeNoticeId 추가, 기존 8열 유지)',
+    check('시트 「채팅방」 자동 생성·열 9개(v1.7.1 activeNoticeId 추가, 기존 8열 유지)',
           hdr_rooms == ['id', 'name', 'type', 'memberIdsJson', 'createdBy', 'createdAt', 'active', 'archived', 'activeNoticeId'], hdr_rooms)
     rooms0 = table(env, 'ROOMS')
     check('firstSetup: 전체 채팅방 행(id=group·type=all·name=전체 채팅방·active=Y·archived=N)',
           len(rooms0) == 1 and rooms0[0]['id'] == 'group' and rooms0[0]['type'] == 'all'
           and rooms0[0]['name'] == '전체 채팅방' and rooms0[0]['active'] == 'Y' and rooms0[0]['archived'] == 'N', rooms0)
-    check('기존 시트 스키마 불변: 메시지·첨부파일·읽음·업무·대상자·교역자 열 수 그대로',
+    check('기존 시트 스키마 불변: 메시지·첨부파일·읽음·업무·대상자 열 수 그대로 · 교역자 15열(v1.7.1 NAS 4열 추가)',
           sheet_headers(env, '메시지') == ['id', 'taskId', 'seq', 'senderId', 'kind', 'body', 'createdAt', 'clientMsgId']
           and len(sheet_headers(env, '첨부파일')) == 10 and sheet_headers(env, '읽음') == ['taskId', 'memberId', 'lastReadSeq', 'updatedAt']
-          and len(sheet_headers(env, '업무')) == 11 and len(sheet_headers(env, '대상자')) == 8 and len(sheet_headers(env, '교역자')) == 11,
+          and len(sheet_headers(env, '업무')) == 11 and len(sheet_headers(env, '대상자')) == 8 and len(sheet_headers(env, '교역자')) == 15,
           (sheet_headers(env, '메시지'), sheet_headers(env, '읽음'), len(sheet_headers(env, '업무'))))
 
     # =================================================================

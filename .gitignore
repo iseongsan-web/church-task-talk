@@ -23,3 +23,5 @@ ops/nas-weekly-backup/*.log
 tests/v170_report.json
 tests/v170_ui_report.json
 tests/backup_report.json
+tests/v171_report.json
+tests/v171_ui_report.json

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""v1.7.0 백엔드 검증 — 채팅방 공지(관리자 전용 RBAC·방 격리·버전 충돌·소프트 삭제·activeNoticeId 하위 호환),
+"""v1.7.1 백엔드 검증 — 채팅방 공지(관리자 전용 RBAC·방 격리·버전 충돌·소프트 삭제·activeNoticeId 하위 호환),
 NAS 바로가기 설정(스킴 검증·하드코딩 금지), 관리자 전용 backup.manifest, CacheService 캐시 무효화.
 
 사용: python3 tests/v170_test.py
@@ -53,10 +53,10 @@ def main():
     app_text = (ROOT / 'app.js').read_text(encoding='utf-8')
     html_text = (ROOT / 'index.html').read_text(encoding='utf-8')
     sw_text = (ROOT / 'sw.js').read_text(encoding='utf-8')
-    check('서버 버전 v1.7.0', "VERSION: '1.7.0'" in code_text)
-    check('프런트 v1.7.0 · sw v8 · ?v=1.7.0 자산',
-          "var APP_VERSION = '1.7.0'" in app_text and "CACHE_NAME = 'church-task-talk-v8'" in sw_text
-          and "SW_VERSION = '1.7.0'" in sw_text and 'app.js?v=1.7.0' in html_text and '앱 v1.7.0' in html_text)
+    check('서버 버전 v1.7.1', "VERSION: '1.7.1'" in code_text)
+    check('프런트 v1.7.1 · sw v8 · ?v=1.7.1 자산',
+          "var APP_VERSION = '1.7.1'" in app_text and "CACHE_NAME = 'church-task-talk-v9'" in sw_text
+          and "SW_VERSION = '1.7.1'" in sw_text and 'app.js?v=1.7.1' in html_text and '앱 v1.7.1' in html_text)
     ip_re = re.compile(r'\b(?:192\.168|10\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}\b')
     for label, txt in (('Code.gs', code_text), ('app.js', app_text), ('index.html', html_text), ('sw.js', sw_text)):
         check(f'하드코딩 사설 IP 없음 ({label})', not ip_re.search(txt), ip_re.findall(txt)[:3])
@@ -91,7 +91,7 @@ def main():
     env.push.requests.clear()
 
     ping = env.call_raw('ping')
-    check('ping: version 1.7.0', ping['ok'] and ping['data']['version'] == '1.7.0', ping)
+    check('ping: version 1.7.1', ping['ok'] and ping['data']['version'] == '1.7.1', ping)
 
     # ---------------------------------------------------------------
     # ① 스키마: 채팅방 activeNoticeId 1열 추가 · 공지 시트 12열 · 하위 호환
@@ -319,7 +319,7 @@ def main():
     failed = len(CHECKS) - passed
     report = {'passed': passed, 'failed': failed, 'total': len(CHECKS), 'checks': CHECKS}
     (ROOT / 'tests' / 'v170_report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
-    print(f'\n=== v1.7.0 백엔드 검증: {passed}/{len(CHECKS)} 통과, 실패 {failed} ===')
+    print(f'\n=== v1.7.1 백엔드 검증: {passed}/{len(CHECKS)} 통과, 실패 {failed} ===')
     return 0 if failed == 0 else 1
 
 

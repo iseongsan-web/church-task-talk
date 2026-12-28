@@ -56,7 +56,7 @@ def main():
     admin = info['adminInviteUrl'].split('#token=')[1]
 
     ping = env.call_raw('ping')
-    check('ping: 버전 1.7.0(v1.5.0 기능 위에 누적)', ping['ok'] and ping['data']['version'] == '1.7.0', ping.get('data'))
+    check('ping: 버전 1.7.1(v1.5.0 기능 위에 누적)', ping['ok'] and ping['data']['version'] == '1.7.1', ping.get('data'))
 
     a = env.ok('member.add', admin, name='김은혜', role='전도사')['member']
     b = env.ok('member.add', admin, name='박준호', role='목사')['member']
@@ -118,7 +118,7 @@ def main():
     check('sync 응답에 dataVersion 포함', bool(d1), d1)
     same = env.ok('sync', admin, since=d1)
     check('변경 없음 + since == dataVersion → unchanged 만', same.get('unchanged') is True and 'tasks' not in same
-          and same.get('dataVersion') == d1 and same.get('outsideWorkHours') is False and same.get('version') == '1.7.0', same)
+          and same.get('dataVersion') == d1 and same.get('outsideWorkHours') is False and same.get('version') == '1.7.1', same)
     env.ctx.eval('_tableCache = {}; _ssCache = null; __env.sheetOps = {}')
     same2 = env.ok('sync', admin, since=d1)
     ops_unch = json.loads(env.ctx.eval('JSON.stringify(__env.sheetOps)'))
