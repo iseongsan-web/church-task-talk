@@ -248,10 +248,10 @@ def main():
           [(r['url'][-20:], r.get('error')) for r in env.push.requests])
     gr_all = notif_rows(env, type='group')
     gr = [r for r in gr_all if r['actorId'] == io1]
-    check('group 알림 행: g2(사무직원 발신)은 발신자 제외 활성 5명에게·제목 "💬 단체창 · 김사무"',
-          len(gr) == 5 and all(r['memberId'] != io1 for r in gr) and any('단체창 · 김사무' in r['title'] for r in gr)
+    check('group 알림 행: g2(사무직원 발신)은 발신자 제외 활성 5명에게·제목 "💬 전체 채팅방 · 김사무"',
+          len(gr) == 5 and all(r['memberId'] != io1 for r in gr) and any('전체 채팅방 · 김사무' in r['title'] for r in gr)
           and len(gr_all) == 10, (len(gr), len(gr_all)))
-    check('group 푸시 payload: view=group·url ?group=1', any((r.get('payload') or {}).get('view') == 'group' and (r.get('payload') or {}).get('url', '').endswith('?group=1') for r in env.push.requests if r.get('ok')))
+    check('group 푸시 payload: view=group·url ?view=group&roomId=group', any((r.get('payload') or {}).get('view') == 'group' and (r.get('payload') or {}).get('url', '').endswith('?view=group&roomId=group') and (r.get('payload') or {}).get('roomId') == 'group' for r in env.push.requests if r.get('ok')))
 
     sp = env.ok('sync', tp1)
     check('sync.group 요약(p1): lastSeq 2·unreadCount 2·lastMessage 미리보기',

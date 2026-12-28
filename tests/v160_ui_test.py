@@ -186,22 +186,29 @@ def main():
         admin.on('dialog', lambda d: d.accept())
         admin.set_default_timeout(30000)
         admin.goto(BASE + '#token=' + ta)
-        admin.wait_for_selector('.task-item')
+        admin.wait_for_selector('#tabBar button[data-view="group"]')
+        admin.wait_for_selector('.rooms-view .room-item[data-room-id="group"]')
         tab_labels = [re.sub(r'\s+', ' ', t).strip() for t in admin.locator('#tabBar button').all_inner_texts()]
-        check('5탭: 단체·업무·대상자별·알림·설정', [re.sub(r'[\d\s]+', '', x) for x in tab_labels] == ['단체', '업무', '대상자별', '알림', '설정'], tab_labels)
-        check('첫 화면: 기본 업무 탭·상단 v1.6.0·관리자 + 버튼 표시', admin.locator('.task-item').count() >= 1 and admin.inner_text('#topbarVer').strip() == 'v1.6.0' and admin.is_visible('#fab'))
-        check('단체 탭 data-view=group 이 첫 번째 탭', admin.locator('#tabBar button').first.get_attribute('data-view') == 'group')
+        check('6탭: 채팅방·업무·일정·대상자별·알림·설정', [re.sub(r'[\d\s]+', '', x) for x in tab_labels] == ['채팅방', '업무', '일정', '대상자별', '알림', '설정'], tab_labels)
+        check('첫 화면: 기본 채팅방 탭(채팅방 목록)·상단 v1.6.0·＋ 채팅방 버튼', admin.locator('.rooms-view .room-item').count() >= 1 and admin.inner_text('#topbarVer').strip() == 'v1.6.0' and admin.is_visible('.rooms-add-btn') and not admin.is_visible('#fab'))
+        check('채팅방 탭 data-view=group 이 첫 번째 탭', admin.locator('#tabBar button').first.get_attribute('data-view') == 'group')
+        # 업무 탭: 기본 업무 카드·관리자 + 버튼
+        admin.locator('#tabBar button[data-view="tasks"]').click()
+        admin.wait_for_selector('.task-item')
+        check('업무 탭: 업무 카드 + 관리자 ＋ 버튼 표시', admin.locator('.task-item').count() >= 1 and admin.is_visible('#fab'))
 
-        # 단체창 열기
+        # 채팅방 목록 → 전체 채팅방 열기
         admin.locator('#tabBar button[data-view="group"]').click()
+        admin.wait_for_selector('.room-item[data-room-id="group"]')
+        admin.locator('.room-item[data-room-id="group"]').click()
         admin.wait_for_selector('#groupScroll .msg-row')
-        check('단체창: 시드 메시지 3개·날짜 구분선·발신자 이름', admin.locator('#groupScroll .msg-row').count() == 3
+        check('전체 채팅방: 시드 메시지 3개·날짜 구분선·발신자 이름', admin.locator('#groupScroll .msg-row').count() == 3
               and admin.locator('#groupScroll .date-divider').count() >= 1 and '토요일 봉사 일정' in admin.inner_text('#groupScroll') and '김사무' in admin.inner_text('#groupScroll'))
-        check('단체창: 상단 제목 「단체창」·입력창·📎·전송 버튼·drag dropzone',
-              '단체창' in admin.inner_text('#topBar') and admin.locator('#groupInput').count() == 1
+        check('전체 채팅방: 상단 제목 「채팅방」·방 헤더(전체 채팅방·5명)·입력창·📎·전송 버튼·drag dropzone',
+              '채팅방' in admin.inner_text('#topBar') and '전체 채팅방' in admin.inner_text('#roomBar') and '5명' in admin.inner_text('#roomBar') and admin.locator('#groupInput').count() == 1
               and admin.locator('#groupFoot [data-dropzone="group"]').count() == 1 and admin.locator('#groupFoot .send-btn').count() == 1)
-        check('단체창: 교역자(관리자)는 메시지마다 「업무로 배정」 버튼', admin.locator('#groupScroll .assign-btn').count() == 3, admin.locator('#groupScroll .assign-btn').count())
-        check('단체창: 모바일 가로 넘침 없음', admin.evaluate('document.documentElement.scrollWidth <= 390'))
+        check('전체 채팅방: 교역자(관리자)는 메시지마다 「업무로 배정」 버튼', admin.locator('#groupScroll .assign-btn').count() == 3, admin.locator('#groupScroll .assign-btn').count())
+        check('전체 채팅방: 모바일 가로 넘침 없음', admin.evaluate('document.documentElement.scrollWidth <= 390'))
         admin.screenshot(path=str(SHOTS / 'v160-01-group-admin.png'))
 
         # 낙관적 UI: 전송 중 말풍선 → 서버 메시지로 교체 (group.post 응답을 잠시 붙잡아 둔다)
@@ -270,7 +277,7 @@ def main():
         admin.locator('#tabBar button[data-view="tasks"]').click()
         admin.wait_for_selector('.task-item')
         card = admin.locator('.task-item', has_text='토요일 봉사 일정')
-        check('개인창(업무 탭): 파생 업무 카드 + 「단체창」 pill', card.count() >= 1 and '단체창' in card.first.inner_text(), card.first.inner_text() if card.count() else '')
+        check('개인창(업무 탭): 파생 업무 카드 + 「채팅방」 pill', card.count() >= 1 and '채팅방' in card.first.inner_text(), card.first.inner_text() if card.count() else '')
 
         # 배지 클릭 → 파생 업무 대화방, task.poll 폴링(락 없는 폴링)
         admin.locator('#tabBar button[data-view="group"]').click()
@@ -279,8 +286,8 @@ def main():
         admin.locator('#groupScroll .assign-box').first.click()
         admin.wait_for_selector('#chatScroll .bubble', timeout=8000)
         head_txt = admin.inner_text('.overlay-head')
-        check('배지 클릭 → 파생 업무 대화방: 제목·「단체창에서 배정」·「단체창 원본 보기」 링크',
-              '단체창에서 배정' in head_txt and '단체창 원본 보기' in head_txt and admin.locator('.origin-link').count() == 1, head_txt)
+        check('배지 클릭 → 파생 업무 대화방: 제목·「채팅방에서 배정」·「채팅방 원본 보기」 링크',
+              '채팅방에서 배정' in head_txt and '채팅방 원본 보기' in head_txt and admin.locator('.origin-link').count() == 1, head_txt)
         req_log.clear()   # 첫 열기(task.get 1회) 이후의 폴링만 본다
         admin.wait_for_timeout(5200)
         acts = [a for a, b in req_log]
@@ -290,7 +297,7 @@ def main():
         admin.locator('.origin-link').click()
         admin.wait_for_function("document.getElementById('overlay').classList.contains('hidden') && document.querySelector('#groupScroll') && document.querySelector('#groupScroll .msg-row.highlight')", timeout=8000)
         around_posts = [b for a, b in req_log if a == 'group.get']
-        check('「단체창 원본 보기」: 오버레이 닫고 단체창 해당 메시지로 이동(aroundMessageId·하이라이트)',
+        check('「채팅방 원본 보기」: 오버레이 닫고 채팅방 해당 메시지로 이동(aroundMessageId·하이라이트)',
               any(p.get('aroundMessageId') == gm1['messageId'] for p in around_posts), around_posts)
         admin.screenshot(path=str(SHOTS / 'v160-03-group-origin-jump.png'))
 
@@ -298,7 +305,7 @@ def main():
         req_log.clear()
         admin.wait_for_timeout(5200)
         acts = [a for a, b in req_log]
-        check('단체창 활성: 4초 폴링 group.poll 사용·그 사이 sync 를 대신함', acts.count('group.poll') >= 1 and 'sync' not in acts, acts)
+        check('채팅방 활성: 4초 폴링 group.poll 사용·그 사이 sync 를 대신함', acts.count('group.poll') >= 1 and 'sync' not in acts, acts)
         env.ok('group.post', tp1, body='바깥에서 보낸 새 단체 메시지', clientMsgId='outside-1')
         admin.wait_for_function("document.querySelector('#groupScroll') && document.querySelector('#groupScroll').innerText.includes('바깥에서 보낸 새 단체 메시지')", timeout=8000)
         check('다른 사람이 보낸 메시지가 group.poll 로 자동 반영', '바깥에서 보낸 새 단체 메시지' in admin.inner_text('#groupScroll'))
@@ -311,11 +318,11 @@ def main():
         admin.wait_for_function("document.getElementById('toast').innerText.includes('새로고침')", timeout=10000)
         admin.locator('#tabBar button[data-view="notifs"]').click()
         admin.wait_for_selector('.notif-item')
-        g_notif = admin.locator('.notif-item[data-kind="group"]', has_text='단체창 · 김사무')
-        check('알림 탭: 단체창 알림(type=group) 💬 아이콘·제목 표시', g_notif.count() >= 1 and '💬' in g_notif.first.inner_text(), admin.locator('.notif-item').all_inner_texts()[:3])
+        g_notif = admin.locator('.notif-item[data-kind="group"]', has_text='전체 채팅방 · 김사무')
+        check('알림 탭: 채팅방 알림(type=group) 💬 아이콘·제목 표시', g_notif.count() >= 1 and '💬' in g_notif.first.inner_text(), admin.locator('.notif-item').all_inner_texts()[:3])
         g_notif.first.click()
-        admin.wait_for_function("document.querySelector('#groupScroll') && document.querySelector('#groupScroll').innerText.includes('관리자 알림 확인용') && document.querySelector('#topBar').innerText.includes('단체창')", timeout=10000)
-        check('단체창 알림 클릭 → 단체창 탭으로 이동', '단체창' in admin.inner_text('#topBar') and '관리자 알림 확인용' in admin.inner_text('#groupScroll'))
+        admin.wait_for_function("document.querySelector('#groupScroll') && document.querySelector('#groupScroll').innerText.includes('관리자 알림 확인용') && document.querySelector('#topBar').innerText.includes('채팅방') && document.querySelector('#roomBar') && document.querySelector('#roomBar').innerText.includes('전체 채팅방')", timeout=10000)
+        check('채팅방 알림 클릭 → 전체 채팅방으로 이동', '채팅방' in admin.inner_text('#topBar') and '관리자 알림 확인용' in admin.inner_text('#groupScroll'))
 
         # 백그라운드 업로드 큐: 업로드 중에도 입력·전송 가능 + 전역 배지 (upload.simple 응답을 붙잡아 둔다)
         defer['actions'].add('upload.simple')
@@ -395,17 +402,17 @@ def main():
         admin.wait_for_function("!!document.getElementById('facilityFlexHours')", timeout=8000)
         # 스위치 체크박스는 CSS 로 숨겨(0×0) 두므로 checked 상태·클릭은 DOM 으로 확인한다
         chk = admin.evaluate("({flex: document.getElementById('facilityFlexHours').checked, grp: document.getElementById('groupNotify').checked})")
-        check('시스템 정보: 관리직원 유동 근무·단체창 알림 토글 기본 켜짐', chk == {'flex': True, 'grp': True}, chk)
+        check('시스템 정보: 관리직원 유동 근무·채팅방 알림 토글 기본 켜짐', chk == {'flex': True, 'grp': True}, chk)
         admin.evaluate("document.getElementById('groupNotify').click()")
         admin.locator('#systemForm button[type="submit"]').first.click()
         admin.wait_for_function("document.getElementById('toast').innerText.includes('설정을 저장')", timeout=8000)
         st_g = json.loads(env.ctx.eval('JSON.stringify(getSetting_("groupNotify", "Y"))'))
-        check('단체창 알림 토글 끔 저장: 서버 groupNotify=N', st_g == 'N', st_g)
+        check('채팅방 알림 토글 끔 저장: 서버 groupNotify=N', st_g == 'N', st_g)
         admin.evaluate("document.getElementById('groupNotify').click()")
         admin.locator('#systemForm button[type="submit"]').first.click()
         admin.wait_for_function("document.getElementById('toast').innerText.includes('설정을 저장')", timeout=8000)
         st_g2 = json.loads(env.ctx.eval('JSON.stringify(getSetting_("groupNotify", "Y"))'))
-        check('단체창 알림 토글 다시 켬: 서버 groupNotify=Y', st_g2 == 'Y', st_g2)
+        check('채팅방 알림 토글 다시 켬: 서버 groupNotify=Y', st_g2 == 'Y', st_g2)
         admin.locator('[data-action="admin-back"]').click()
         admin.wait_for_selector('#meForm')
         c1.close()
@@ -418,20 +425,24 @@ def main():
         c2 = new_ctx()
         po = c2.new_page(); watch(po, 'office'); po.set_default_timeout(30000)
         po.goto(BASE + '#token=' + to1)
-        po.wait_for_selector('.task-item')
-        check('사무직원: 업무 탭 + 버튼(＋) 숨김(교역자 이상만 작성)', po.locator('#fab').count() == 0 or not po.is_visible('#fab'))
+        po.wait_for_selector('.rooms-view .room-item[data-room-id="group"]')
         badge_before = po.locator('#tabBar button[data-view="group"] .tab-badge')
-        check('사무직원: 안 읽은 단체 메시지 → 단체 탭 배지(서버 unreadCount 와 일치)',
+        check('사무직원: 안 읽은 채팅 메시지 → 채팅방 탭 배지(서버 unreadCount 와 일치)',
               expected_unread_o1 >= 1 and badge_before.count() == 1 and badge_before.inner_text().strip() == str(expected_unread_o1),
               (expected_unread_o1, badge_before.count(), badge_before.inner_text() if badge_before.count() else ''))
+        po.locator('#tabBar button[data-view="tasks"]').click()
+        po.wait_for_selector('.task-item')
+        check('사무직원: 업무 탭 + 버튼(＋) 숨김(교역자 이상만 작성)', po.locator('#fab').count() == 0 or not po.is_visible('#fab'))
         po.locator('#tabBar button[data-view="group"]').click()
+        po.wait_for_selector('.room-item[data-room-id="group"]')
+        po.locator('.room-item[data-room-id="group"]').click()
         po.wait_for_selector('#groupScroll .msg-row')
-        check('사무직원 단체창: 열람 후 배지 사라짐·메시지 표시', po.locator('#tabBar button[data-view="group"] .tab-badge').count() == 0 and '토요일 봉사 일정' in po.inner_text('#groupScroll'))
+        check('사무직원 전체 채팅방: 열람 후 배지 사라짐·메시지 표시', po.locator('#tabBar button[data-view="group"] .tab-badge').count() == 0 and '토요일 봉사 일정' in po.inner_text('#groupScroll'))
         check('사무직원: 「업무로 배정」 버튼 없음(교역자 이상만)', po.locator('#groupScroll .assign-btn').count() == 0)
-        po.fill('#groupInput', '사무직원도 단체창에 글을 씁니다')
+        po.fill('#groupInput', '사무직원도 채팅방에 글을 씁니다')
         po.locator('#groupFoot .send-btn').click()
-        po.wait_for_function("document.querySelector('#groupScroll').innerText.includes('사무직원도 단체창에 글을 씁니다') && !document.querySelector('#groupScroll .bubble.pending')", timeout=8000)
-        check('사무직원: 단체창 글쓰기 허용·서버 저장', any(m['body'] == '사무직원도 단체창에 글을 씁니다' and m['senderId'] == o1['id'] for m in table(env, 'MESSAGES') if m['taskId'] == 'group'))
+        po.wait_for_function("document.querySelector('#groupScroll').innerText.includes('사무직원도 채팅방에 글을 씁니다') && !document.querySelector('#groupScroll .bubble.pending')", timeout=8000)
+        check('사무직원: 채팅방 글쓰기 허용·서버 저장', any(m['body'] == '사무직원도 채팅방에 글을 씁니다' and m['senderId'] == o1['id'] for m in table(env, 'MESSAGES') if m['taskId'] == 'group'))
         po.screenshot(path=str(SHOTS / 'v160-05-group-office.png'))
 
         # 사무직원: 업무 대화방 댓글 낙관 + 상태 낙관/롤백
@@ -475,14 +486,18 @@ def main():
         big_mb = 11 * 1024 * 1024 + 5
         sess = env.ok('upload.session', to1, taskId='group', messageId=g_by_o1['messageId'], name='중단된_대용량.bin', mime='application/octet-stream', size=big_mb)
         po.reload()
+        po.wait_for_selector('.rooms-view .room-item[data-room-id="group"]')
+        po.locator('#tabBar button[data-view="tasks"]').click()
         po.wait_for_selector('.task-item')
         po.wait_for_selector('#resumeBanner', timeout=8000)
         rb_txt = po.inner_text('#resumeBanner')
         check('업무 탭 배너: 「중단된 업로드 1개」·「파일 다시 선택해 이어올리기」·파일명',
               '중단된 업로드 1개' in rb_txt and '파일 다시 선택해 이어올리기' in rb_txt and '중단된_대용량.bin' in rb_txt, rb_txt)
         po.locator('#tabBar button[data-view="group"]').click()
+        po.wait_for_selector('.room-item[data-room-id="group"]')
+        po.locator('.room-item[data-room-id="group"]').click()
         po.wait_for_selector('#groupScroll .msg-row')
-        check('단체창에도 중단된 업로드 배너 표시', po.locator('#resumeBanner').count() == 1 and '중단된 업로드' in po.inner_text('#resumeBanner'))
+        check('전체 채팅방에도 중단된 업로드 배너 표시', po.locator('#resumeBanner').count() == 1 and '중단된 업로드' in po.inner_text('#resumeBanner'))
         po.screenshot(path=str(SHOTS / 'v160-06-resume-banner.png'))
 
         # IndexedDB 자동 복원: 잡 기록을 심고 새로고침 → 자동으로 upload.simple 이어서 완료
@@ -501,7 +516,7 @@ def main():
         })""", {'tokenHash': int(po.evaluate("(function(s){var h=0; for(var i=0;i<s.length;i++) h=((h<<5)-h+s.charCodeAt(i))|0; return Math.abs(h);})(%s)" % json.dumps(to1))),
                 'messageId': g_by_o1['messageId']})
         po.reload()
-        po.wait_for_selector('.task-item')
+        po.wait_for_selector('#tabBar button[data-view="group"]')
         deadline = time.time() + 15
         restored_row = []
         while time.time() < deadline:
@@ -525,11 +540,15 @@ def main():
         c3 = new_ctx()
         pp = c3.new_page(); watch(pp, 'pastor'); pp.set_default_timeout(30000)
         pp.goto(BASE + '#token=' + tp1)
+        pp.wait_for_selector('#tabBar button[data-view="tasks"]', timeout=15000)
+        pp.locator('#tabBar button[data-view="tasks"]').click()
         pp.wait_for_selector('#fab', timeout=15000)
         check('교역자(비관리자): ＋ 버튼 표시(업무 지시 가능)', pp.is_visible('#fab'))
         pp.locator('#tabBar button[data-view="group"]').click()
+        pp.wait_for_selector('.room-item[data-room-id="group"]')
+        pp.locator('.room-item[data-room-id="group"]').click()
         pp.wait_for_selector('#groupScroll .msg-row')
-        check('교역자: 단체창 「업무로 배정」 버튼 표시', pp.locator('#groupScroll .assign-btn').count() >= 3)
+        check('교역자: 전체 채팅방 「업무로 배정」 버튼 표시', pp.locator('#groupScroll .assign-btn').count() >= 3)
         rd_box = pp.locator('#groupScroll .assign-box.readonly')
         check('비대상 교역자: 배지는 요약만(읽기 전용·「요약만 보기」·대화방 열기 없음)',
               rd_box.count() >= 1 and '요약만 보기' in rd_box.first.inner_text() and '대화방 열기' not in rd_box.first.inner_text() and '📌' in rd_box.first.inner_text(),
@@ -556,6 +575,8 @@ def main():
         c5 = new_ctx()
         pf = c5.new_page(); watch(pf, 'facility-night'); pf.set_default_timeout(30000)
         pf.goto(BASE + '#token=' + tf1)
+        pf.wait_for_selector('#tabBar button[data-view="tasks"]', timeout=15000)
+        pf.locator('#tabBar button[data-view="tasks"]').click()
         pf.wait_for_selector('.task-item', timeout=15000)
         check('19:00 관리직원(유동): 차단 안내 없이 업무 목록 표시', pf.locator('.wh-block').count() == 0 and pf.locator('.task-item', has_text='주보 접기').count() >= 1)
         pf.locator('#tabBar button[data-view="settings"]').click()
@@ -568,6 +589,8 @@ def main():
         c6 = new_ctx()
         pa = c6.new_page(); watch(pa, 'admin-night'); pa.set_default_timeout(30000)
         pa.goto(BASE + '#token=' + ta)
+        pa.wait_for_selector('#tabBar button[data-view="tasks"]', timeout=15000)
+        pa.locator('#tabBar button[data-view="tasks"]').click()
         pa.wait_for_selector('.task-item', timeout=15000)
         pa.locator('[data-action="refresh-now"]').click()
         pa.wait_for_function("document.getElementById('toast').innerText.includes('새로고침')", timeout=10000)
@@ -582,8 +605,8 @@ def main():
         c7 = new_ctx(init_js="try{ document.hasFocus = function(){ return false; }; }catch(e){}")
         p_unf = c7.new_page(); watch(p_unf, 'unfocus'); p_unf.set_default_timeout(30000)
         p_unf.goto(BASE + '#token=' + ta)
-        p_unf.wait_for_selector('.task-item')
-        p_unf.locator('#tabBar button[data-view="group"]').click()
+        p_unf.wait_for_selector('.room-item[data-room-id="group"]')
+        p_unf.locator('.room-item[data-room-id="group"]').click()
         p_unf.wait_for_selector('#groupScroll .msg-row')
         p_unf.wait_for_timeout(300)
         req_log.clear()
@@ -597,8 +620,8 @@ def main():
         c8 = new_ctx(init_js="try{ Object.defineProperty(Document.prototype, 'hidden', { get: function(){ return true; }, configurable: true }); }catch(e){}")
         p_hid = c8.new_page(); watch(p_hid, 'hidden-tab'); p_hid.set_default_timeout(30000)
         p_hid.goto(BASE + '#token=' + ta)
-        p_hid.wait_for_selector('.task-item')
-        p_hid.locator('#tabBar button[data-view="group"]').click()
+        p_hid.wait_for_selector('.room-item[data-room-id="group"]')
+        p_hid.locator('.room-item[data-room-id="group"]').click()
         p_hid.wait_for_selector('#groupScroll .msg-row')
         p_hid.wait_for_timeout(300)
         req_log.clear()
@@ -613,10 +636,10 @@ def main():
         c9 = new_ctx(width=1280, height=900, mobile=False)
         pd = c9.new_page(); watch(pd, 'desktop'); pd.set_default_timeout(30000)
         pd.goto(BASE + '#token=' + ta)
-        pd.wait_for_selector('.task-item')
-        pd.locator('#tabBar button[data-view="group"]').click()
+        pd.wait_for_selector('.room-item[data-room-id="group"]')
+        pd.locator('.room-item[data-room-id="group"]').click()
         pd.wait_for_selector('#groupScroll .msg-row')
-        check('데스크톱 1280: 단체창 가로 넘침 없음·입력창 표시', pd.evaluate('document.documentElement.scrollWidth <= 1280') and pd.locator('#groupInput').is_visible())
+        check('데스크톱 1280: 전체 채팅방 가로 넘침 없음·입력창 표시', pd.evaluate('document.documentElement.scrollWidth <= 1280') and pd.locator('#groupInput').is_visible())
         pd.locator('#groupScroll .assign-btn').first.click()
         pd.wait_for_selector('#sheet #assignForm')
         check('데스크톱 1280: 배정 시트 가로 넘침 없음', pd.evaluate('document.documentElement.scrollWidth <= 1280') and pd.locator('#assignSubmit').is_visible())

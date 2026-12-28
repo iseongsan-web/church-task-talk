@@ -192,6 +192,8 @@ def main():
         page.on('request', lambda r: req_log.append((r.method, r.url)))
         page.on('dialog', lambda d: d.accept())
         page.goto(BASE + '#token=' + admin_token)
+        page.wait_for_selector('#tabBar button[data-view="tasks"]')
+        page.locator('#tabBar button[data-view="tasks"]').click()
         page.wait_for_selector('.task-item')
 
         def api_calls(action):
@@ -328,6 +330,8 @@ def main():
         desk = c2.new_page()
         desk.set_default_timeout(60000)
         desk.goto(BASE + '#token=' + admin_token)
+        desk.wait_for_selector('#tabBar button[data-view="tasks"]')
+        desk.locator('#tabBar button[data-view="tasks"]').click()
         desk.wait_for_selector('.task-item')
         desk.locator('#fab').click()
         desk.wait_for_selector('#composeForm')

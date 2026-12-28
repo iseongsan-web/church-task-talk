@@ -117,6 +117,8 @@ def main():
         cadm = new_ctx()
         padm = cadm.new_page(); watch(padm, 'admin')
         padm.goto(BASE + '#token=' + admin_token)
+        padm.wait_for_selector('#tabBar button[data-view="tasks"]', timeout=30000)
+        padm.locator('#tabBar button[data-view="tasks"]').click()
         padm.wait_for_selector('.task-item', timeout=30000)
         check('관리자 비업무 시간: 업무 목록 정상 표시', padm.locator('.task-item').count() == 1 and '주일 2부 예배 안내문 제작' in padm.inner_text('.task-item'))
         check('관리자 비업무 시간: 상단 안내 배지 표시', padm.is_visible('#workBanner'), padm.inner_text('#workBanner'))
@@ -135,6 +137,8 @@ def main():
         csen = new_ctx()
         psen = csen.new_page(); watch(psen, 'senior')
         psen.goto(BASE + '#token=' + senior['token'])
+        psen.wait_for_selector('#tabBar button[data-view="tasks"]', timeout=30000)
+        psen.locator('#tabBar button[data-view="tasks"]').click()
         psen.wait_for_selector('.task-item', timeout=30000)
         check('두 번째 관리자(담임목사) 비업무 시간: 목록·배지·＋ 표시',
               psen.locator('.task-item').count() == 1 and psen.is_visible('#workBanner') and psen.is_visible('#fab'))
@@ -143,7 +147,9 @@ def main():
 
         # ---------- 시계를 업무 시간(수 09:30)으로 → 자동 열림 ----------
         T.set_kst(env, datetime.fromisoformat('2026-12-30T09:30:00+09:00'))
-        pa.wait_for_selector('.task-item', timeout=40000)  # 20초 폴링 동기화로 자동 전환
+        pa.wait_for_selector('#tabBar button[data-view="tasks"]', timeout=40000)  # 20초 폴링 동기화로 자동 전환
+        pa.locator('#tabBar button[data-view="tasks"]').click()
+        pa.wait_for_selector('.task-item', timeout=10000)
         check('업무 시간이 되면 일반 교역자 화면 자동으로 목록 열림(안내 화면 사라짐)',
               pa.locator('.wh-block').count() == 0 and pa.locator('.task-item').count() == 1 and pa.is_visible('#tabBar') and pa.is_visible('#fab'))
         check('업무 시간: 받은 업무 제목 표시', '주일 2부 예배 안내문 제작' in pa.inner_text('.task-item'))

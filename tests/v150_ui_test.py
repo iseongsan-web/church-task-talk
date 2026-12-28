@@ -184,6 +184,8 @@ def main():
         page.on('dialog', lambda d: d.accept())
         page.on('request', lambda r: req_log.append({'action': (json.loads(r.post_data).get('action') if r.post_data and r.method == 'POST' else ''), 'post': r.post_data or '', 'url': r.url}))
         page.goto(BASE + '#token=' + admin_token)
+        page.wait_for_selector('#tabBar button[data-view="tasks"]')
+        page.locator('#tabBar button[data-view="tasks"]').click()
         page.wait_for_selector('.task-item')
 
         reg_calls = page.evaluate('window.__swRegCalls || []')
@@ -324,6 +326,8 @@ def main():
         except Exception:
             reloaded = False
         if reloaded:
+            page.wait_for_selector('#tabBar button[data-view="tasks"]', timeout=20000)
+            page.locator('#tabBar button[data-view="tasks"]').click()
             page.wait_for_selector('.task-item', timeout=20000)
         check('새 워커 활성화(controllerchange) → 자동 새로고침 1회', reloaded)
         # 곧바로 한 번 더 와도 30초 가드로 다시 새로고침하지 않는다
@@ -335,6 +339,9 @@ def main():
             check('짧은 시간 연속 controllerchange 는 무한 새로고침 가드로 무시', still is True)
 
         # ========== 7. PC·모바일 초대 UI (관리자) ==========
+        page.wait_for_selector('#tabBar button[data-view="tasks"]')
+        if not page.locator('#tabBar button[data-view="tasks"]').evaluate("el => el.classList.contains('active')"):
+            page.locator('#tabBar button[data-view="tasks"]').click()
         page.wait_for_selector('.task-item')
         page.locator('.topbar-me').click()
         page.wait_for_selector('#meForm')
@@ -377,6 +384,8 @@ def main():
         pb.set_default_timeout(60000)
         pb.on('dialog', lambda d: d.accept())
         pb.goto(BASE + '#token=' + admin_token)
+        pb.wait_for_selector('#tabBar button[data-view="tasks"]')
+        pb.locator('#tabBar button[data-view="tasks"]').click()
         pb.wait_for_selector('.task-item')
         pb.locator('.topbar-me').click()
         pb.wait_for_selector('#meForm')
@@ -394,6 +403,8 @@ def main():
         ps.set_default_timeout(60000)
         ps.on('dialog', lambda d: d.accept())
         ps.goto(BASE + '#token=' + admin_token)
+        ps.wait_for_selector('#tabBar button[data-view="tasks"]')
+        ps.locator('#tabBar button[data-view="tasks"]').click()
         ps.wait_for_selector('.task-item')
         ps.locator('.topbar-me').click()
         ps.wait_for_selector('#meForm')
@@ -427,6 +438,8 @@ def main():
         p2.goto(BASE)
         p2.evaluate("(tok) => { localStorage.setItem('wt_token_v1', tok); }", admin_token)
         p2.goto(BASE)
+        p2.wait_for_selector('#tabBar button[data-view="tasks"]')
+        p2.locator('#tabBar button[data-view="tasks"]').click()
         p2.wait_for_selector('.task-item')
         check('전제: 테스트관리자로 로그인됨', '테스트관리자' in p2.inner_text('.topbar-me'))
         # 김은혜 초대 링크를 연다 → 전환 확인 창 → 취소
@@ -457,6 +470,8 @@ def main():
         pd.set_default_timeout(60000)
         pd.on('dialog', lambda d: d.accept())
         pd.goto(BASE + '#token=' + admin_token)
+        pd.wait_for_selector('#tabBar button[data-view="tasks"]')
+        pd.locator('#tabBar button[data-view="tasks"]').click()
         pd.wait_for_selector('.task-item')
         pd.locator('.topbar-me').click()
         pd.wait_for_selector('#meForm')

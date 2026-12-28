@@ -18,8 +18,10 @@
  *    - 일반 교역자·직원(non-admin)은 업무 시간에만 업무를 보고, 비업무 시간에는 알림도 대기시켰다가 업무 시간에 발송
  *    - 관리자(isAdmin: 'Y' — 복수 관리자 지원)는 업무 시간과 무관하게 항상 사용
  *    - 관리직원(관리권사)은 기본 유동 근무(설정 facilityFlexHours='Y', 멤버별 flexHours 로 개별 지정)로 업무 시간 예외
- *  · v1.6.0: 단체창(taskId 고정값 'group') · 단체 메시지에서 파생 업무 배정(task.assign/originMessageId) ·
+ *  · v1.6.0: 채팅방(taskId 고정값 'group' = 전체 채팅방) · 단체 메시지에서 파생 업무 배정(task.assign/originMessageId) ·
  *    읽기 전용 폴링(group.poll/task.poll)·clientMsgId 멱등·CacheService 90KB 청크 스냅샷 캐시·락 해제 후 푸시 발송
+ *  · v1.6.0 다중 채팅방: 시트 「채팅방」(all·group·direct) · rooms.list / room.create / room.update ·
+ *    모든 채팅방 메시지·첨부파일·읽음은 기존 taskId 열에 roomId 를 저장(다른 시트 스키마 변경 없음)
  *
  * 공개 저장소에 비밀값(토큰·시트 ID)을 두지 않습니다. 모든 설정은 ScriptProperties 에 저장됩니다.
  */
@@ -44,8 +46,25 @@ var APP = {
 var UPLOAD = { PENDING: 'pending', DONE: 'done', FAILED: 'failed', EXPIRED: 'expired' };
 var UPLOAD_PENDING_TTL_MS = 7 * 24 * 3600 * 1000;   // 대기 업로드 세션 유지 기간(7일) — 지난 pending 은 expired 처리
 
-/* 단체창은 업무 행(TASKS)을 만들지 않고 예약 taskId 'group' 으로 메시지·첨부파일·읽음 시트를 재사용한다. */
+/* 채팅방은 업무 행(TASKS)을 만들지 않고 taskId 열에 roomId('group' = 전체 채팅방, r… = 단체방, dm:… = 1:1방)를
+ * 그대로 저장해 메시지·첨부파일·읽음 시트를 재사용한다. */
 var GROUP_ID = 'group';
+var ROOM_TYPES = { ALL: 'all', GROUP: 'group', DIRECT: 'direct' };
+var ALL_ROOM_NAME = '전체 채팅방';
+var DEFAULT_ADMIN_HELPER_URL = 'https://iseongsan-web.github.io/church-admin-helper/';
+var DEFAULT_CALENDAR_ID = 'c_9334207c24d6abe8a7bfdf25e53dba92bf387e39f7b3451d96959c5614712570@group.calendar.google.com';
+
+function adminHelperUrl_() {
+  var v = cleanText_(getSetting_('adminHelperUrl', DEFAULT_ADMIN_HELPER_URL), 300);
+  if (!/^https?:\/\//i.test(v)) return DEFAULT_ADMIN_HELPER_URL;
+  return v;
+}
+function calendarIdSetting_() {
+  // 빈 문자열도 '연동 끔' 으로 존중한다(getSetting_ 은 빈 값을 기본값으로 되돌리므로 설정 맵을 직접 본다).
+  var map = getSettingsMap_();
+  if (Object.prototype.hasOwnProperty.call(map, 'calendarId')) return cleanText_(map['calendarId'], 200);
+  return DEFAULT_CALENDAR_ID;
+}
 
 var SHEETS = {
   MEMBERS: { name: '교역자', cols: ['id', 'token', 'name', 'role', 'isAdmin', 'active', 'createdAt', 'lastAccessAt', 'notifyJson', 'group', 'flexHours'] },
@@ -57,7 +76,8 @@ var SHEETS = {
   SETTINGS: { name: '설정', cols: ['key', 'value'] },
   NOTIFS: { name: '알림', cols: ['id', 'memberId', 'type', 'taskId', 'title', 'body', 'createdAt', 'deliverAfter', 'status', 'channel', 'sentAt', 'readAt', 'error', 'actorId'] },
   SUBS: { name: '푸시구독', cols: ['id', 'memberId', 'endpoint', 'p256dh', 'auth', 'ua', 'createdAt', 'updatedAt', 'active', 'failCount'] },
-  UPLOADS: { name: '업로드세션', cols: ['id', 'memberId', 'taskId', 'messageId', 'name', 'mime', 'size', 'folderId', 'drivePath', 'sessionUri', 'status', 'fileId', 'createdAt', 'completedAt'] }
+  UPLOADS: { name: '업로드세션', cols: ['id', 'memberId', 'taskId', 'messageId', 'name', 'mime', 'size', 'folderId', 'drivePath', 'sessionUri', 'status', 'fileId', 'createdAt', 'completedAt'] },
+  ROOMS: { name: '채팅방', cols: ['id', 'name', 'type', 'memberIdsJson', 'createdBy', 'createdAt', 'active', 'archived'] }
 };
 
 var STATUS = { UNREAD: '미확인', READ: '확인', DOING: '진행중', DONE: '완료' };
@@ -1110,39 +1130,160 @@ function setReadSeq_(taskId, memberId, seq) {
   for (var i = 0; i < rows.length; i++) {
     if (String(rows[i].taskId) === String(taskId) && String(rows[i].memberId) === String(memberId)) {
       if (Number(rows[i].lastReadSeq || 0) < seq) updateRow_('READS', rows[i]._row, { taskId: taskId, memberId: memberId, lastReadSeq: seq, updatedAt: nowIso_() });
-      if (String(taskId) === GROUP_ID) setGroupReadSeqCache_(memberId, Math.max(Number(rows[i].lastReadSeq || 0), seq));
+      if (isRoomTaskId_(taskId)) setGroupReadSeqCache_(memberId, Math.max(Number(rows[i].lastReadSeq || 0), seq), taskId);
       return;
     }
   }
   appendRow_('READS', { taskId: taskId, memberId: memberId, lastReadSeq: seq, updatedAt: nowIso_() });
-  if (String(taskId) === GROUP_ID) setGroupReadSeqCache_(memberId, seq);
+  if (isRoomTaskId_(taskId)) setGroupReadSeqCache_(memberId, seq, taskId);
 }
 
-/* ---------- 단체창 읽음 seq · 마지막 메시지 seq 캐시 (group.poll unchaged 빠른 경로용 — 시트를 읽지 않는다) ---------- */
-function groupReadCacheKey_(memberId) { return 'WT_GREAD_' + String(memberId); }
-function getGroupReadSeqCached_(memberId) {
+/* ---------- 채팅방 읽음 seq · 마지막 메시지 seq 캐시 (group.poll unchanged 빠른 경로용 — 시트를 읽지 않는다) ----------
+ * 'group'(전체 채팅방)은 기존 키(WT_GROUP_SEQ · WT_GREAD_<memberId>)를 그대로 쓴다(하위 호환). */
+function roomCacheSuffix_(roomId) {
+  var id = String(roomId == null || roomId === '' ? GROUP_ID : roomId);
+  return id === GROUP_ID ? '' : '_' + id;
+}
+function roomSeqCacheKey_(roomId) { return 'WT_GROUP_SEQ' + roomCacheSuffix_(roomId); }
+function roomSeqPropKey_(roomId) { return 'WT_GROUP_SEQ' + roomCacheSuffix_(roomId).replace(/[^A-Za-z0-9_]/g, '_'); }
+function groupReadCacheKey_(memberId, roomId) { return 'WT_GREAD_' + String(memberId) + roomCacheSuffix_(roomId); }
+function getGroupReadSeqCached_(memberId, roomId) {
   try {
-    var v = CacheService.getScriptCache().get(groupReadCacheKey_(memberId));
+    var v = CacheService.getScriptCache().get(groupReadCacheKey_(memberId, roomId));
     if (v !== null && v !== '') return Number(v);
   } catch (e) { /* ignore */ }
   return -1;
 }
-function setGroupReadSeqCache_(memberId, seq) {
-  try { CacheService.getScriptCache().put(groupReadCacheKey_(memberId), String(Number(seq || 0)), 21600); } catch (e) { /* ignore */ }
+function setGroupReadSeqCache_(memberId, seq, roomId) {
+  try { CacheService.getScriptCache().put(groupReadCacheKey_(memberId, roomId), String(Number(seq || 0)), 21600); } catch (e) { /* ignore */ }
 }
-function getGroupSeq_() {
+function getGroupSeq_(roomId) {
+  var ck = roomSeqCacheKey_(roomId);
   try {
-    var c = CacheService.getScriptCache().get('WT_GROUP_SEQ');
+    var c = CacheService.getScriptCache().get(ck);
     if (c !== null && c !== '') return Number(c);
   } catch (e) { /* ignore */ }
-  var p = getProp_('WT_GROUP_SEQ');
+  var p = getProp_(roomSeqPropKey_(roomId));
   if (p !== '') { try { return Number(p); } catch (e2) { /* ignore */ } }
   return -1;
 }
-function setGroupSeq_(seq) {
-  try { setProp_('WT_GROUP_SEQ', String(Number(seq || 0))); } catch (e) { /* ignore */ }
-  try { CacheService.getScriptCache().put('WT_GROUP_SEQ', String(Number(seq || 0)), 21600); } catch (e2) { /* ignore */ }
+function setGroupSeq_(seq, roomId) {
+  try { setProp_(roomSeqPropKey_(roomId), String(Number(seq || 0))); } catch (e) { /* ignore */ }
+  try { CacheService.getScriptCache().put(roomSeqCacheKey_(roomId), String(Number(seq || 0)), 21600); } catch (e2) { /* ignore */ }
 }
+
+/* ---------- 채팅방 도우미 (v1.6.0 다중 채팅방) ---------- */
+function parseMemberIdsJson_(value) {
+  if (Array.isArray(value)) return uniqueArr_(value.map(function (x) { return String(x); }).filter(Boolean));
+  var arr = [];
+  try { arr = JSON.parse(String(value || '[]')); } catch (e) { arr = []; }
+  if (!Array.isArray(arr)) arr = [];
+  return uniqueArr_(arr.map(function (x) { return String(x); }).filter(Boolean));
+}
+function virtualAllRoom_() {
+  return { id: GROUP_ID, name: ALL_ROOM_NAME, type: ROOM_TYPES.ALL, memberIdsJson: '[]', createdBy: 'system', createdAt: '', active: 'Y', archived: 'N', _virtual: true };
+}
+/** 채팅방 행 조회. 'group'(전체 채팅방)은 행이 없어도 기본 행을 돌려준다(기존 DB 호환). */
+function roomRowById_(roomId) {
+  var id = String(roomId == null || roomId === '' ? GROUP_ID : roomId);
+  var rows = readTable_('ROOMS');
+  for (var i = 0; i < rows.length; i++) if (String(rows[i].id) === id) return rows[i];
+  if (id === GROUP_ID) return virtualAllRoom_();
+  return null;
+}
+/** 「채팅방」 시트에 전체 채팅방(id='group') 행을 보장한다(쓰기 API·초기 설정에서 호출). */
+function ensureDefaultRoom_() {
+  var rows = readTable_('ROOMS');
+  for (var i = 0; i < rows.length; i++) if (String(rows[i].id) === GROUP_ID) return rows[i];
+  var row = { id: GROUP_ID, name: ALL_ROOM_NAME, type: ROOM_TYPES.ALL, memberIdsJson: '[]', createdBy: 'system', createdAt: nowIso_(), active: 'Y', archived: 'N' };
+  appendRow_('ROOMS', row);
+  return row;
+}
+function isRoomTaskId_(taskId) {
+  var id = String(taskId == null ? '' : taskId);
+  if (!id) return false;
+  if (id === GROUP_ID) return true;
+  var rows = readTable_('ROOMS');
+  for (var i = 0; i < rows.length; i++) if (String(rows[i].id) === id) return true;
+  return false;
+}
+function roomMemberIds_(room) {
+  if (!room) return [];
+  if (String(room.type) === ROOM_TYPES.ALL || String(room.id) === GROUP_ID) {
+    return readTable_('MEMBERS').filter(function (m) { return isActive_(m); }).map(function (m) { return String(m.id); });
+  }
+  return parseMemberIdsJson_(room.memberIdsJson);
+}
+function roomActiveMemberIds_(room) {
+  var active = {};
+  readTable_('MEMBERS').forEach(function (m) { if (isActive_(m)) active[String(m.id)] = m; });
+  return roomMemberIds_(room).filter(function (id) { return !!active[String(id)]; });
+}
+function isMemberOfRoom_(me, room) {
+  if (!me || !room) return false;
+  if (String(room.type) === ROOM_TYPES.ALL || String(room.id) === GROUP_ID) return isActive_(me);
+  return parseMemberIdsJson_(room.memberIdsJson).indexOf(String(me.id)) >= 0;
+}
+function canManageRoom_(me, room) {
+  if (!me || !room) return false;
+  if (String(room.type) === ROOM_TYPES.ALL || String(room.id) === GROUP_ID) return false;   // 전체 채팅방은 이름·멤버·보관 변경 불가
+  if (isAdmin_(me)) return true;
+  if (String(room.createdBy) === String(me.id)) return true;
+  return isLeader_(me) && isMemberOfRoom_(me, room);
+}
+function roomDisplayName_(room, me, memberMap) {
+  if (!room) return '채팅방';
+  if (String(room.type) === ROOM_TYPES.ALL || String(room.id) === GROUP_ID) return cleanText_(room.name || ALL_ROOM_NAME, 40) || ALL_ROOM_NAME;
+  if (String(room.type) === ROOM_TYPES.DIRECT) {
+    var ids = parseMemberIdsJson_(room.memberIdsJson);
+    for (var i = 0; i < ids.length; i++) if (String(ids[i]) !== String(me && me.id)) return nameOf_(memberMap || memberNameMap_(), ids[i]);
+    return '1:1 채팅';
+  }
+  return cleanText_(room.name, 40) || '채팅방';
+}
+/** 채팅방 멤버 공개 정보(활성 멤버만, 방 멤버 순서 유지). */
+function roomMembersPublic_(room, memberMap) {
+  memberMap = memberMap || memberNameMap_();
+  var ids = roomActiveMemberIds_(room);
+  var out = [];
+  for (var i = 0; i < ids.length; i++) {
+    var m = memberMap[String(ids[i])];
+    if (!m) continue;
+    var g = memberGroup_(m);
+    out.push({ id: m.id, name: m.name, role: m.role || '', group: g, groupLabel: groupLabel_(g), isAdmin: isAdmin_(m) });
+  }
+  return out;
+}
+/** 요청의 roomId 정규화(없으면 전체 채팅방 'group'). */
+function normalizeRoomId_(value) {
+  var s = String(value == null ? '' : value).trim();
+  return s || GROUP_ID;
+}
+/** 채팅방 접근 확인 — 없는 방은 NOT_FOUND, 초대되지 않은 비회원은 FORBIDDEN(관리자도 예외 없음).
+ *  'group'(전체 채팅방)은 활성 교역자·직원이면 누구나 멤버다. */
+function requireGroupRoom_(me, roomId) {
+  var id = normalizeRoomId_(roomId);
+  if (id === GROUP_ID) {
+    var all = roomRowById_(GROUP_ID);
+    if (String(all.type) !== ROOM_TYPES.ALL) all = virtualAllRoom_();
+    return all;
+  }
+  var room = roomRowById_(id);
+  if (!room) throw appError_('채팅방을 찾을 수 없습니다.', 'NOT_FOUND');
+  if (!isMemberOfRoom_(me, room)) throw appError_('이 채팅방의 멤버만 볼 수 있습니다.', 'FORBIDDEN');
+  return room;
+}
+/** 접근 확인 빠른 경로 — 'group'(전체 채팅방)은 시트를 읽지 않고 통과(활성 멤버는 항상 멤버). */
+function requireGroupRoomAccess_(me, roomId) {
+  var id = normalizeRoomId_(roomId);
+  if (id === GROUP_ID) return virtualAllRoom_();
+  var room = roomRowById_(id);
+  if (!room) throw appError_('채팅방을 찾을 수 없습니다.', 'NOT_FOUND');
+  if (!isMemberOfRoom_(me, room)) throw appError_('이 채팅방의 멤버만 볼 수 있습니다.', 'FORBIDDEN');
+  return room;
+}
+/** 다른 방 첨부 폴더 조각 — Drive·NAS(Windows)에서 안전한 문자만 남긴다. */
+function roomFolderSegment_(roomId) { return String(roomId || GROUP_ID).replace(/[^A-Za-z0-9_-]/g, '_'); }
 
 /* =====================================================================
  * 5. 업무 조회 도우미
@@ -1236,7 +1377,7 @@ function buildTaskSummary_(me, task, ctx) {
     category: category, categoryLabel: groupLabel_(category),
     createdAt: task.createdAt, updatedAt: task.updatedAt, dueDate: normDate_(task.dueDate),
     archived: isY_(task.archived), archivedAt: task.archivedAt || '',
-    originMessageId: task.originMessageId || '',
+    originMessageId: task.originMessageId || '', originRoomId: task.originMessageId ? originRoomIdOf_(task.originMessageId) : '',
     targetCount: targets.length, targets: targetList, statusCounts: counts,
     lastMessage: lastMessage, unreadCount: unread, hasUnreadTarget: counts['미확인'] > 0,
     my: { isAuthor: String(task.createdBy) === String(me.id), isTarget: !!myTarget, status: myTarget ? myTarget.status : '' }
@@ -1474,9 +1615,11 @@ function sendViaRelay_(keys, sub, payloadObj) {
 
 function notifPayload_(notif) {
   var isGroup = notif.type === 'group';
-  var qs = isGroup ? '?group=1' : (notif.taskId ? '?task=' + encodeURIComponent(notif.taskId) : '');
+  // 채팅방 알림은 type='group' + taskId=roomId — 누르면 그 채팅방(?view=group&roomId=…)으로 바로 연다.
+  var roomId = isGroup ? normalizeRoomId_(notif.taskId) : '';
+  var qs = isGroup ? ('?view=group&roomId=' + encodeURIComponent(roomId)) : (notif.taskId ? '?task=' + encodeURIComponent(notif.taskId) : '');
   var url = APP.PUBLIC_URL + qs;
-  return { id: notif.id, tag: notif.id, title: notif.title, body: notif.body, url: url, taskId: notif.taskId || '', urlPath: qs || './', view: isGroup ? 'group' : '' };
+  return { id: notif.id, tag: notif.id, title: notif.title, body: notif.body, url: url, taskId: notif.taskId || '', roomId: roomId, urlPath: qs || './', view: isGroup ? 'group' : '' };
 }
 
 /** 알림 한 건을 실제로 보낸다 — notif 객체에 상태 필드를 채우고, 구독 실패 수는 시트에 반영한다.
@@ -1751,12 +1894,20 @@ function ensureTaskFolder_(task) {
   var mm = pad2_(info.mo);
   var datePart = info.y + '-' + mm + '-' + pad2_(info.d);
   var folderRootName = getSetting_('driveFolderName', '업무지시_자료');
-  // 단체창(taskId='group') 첨부는 업무지시_자료/단체창/YYYY-MM/ 에 모은다(업무별 폴더 없음).
+  // 전체 채팅방(taskId='group') 첨부는 업무지시_자료/단체창/YYYY-MM/ 에 모은다(업무별 폴더 없음).
   if (String(task.id) === GROUP_ID) {
     var gYear = getOrCreateChildFolder_(root, '단체창');
     var gMonth = getOrCreateChildFolder_(gYear, mm);
     var gPath = folderRootName + '/단체창/' + mm;
     return { folder: gMonth, path: gPath, group: true };
+  }
+  // 그 밖의 채팅방(단체방·1:1방) 첨부는 업무지시_자료/채팅방/{roomId 안전 이름}/YYYY-MM/ 에 모은다.
+  if (isRoomTaskId_(task.id)) {
+    var roomsRoot = getOrCreateChildFolder_(root, '채팅방');
+    var rFolder = getOrCreateChildFolder_(roomsRoot, roomFolderSegment_(task.id));
+    var rMonth = getOrCreateChildFolder_(rFolder, mm);
+    var rPath = folderRootName + '/채팅방/' + roomFolderSegment_(task.id) + '/' + mm;
+    return { folder: rMonth, path: rPath, group: true };
   }
   var titlePart = safeFileName_(String(task.title || '업무')).replace(/ /g, ' ').slice(0, 40);
   var yearFolder = getOrCreateChildFolder_(root, String(info.y));
@@ -1907,15 +2058,21 @@ function messageOfTask_(taskId, messageId) {
 }
 
 /** 첨부는 메시지를 보낸 사람(지시자) 또는 관리자만 그 메시지에 붙일 수 있습니다.
- *  단체창(taskId='group')은 업무 행이 없으므로 단체 메시지 발신자 본인(또는 관리자)만 첨부할 수 있다. */
+ *  채팅방(taskId = roomId)은 업무 행이 없으므로 그 채팅방 메시지 발신자 본인(또는 관리자)이면서
+ *  그 방의 멤버여야 한다('group' 전체 채팅방은 활성 멤버 누구나). */
 function verifyUploadTarget_(me, taskId, messageId, excludeUploadId) {
-  if (String(taskId) === GROUP_ID) {
-    var gmsg = messageOfTask_(GROUP_ID, messageId);
+  if (isRoomTaskId_(taskId)) {
+    var room = requireGroupRoom_(me, taskId);
+    if (String(room.id) === GROUP_ID && String(taskId) !== GROUP_ID) throw appError_('채팅방을 찾을 수 없습니다.', 'NOT_FOUND');
+    if (String(room.id) !== GROUP_ID && !isMemberOfRoom_(me, room)) throw appError_('이 채팅방의 멤버만 파일을 올릴 수 있습니다.', 'FORBIDDEN');
+    if (isY_(room.archived)) throw appError_('보관된 채팅방에는 파일을 첨부할 수 없습니다.', 'BAD_REQUEST');
+    var rid = String(taskId);
+    var gmsg = messageOfTask_(rid, messageId);
     if (!gmsg) throw appError_('첨부할 메시지를 찾을 수 없습니다.', 'NOT_FOUND');
     if (gmsg.kind === 'system') throw appError_('시스템 메시지에는 파일을 첨부할 수 없습니다.', 'BAD_REQUEST');
     if (String(gmsg.senderId) !== String(me.id) && !isAdmin_(me)) throw appError_('내가 보낸 메시지에만 파일을 첨부할 수 있습니다.', 'FORBIDDEN');
     messageAttachmentCapacity_(gmsg.id, 1, excludeUploadId);
-    return { task: { id: GROUP_ID, title: groupChannelTitle_(), createdAt: gmsg.createdAt || nowIso_() }, message: gmsg, group: true };
+    return { task: { id: rid, title: roomDisplayName_(room, me, memberNameMap_()), createdAt: gmsg.createdAt || nowIso_() }, message: gmsg, group: true };
   }
   var task = getTaskRow_(taskId);
   if (!task) throw appError_('업무를 찾을 수 없습니다.', 'NOT_FOUND');
@@ -2073,15 +2230,16 @@ function parseAttachmentCount_(value) {
   return n;
 }
 
-function publicSettings_() {
+function publicSettings_(me) {
   var keys = getVapidKeys_();
-  return {
+  var o = {
     appName: getSetting_('appName', APP.NAME),
     driveFolderName: getSetting_('driveFolderName', '업무지시_자료'),
     worshipWindows: getWorshipWindows_(),
     defaultNotify: defaultNotify_(),
     facilityFlexHours: String(getSetting_('facilityFlexHours', 'Y')).toUpperCase() === 'N' ? 'N' : 'Y',
     groupNotify: String(getSetting_('groupNotify', 'Y')).toUpperCase() === 'N' ? 'N' : 'Y',
+    adminHelperUrl: adminHelperUrl_(),
     vapidPublicKey: keys ? CRYPTO.b64UrlEncode(vapidPublicBytes_(keys)) : '',
     pushConfigured: pushConfigured_(),
     pushRelay: !!getProp_('WT_PUSH_RELAY_URL'),
@@ -2092,6 +2250,9 @@ function publicSettings_() {
     publicUrl: APP.PUBLIC_URL,
     workHoursLabel: workHoursLabel_()
   };
+  // 캘린더 ID 는 관리자 설정 화면에서만 보이게 한다(비밀값은 아니지만 굳이 전원에게 내려줄 필요 없음).
+  if (me && isAdmin_(me)) { o.calendarId = calendarIdSetting_(); o.calendarDefaultId = DEFAULT_CALENDAR_ID; o.adminHelperDefaultUrl = DEFAULT_ADMIN_HELPER_URL; }
+  return o;
 }
 
 function apiSync_(me, req) {
@@ -2108,7 +2269,7 @@ function apiSync_(me, req) {
     blockedMe.hasPush = mySubs.length > 0;
     return {
       app: APP.CODE, version: APP.VERSION, serverTime: toIsoKst_(nowDate), me: blockedMe, members: [],
-      settings: publicSettings_(), tasks: [], notifications: [], unreadNotif: 0, group: null,
+      settings: publicSettings_(me), tasks: [], notifications: [], unreadNotif: 0, group: null, rooms: null,
       outsideWorkHours: true, workHoursLabel: whInfo.workHoursLabel, nextOpenAt: whInfo.nextOpenAt,
       // 차단 중에는 실제 업무 데이터를 주지 않았으니 'blocked:' 표식을 돌려준다 → 업무 시간이 열린 첫 sync 는
       // since 가 실제 버전과 달라 경량(unchanged)을 건너뛰고 항상 전체를 받는다.
@@ -2163,6 +2324,7 @@ function apiSync_(me, req) {
   meOut.isLeader = isLeader_(me);
   meOut.canCreate = isLeader_(me);
   var groupOut = buildGroupSummary_(me, ctx);
+  var roomsOut = listRoomsFor_(me, false, ctx);
   // 마지막 접속 시각 (30분 이상 지난 경우에만 기록) — CacheService 로 먼저 확인해 4초 폴링마다 시트에 쓰지 않는다
   try {
     var accessKey = 'WT_ACCESS_' + me.id;
@@ -2180,7 +2342,7 @@ function apiSync_(me, req) {
   if (!nowInWorkEnd) { var nx = nextWorkHourStart_(nowDate); nextOpenIsoEnd = nx ? toIsoKst_(nx) : ''; }
   return {
     app: APP.CODE, version: APP.VERSION, serverTime: nowIso_(), me: meOut, members: memberList,
-    settings: publicSettings_(), tasks: summaries, notifications: myNotifs, unreadNotif: unreadNotif, group: groupOut,
+    settings: publicSettings_(me), tasks: summaries, notifications: myNotifs, unreadNotif: unreadNotif, group: groupOut, rooms: roomsOut,
     outsideWorkHours: !nowInWorkEnd, workHoursLabel: workHoursLabel_(), nextOpenAt: nextOpenIsoEnd, dataVersion: dataVersion
   };
 }
@@ -2209,7 +2371,7 @@ function buildTaskDetailFromParts_(me, task, targets, msgs, files, memberMap, ma
   var author = memberMap[task.createdBy];
   var category = taskCategory_(task);
   return {
-    task: { id: task.id, title: task.title, content: task.content, createdBy: task.createdBy, createdByName: author ? author.name : '', category: category, categoryLabel: groupLabel_(category), createdAt: task.createdAt, updatedAt: task.updatedAt, dueDate: normDate_(task.dueDate), archived: isY_(task.archived), originMessageId: task.originMessageId || '', lastSeq: maxSeq },
+    task: { id: task.id, title: task.title, content: task.content, createdBy: task.createdBy, createdByName: author ? author.name : '', category: category, categoryLabel: groupLabel_(category), createdAt: task.createdAt, updatedAt: task.updatedAt, dueDate: normDate_(task.dueDate), archived: isY_(task.archived), originMessageId: task.originMessageId || '', originRoomId: task.originMessageId ? originRoomIdOf_(task.originMessageId) : '', lastSeq: maxSeq },
     targets: targetList, messages: outMsgs,
     me: { id: me.id, isAdmin: isAdmin_(me), isAuthor: String(task.createdBy) === String(me.id), isTarget: !!meTarget, myStatus: meTarget ? meTarget.status : '', myReadAt: meTarget ? (meTarget.readAt || '') : '' },
     addedSystem: false, serverTime: nowIso_()
@@ -2305,6 +2467,15 @@ function buildTaskCreateResponse_(me, task, firstMessageId, extra) {
   return out;
 }
 
+/** 원본 메시지 id 로 그 메시지가 속한 채팅방 id 를 찾는다(업무 스키마 변경 없이 원본 방 링크용). */
+function originRoomIdOf_(originMessageId) {
+  var id = String(originMessageId || '');
+  if (!id) return '';
+  var rows = readTable_('MESSAGES');
+  for (var i = 0; i < rows.length; i++) if (String(rows[i].id) === id) return String(rows[i].taskId || '');
+  return '';
+}
+
 /** clientMsgId 멱등 조회 — 같은 발신자가 같은 clientMsgId 로 보낸 메시지가 있으면 그 행. */
 function findClientMessage_(clientMsgId, senderId, taskId) {
   var cid = String(clientMsgId == null ? '' : clientMsgId).trim();
@@ -2322,7 +2493,7 @@ function findClientMessage_(clientMsgId, senderId, taskId) {
 
 function apiTaskGet_(me, req) {
   requireWorkHoursFor_(me);
-  if (String(req.taskId) === GROUP_ID) throw appError_('단체창은 group.get 으로 불러옵니다.', 'BAD_REQUEST');
+  if (isRoomTaskId_(req.taskId)) throw appError_('채팅방은 group.get 으로 불러옵니다.', 'BAD_REQUEST');
   var task = getTaskRow_(req.taskId);
   if (!task) throw appError_('업무를 찾을 수 없습니다.', 'NOT_FOUND');
   var targets = targetsOf_(task.id);
@@ -2358,6 +2529,7 @@ function apiTaskGet_(me, req) {
 
 function apiTaskComment_(me, req) {
   requireWorkHoursFor_(me);
+  if (isRoomTaskId_(req.taskId)) throw appError_('채팅방은 group.post 로 보냅니다.', 'BAD_REQUEST');
   var task = getTaskRow_(req.taskId);
   if (!task) throw appError_('업무를 찾을 수 없습니다.', 'NOT_FOUND');
   var targets = targetsOf_(task.id);
@@ -2417,6 +2589,7 @@ function buildCommentResponse_(me, taskId, msgRow, extra) {
 
 function apiTaskStatus_(me, req) {
   requireWorkHoursFor_(me);
+  if (isRoomTaskId_(req.taskId)) throw appError_('채팅방은 업무 상태가 없습니다.', 'BAD_REQUEST');
   var task = getTaskRow_(req.taskId);
   if (!task) throw appError_('업무를 찾을 수 없습니다.', 'NOT_FOUND');
   var targets = targetsOf_(task.id);
@@ -2462,7 +2635,7 @@ function apiTaskStatus_(me, req) {
 
 function apiTaskNudge_(me, req) {
   requireWorkHoursFor_(me);
-  if (String(req.taskId) === GROUP_ID) throw appError_('단체창은 재알림 대상이 아닙니다.', 'BAD_REQUEST');
+  if (isRoomTaskId_(req.taskId)) throw appError_('채팅방은 재알림 대상이 아닙니다.', 'BAD_REQUEST');
   var task = getTaskRow_(req.taskId);
   if (!task) throw appError_('업무를 찾을 수 없습니다.', 'NOT_FOUND');
   if (String(task.createdBy) !== String(me.id) && !isAdmin_(me)) throw appError_('지시자나 관리자만 다시 알릴 수 있습니다.', 'FORBIDDEN');
@@ -2483,7 +2656,7 @@ function apiTaskNudge_(me, req) {
 
 function apiTaskArchive_(me, req) {
   requireWorkHoursFor_(me);
-  if (String(req.taskId) === GROUP_ID) throw appError_('단체창은 보관할 수 없습니다.', 'BAD_REQUEST');
+  if (isRoomTaskId_(req.taskId)) throw appError_('채팅방은 업무로 보관할 수 없습니다.', 'BAD_REQUEST');
   var task = getTaskRow_(req.taskId);
   if (!task) throw appError_('업무를 찾을 수 없습니다.', 'NOT_FOUND');
   if (String(task.createdBy) !== String(me.id) && !isAdmin_(me)) throw appError_('지시자나 관리자만 보관할 수 있습니다.', 'FORBIDDEN');
@@ -2494,7 +2667,7 @@ function apiTaskArchive_(me, req) {
 
 function apiTaskDelete_(me, req) {
   requireWorkHoursFor_(me);
-  if (String(req.taskId) === GROUP_ID) throw appError_('단체창은 삭제할 수 없습니다.', 'BAD_REQUEST');
+  if (isRoomTaskId_(req.taskId)) throw appError_('채팅방은 업무로 삭제할 수 없습니다.', 'BAD_REQUEST');
   var task = getTaskRow_(req.taskId);
   if (!task) throw appError_('업무를 찾을 수 없습니다.', 'NOT_FOUND');
   if (String(task.createdBy) !== String(me.id) && !isAdmin_(me)) throw appError_('지시자나 관리자만 삭제할 수 있습니다.', 'FORBIDDEN');
@@ -2692,7 +2865,137 @@ function apiSettingsUpdate_(me, req) {
   }
   if (req.facilityFlexHours !== undefined) setSetting_('facilityFlexHours', isY_(req.facilityFlexHours) ? 'Y' : 'N');
   if (req.groupNotify !== undefined) setSetting_('groupNotify', isY_(req.groupNotify) ? 'Y' : 'N');
-  return { settings: publicSettings_() };
+  if (req.adminHelperUrl !== undefined) {
+    var hurl = cleanText_(req.adminHelperUrl, 300);
+    if (!hurl) hurl = DEFAULT_ADMIN_HELPER_URL;
+    if (!/^https?:\/\//i.test(hurl)) throw appError_('행정도우미 주소는 http:// 또는 https:// 로 시작해야 합니다.', 'BAD_REQUEST');
+    setSetting_('adminHelperUrl', hurl);
+  }
+  if (req.calendarId !== undefined) {
+    var cid = cleanText_(req.calendarId, 200);
+    setSetting_('calendarId', cid);
+  }
+  return { settings: publicSettings_(me) };
+}
+
+/** 일정(월간 달력) — 읽기 전용·락 없음. 교회 통합 캘린더(CalendarApp) 주요일정 + 내가 볼 수 있는 업무 마감일.
+ *  Calendar 권한이 아직 없거나 캘린더를 찾지 못하면 예외를 던지지 않고 connected:false 로 돕는다(업무 마감 일정은 항상 돌려줌).
+ *  캘린더 일정 결과는 CacheService 에 5분(300초) 캐시한다. */
+function hashKey_(s) {
+  var h = 0, str = String(s || '');
+  for (var i = 0; i < str.length; i++) h = ((h << 5) - h + str.charCodeAt(i)) | 0;
+  return Math.abs(h).toString(36);
+}
+function apiCalendarList_(me, req) {
+  requireWorkHoursFor_(me);
+  var nowDate = new Date();
+  var info = kstInfo_(nowDate);
+  var year = Number(req && req.year);
+  var month = Number(req && req.month);
+  if (!isFinite(year) || year < 2000 || year > 2100) year = info.y;
+  if (!isFinite(month) || month < 1 || month > 12) month = info.mo;
+  year = Math.floor(year); month = Math.floor(month);
+  var ym = year + '-' + pad2_(month);
+  var rangeStart = kstDateAt_(year, month, 1, 0, 0);
+  var nextY = year, nextM = month + 1;
+  if (nextM > 12) { nextM = 1; nextY++; }
+  var rangeEnd = kstDateAt_(nextY, nextM, 1, 0, 0);
+  var calId = calendarIdSetting_();
+  var connected = false;
+  var events = [];
+  var calendarError = '';
+  if (calId) {
+    var cacheKey = 'WT_CAL_' + ym + '_' + hashKey_(calId);
+    var cachedRaw = '';
+    try { cachedRaw = CacheService.getScriptCache().get(cacheKey) || ''; } catch (e0) { cachedRaw = ''; }
+    var fromCache = false;
+    if (cachedRaw) {
+      try {
+        var cp = JSON.parse(cachedRaw);
+        connected = !!cp.connected;
+        events = Array.isArray(cp.events) ? cp.events : [];
+        fromCache = true;
+      } catch (e1) { cachedRaw = ''; }
+    }
+    if (!fromCache) {
+      var cal = null;
+      try {
+        if (typeof CalendarApp !== 'undefined') cal = CalendarApp.getCalendarById(calId);
+      } catch (permErr) {
+        cal = null;
+        calendarError = String((permErr && permErr.message) || permErr);
+      }
+      if (cal) {
+        try {
+          var raw = cal.getEvents(rangeStart, rangeEnd) || [];
+          for (var i = 0; i < raw.length; i++) {
+            var ev = raw[i];
+            var st = null, en = null, allDay = false, eid = '';
+            try { st = ev.getStartTime ? ev.getStartTime() : null; } catch (e2) { st = null; }
+            try { en = ev.getEndTime ? ev.getEndTime() : null; } catch (e3) { en = null; }
+            try { allDay = !!(ev.isAllDayEvent && ev.isAllDayEvent()); } catch (e4) { allDay = false; }
+            try { eid = ev.getId ? String(ev.getId()) : ''; } catch (e5) { eid = ''; }
+            events.push({
+              id: eid, title: cleanText_((ev.getTitle && ev.getTitle()) || '', 120),
+              start: st ? toIsoKst_(st) : '', end: en ? toIsoKst_(en) : '', allDay: allDay,
+              location: cleanText_((ev.getLocation && ev.getLocation()) || '', 120),
+              description: cleanText_((ev.getDescription && ev.getDescription()) || '', 300)
+            });
+          }
+          events.sort(function (a, b) { return String(a.start).localeCompare(String(b.start)); });
+          connected = true;
+          try { CacheService.getScriptCache().put(cacheKey, JSON.stringify({ connected: true, events: events }), 300); } catch (e6) { /* ignore */ }
+        } catch (eRead) {
+          connected = false;
+          calendarError = String((eRead && eRead.message) || eRead);
+        }
+      } else {
+        connected = false;
+        // 실패는 짧게(60초)만 캐시해 매 요청마다 권한 예외를 반복하지 않게 한다.
+        try { CacheService.getScriptCache().put(cacheKey, JSON.stringify({ connected: false, events: [] }), 60); } catch (e7) { /* ignore */ }
+      }
+    }
+  }
+  // 그 달의 업무 마감일 — 호출자가 볼 수 있는(관리자·작성자·대상자) 보관되지 않은 업무만
+  var ctx = buildTaskContext_(me);
+  var tasksOut = [];
+  ctx.tasks.forEach(function (task) {
+    if (isY_(task.archived)) return;
+    var due = normDate_(task.dueDate);
+    if (!due || due.slice(0, 7) !== ym) return;
+    var ts = ctx.targetsByTask[task.id] || [];
+    if (!canAccessTask_(me, task, ts)) return;
+    var counts = { '미확인': 0, '확인': 0, '진행중': 0, '완료': 0 };
+    var myTarget = null, mine = '';
+    ts.forEach(function (t) {
+      if (counts[t.status] === undefined) counts[t.status] = 0;
+      counts[t.status]++;
+      if (String(t.memberId) === String(me.id)) { myTarget = t; mine = t.status; }
+    });
+    var cat = taskCategory_(task);
+    var author = ctx.memberMap[task.createdBy];
+    tasksOut.push({
+      id: task.id, title: task.title, dueDate: due, category: cat, categoryLabel: groupLabel_(cat),
+      createdBy: task.createdBy, createdByName: author ? author.name : '',
+      total: ts.length, statusCounts: counts, allDone: ts.length > 0 && Number(counts['완료'] || 0) === ts.length,
+      my: { isAuthor: String(task.createdBy) === String(me.id), isTarget: !!myTarget, status: mine || '' }
+    });
+  });
+  tasksOut.sort(function (a, b) {
+    var c = String(a.dueDate).localeCompare(String(b.dueDate));
+    if (c) return c;
+    return String(a.title).localeCompare(String(b.title));
+  });
+  var wm = workWindowMeta_(nowDate);
+  var out = {
+    connected: connected, calendarConfigured: !!calId, events: events, tasks: tasksOut,
+    year: year, month: month, ym: ym, rangeStart: toIsoKst_(rangeStart), rangeEnd: toIsoKst_(rangeEnd),
+    outsideWorkHours: wm.outsideWorkHours, nextOpenAt: wm.nextOpenAt, workHoursLabel: workHoursLabel_(),
+    dataVersion: getDataVersion_(), serverTime: toIsoKst_(nowDate)
+  };
+  if (!connected) out.calendarNote = '교회 통합 캘린더 연동 전에는 업무 마감 일정만 표시돼요';
+  if (isAdmin_(me)) out.calendarId = calId;
+  return out;
 }
 
 function apiFileGet_(me, req) {
@@ -2701,8 +3004,13 @@ function apiFileGet_(me, req) {
   var f = null;
   for (var i = 0; i < rows.length; i++) if (String(rows[i].id) === String(req.fileId)) f = rows[i];
   if (!f) throw appError_('파일을 찾을 수 없습니다.', 'NOT_FOUND');
-  // 단체창 첨부는 업무 행이 없고, 활성 멤버(업무 시간·예외 통과) 누구나 볼 수 있다.
-  if (String(f.taskId) !== GROUP_ID) {
+  // 채팅방 첨부는 업무 행이 없다. 'group'(전체 채팅방)은 활성 멤버(업무 시간·예외 통과) 누구나,
+  // 그 밖의 채팅방은 초대된 멤버만 볼 수 있다(비회원 FORBIDDEN).
+  if (isRoomTaskId_(f.taskId)) {
+    var froom = roomRowById_(f.taskId);
+    if (!froom) throw appError_('채팅방을 찾을 수 없습니다.', 'NOT_FOUND');
+    if (String(f.taskId) !== GROUP_ID && !isMemberOfRoom_(me, froom)) throw appError_('이 파일에 접근할 권한이 없습니다.', 'FORBIDDEN');
+  } else {
     var task = getTaskRow_(f.taskId);
     if (!task) throw appError_('업무를 찾을 수 없습니다.', 'NOT_FOUND');
     if (!canAccessTask_(me, task, targetsOf_(task.id))) throw appError_('이 파일에 접근할 권한이 없습니다.', 'FORBIDDEN');
@@ -2729,7 +3037,195 @@ function apiNotifReadAll_(me, req) {
  * 9-B. v1.6.0 — 단체창(group) · 업무로 배정(task.assign) · 읽기 전용 폴링 · 업로드 목록/재개
  * ===================================================================== */
 
-function groupChannelTitle_() { return cleanText_(getSetting_('groupTitle', '단체창'), 30) || '단체창'; }
+function groupChannelTitle_() {
+  var room = roomRowById_(GROUP_ID);
+  return roomDisplayName_(room, null, null) || ALL_ROOM_NAME;
+}
+
+/* ---------- v1.6.0 다중 채팅방: rooms.list / room.create / room.update ---------- */
+function roomListData_(me) {
+  var memberMap = memberNameMap_();
+  var msgsByTask = {};
+  readTable_('MESSAGES').forEach(function (m) { (msgsByTask[m.taskId] = msgsByTask[m.taskId] || []).push(m); });
+  var readByMe = {};
+  readTable_('READS').forEach(function (r) { if (String(r.memberId) === String(me.id)) readByMe[r.taskId] = Number(r.lastReadSeq || 0); });
+  var fileMsgIds = {};
+  readTable_('FILES').forEach(function (f) { if (f.messageId) fileMsgIds[f.messageId] = true; });
+  return { memberMap: memberMap, msgsByTask: msgsByTask, readByMe: readByMe, fileMsgIds: fileMsgIds };
+}
+
+/** 채팅방 하나의 공개 요약(목록·방 헤더용). members 는 활성 멤버만. */
+function roomPublicInfo_(me, room, data) {
+  var memberMap = data.memberMap;
+  var rid = String(room.id);
+  var msgs = (data.msgsByTask[rid] || []).slice().sort(sortNumberSeq_);
+  var lastSeq = msgs.length ? Number(msgs[msgs.length - 1].seq) : 0;
+  var readSeq = Number(data.readByMe[rid] || 0);
+  var unread = 0;
+  var last = msgs.length ? msgs[msgs.length - 1] : null;
+  for (var i = 0; i < msgs.length; i++) {
+    var m = msgs[i];
+    if (Number(m.seq) > readSeq && String(m.senderId) !== String(me.id) && m.kind !== 'system') unread++;
+  }
+  var lastMessage = null;
+  if (last) {
+    var preview = String(last.body || '').replace(/\s+/g, ' ').trim();
+    if (!preview) preview = data.fileMsgIds[last.id] ? '📎 파일' : '';
+    if (preview.length > 90) preview = preview.slice(0, 90) + '…';
+    lastMessage = {
+      seq: Number(last.seq), senderId: last.senderId, senderName: last.kind === 'system' ? '' : nameOf_(memberMap, last.senderId),
+      kind: last.kind, preview: preview, createdAt: last.createdAt, hasAttachments: !!data.fileMsgIds[last.id]
+    };
+  }
+  var members = roomMembersPublic_(room, memberMap);
+  return {
+    id: rid, name: roomDisplayName_(room, me, memberMap), type: String(room.type || ROOM_TYPES.ALL),
+    archived: isY_(room.archived), createdBy: room.createdBy || '', createdAt: room.createdAt || '',
+    members: members, memberIds: members.map(function (x) { return x.id; }), memberCount: members.length,
+    lastSeq: lastSeq, readSeq: readSeq, unreadCount: unread,
+    lastAt: last ? (last.createdAt || '') : (room.createdAt || ''),
+    lastMessage: lastMessage, canManage: canManageRoom_(me, room)
+  };
+}
+
+function roomPublicSingle_(me, room) { return roomPublicInfo_(me, room, roomListData_(me)); }
+
+/** 호출자(me)가 속한 채팅방 목록 — '전체 채팅방' 항상 맨 위, 나머지는 lastAt(최근 메시지 시각) 내림차순.
+ *  비회원 방·보관된 방(includeArchived 아니면)은 포함하지 않는다. */
+function listRoomsFor_(me, includeArchived, ctx) {
+  var data = (ctx && ctx.memberMap && ctx.msgsByTask && ctx.readByMe) ? ctx : roomListData_(me);
+  if (!data.fileMsgIds) data.fileMsgIds = {};
+  var rows = readTable_('ROOMS');
+  var allRow = null;
+  var others = [];
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i];
+    if (String(r.id) === GROUP_ID) { allRow = r; continue; }
+    if (String(r.type) === ROOM_TYPES.ALL) continue;
+    if (!isMemberOfRoom_(me, r)) continue;
+    if (isY_(r.archived) && !includeArchived) continue;
+    others.push(roomPublicInfo_(me, r, data));
+  }
+  if (!allRow) allRow = virtualAllRoom_();
+  var allInfo = roomPublicInfo_(me, allRow, data);
+  others.sort(function (a, b) {
+    var c = String(b.lastAt || '').localeCompare(String(a.lastAt || ''));
+    if (c) return c;
+    return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+  });
+  return [allInfo].concat(others);
+}
+
+/** 채팅방 목록(읽기 전용·락 없음). 비업무 시간 비예외 교역자·직원은 OUTSIDE_WORK_HOURS. */
+function apiRoomsList_(me, req) {
+  requireWorkHoursFor_(me);
+  var includeArchived = !!(req && (req.includeArchived === true || req.includeArchived === '1' || req.includeArchived === 'true' || req.includeArchived === 'Y'));
+  var rooms = listRoomsFor_(me, includeArchived, null);
+  var nowDate = new Date();
+  var wm = workWindowMeta_(nowDate);
+  return {
+    rooms: rooms, me: { id: me.id, isLeader: isLeader_(me), canCreateRoom: isLeader_(me) },
+    outsideWorkHours: wm.outsideWorkHours, workHoursLabel: workHoursLabel_(), nextOpenAt: wm.nextOpenAt,
+    dataVersion: getDataVersion_(), serverTime: nowIso_()
+  };
+}
+
+/** 채팅방 만들기 — 교역자 이상(담임목사·관리자 포함)만. 단체방(group)·1:1 개인방(direct).
+ *  · 단체방: name 필수 + memberIds(활성 멤버) → 만든 사람을 항상 자동 포함, id = r+hex
+ *  · 1:1방: memberId(상대) → id = dm:{작은 id}_{큰 id} 로 중복 불가, 이미 있으면 그 방을 돌려준다(보관됐으면 되살림) */
+function apiRoomCreate_(me, req) {
+  requireWorkHoursFor_(me);
+  if (!isLeader_(me)) throw appError_('채팅방은 교역자 이상만 새로 만들 수 있습니다.', 'FORBIDDEN');
+  ensureDefaultRoom_();
+  var rawType = String((req && req.type) || ROOM_TYPES.GROUP).toLowerCase();
+  var type = (rawType === 'dm' || rawType === 'direct') ? ROOM_TYPES.DIRECT : (rawType === 'group' ? ROOM_TYPES.GROUP : '');
+  if (!type) throw appError_('채팅방 종류가 올바르지 않습니다.', 'BAD_REQUEST');
+  var memberMap = memberNameMap_();
+  var nowIso = nowIso_();
+  if (type === ROOM_TYPES.DIRECT) {
+    var otherId = '';
+    if (req && req.memberId) otherId = String(req.memberId);
+    else if (req && req.targetId) otherId = String(req.targetId);
+    else if (req && Array.isArray(req.memberIds)) {
+      for (var k = 0; k < req.memberIds.length; k++) if (String(req.memberIds[k]) !== String(me.id)) { otherId = String(req.memberIds[k]); break; }
+    }
+    otherId = cleanText_(otherId, 60);
+    if (!otherId) throw appError_('1:1 대화할 상대를 선택하세요.', 'BAD_REQUEST');
+    if (otherId === String(me.id)) throw appError_('자기 자신과는 1:1 채팅방을 만들 수 없습니다.', 'BAD_REQUEST');
+    if (!memberMap[otherId] || !isActive_(memberMap[otherId])) throw appError_('대화 상대를 찾을 수 없습니다.', 'BAD_REQUEST');
+    var lo = String(me.id), hi = otherId;
+    if (lo > hi) { var sw = lo; lo = hi; hi = sw; }
+    var dmId = 'dm:' + lo + '_' + hi;
+    var existing = roomRowById_(dmId);
+    if (existing) {
+      var restored = false;
+      if (isY_(existing.archived)) { updateRow_('ROOMS', existing._row, { archived: 'N' }); existing = roomRowById_(dmId); restored = true; }
+      return { room: roomPublicSingle_(me, existing), existing: true, restored: restored, dataVersion: getDataVersion_() };
+    }
+    appendRow_('ROOMS', { id: dmId, name: '', type: ROOM_TYPES.DIRECT, memberIdsJson: JSON.stringify([lo, hi]), createdBy: me.id, createdAt: nowIso, active: 'Y', archived: 'N' });
+    var madeDm = roomRowById_(dmId);
+    return { room: roomPublicSingle_(me, madeDm), existing: false, restored: false, dataVersion: getDataVersion_() };
+  }
+  // 단체 채팅방(역할·사용자 지정)
+  var name = cleanText_(req && req.name, 40);
+  if (!name) throw appError_('채팅방 이름을 입력하세요.', 'BAD_REQUEST');
+  var list = Array.isArray(req && req.memberIds) ? req.memberIds : [];
+  var ids = uniqueArr_(list.map(function (x) { return String(x); }).filter(Boolean));
+  for (var i = 0; i < ids.length; i++) {
+    if (!memberMap[ids[i]] || !isActive_(memberMap[ids[i]])) throw appError_('채팅방 멤버에 비활성 교역자·직원이 포함되어 있습니다.', 'BAD_REQUEST');
+  }
+  if (ids.indexOf(String(me.id)) < 0) ids.unshift(String(me.id));   // 만든 사람은 항상 포함
+  if (ids.length < 2) throw appError_('채팅방에 넣을 멤버를 한 명 이상 선택하세요.', 'BAD_REQUEST');
+  var roomId = newId_('r', 5);
+  while (roomRowById_(roomId)) roomId = newId_('r', 5);
+  appendRow_('ROOMS', { id: roomId, name: name, type: ROOM_TYPES.GROUP, memberIdsJson: JSON.stringify(ids), createdBy: me.id, createdAt: nowIso, active: 'Y', archived: 'N' });
+  var made = roomRowById_(roomId);
+  return { room: roomPublicSingle_(me, made), existing: false, restored: false, dataVersion: getDataVersion_() };
+}
+
+/** 채팅방 수정 — 만든 사람 또는 관리자, 또는 그 방에 속한 교역자 이상.
+ *  이름 변경, 멤버 추가/제외(group 만), 보관/복원. '전체 채팅방'(all)·1:1방 멤버 변경 불가. */
+function apiRoomUpdate_(me, req) {
+  requireWorkHoursFor_(me);
+  var roomId = normalizeRoomId_(req && req.roomId);
+  if (roomId === GROUP_ID) throw appError_('전체 채팅방은 이름·멤버·보관을 바꿀 수 없습니다.', 'BAD_REQUEST');
+  var room = roomRowById_(roomId);
+  if (!room) throw appError_('채팅방을 찾을 수 없습니다.', 'NOT_FOUND');
+  if (String(room.type) === ROOM_TYPES.ALL) throw appError_('전체 채팅방은 이름·멤버·보관을 바꿀 수 없습니다.', 'BAD_REQUEST');
+  if (!canManageRoom_(me, room)) throw appError_('채팅방을 관리할 권한이 없습니다.', 'FORBIDDEN');
+  var patch = {};
+  if (req.name !== undefined) {
+    if (String(room.type) === ROOM_TYPES.DIRECT) throw appError_('1:1 채팅방은 이름을 바꿀 수 없습니다.', 'BAD_REQUEST');
+    var nm = cleanText_(req.name, 40);
+    if (!nm) throw appError_('채팅방 이름을 입력하세요.', 'BAD_REQUEST');
+    patch.name = nm;
+  }
+  if (req.memberIds !== undefined || req.addMemberIds !== undefined || req.removeMemberIds !== undefined) {
+    if (String(room.type) === ROOM_TYPES.DIRECT) throw appError_('1:1 채팅방은 멤버를 바꿀 수 없습니다.', 'BAD_REQUEST');
+    var ids = parseMemberIdsJson_(room.memberIdsJson);
+    if (req.memberIds !== undefined) ids = uniqueArr_((Array.isArray(req.memberIds) ? req.memberIds : []).map(function (x) { return String(x); }).filter(Boolean));
+    if (Array.isArray(req.addMemberIds)) ids = uniqueArr_(ids.concat(req.addMemberIds.map(function (x) { return String(x); }).filter(Boolean)));
+    if (Array.isArray(req.removeMemberIds)) { var rem = req.removeMemberIds.map(function (x) { return String(x); }); ids = ids.filter(function (id) { return rem.indexOf(id) < 0; }); }
+    var memberMap = memberNameMap_();
+    for (var i = 0; i < ids.length; i++) {
+      if (!memberMap[ids[i]] || !isActive_(memberMap[ids[i]])) throw appError_('채팅방 멤버에 비활성 교역자·직원이 포함되어 있습니다.', 'BAD_REQUEST');
+    }
+    if (ids.indexOf(String(me.id)) < 0) throw appError_('멤버에서 본인은 뺄 수 없습니다.', 'BAD_REQUEST');
+    var creator = String(room.createdBy || '');
+    if (creator && ids.indexOf(creator) < 0 && !isAdmin_(me)) throw appError_('방을 만든 사람은 뺄 수 없습니다.', 'BAD_REQUEST');
+    if (!ids.length) throw appError_('채팅방에는 한 명 이상의 멤버가 있어야 합니다.', 'BAD_REQUEST');
+    patch.memberIdsJson = JSON.stringify(ids);
+  }
+  if (req.archived !== undefined) {
+    var arch = (req.archived === false || req.archived === 'N' || req.archived === 'false' || req.archived === 0 || req.archived === '0') ? 'N' : 'Y';
+    patch.archived = arch;
+  }
+  if (!Object.keys(patch).length) throw appError_('바꿀 내용이 없습니다.', 'BAD_REQUEST');
+  updateRow_('ROOMS', room._row, patch);
+  var updated = roomRowById_(roomId);
+  return { room: roomPublicSingle_(me, updated), dataVersion: getDataVersion_() };
+}
+
 
 function filesByMessageMap_(taskId) {
   var map = {};
@@ -2818,10 +3314,14 @@ function workWindowMeta_(nowDate) {
   return { outsideWorkHours: !inWork, nextOpenAt: nextOpen };
 }
 
-/** 단체창 처음 열기 — 최근 메시지(기본 60·최대 100) + 배지 + 첫 열람이면 읽음 처리. */
+/** 채팅방 처음 열기 — 최근 메시지(기본 60·최대 100) + 배지 + 첫 열람이면 읽음 처리.
+ *  req.roomId 생략 시 전체 채팅방('group'). 비회원은 FORBIDDEN(관리자도 예외 없음). */
 function apiGroupGet_(me, req) {
   requireWorkHoursFor_(me);
-  var all = messagesOf_(GROUP_ID);
+  var roomId = normalizeRoomId_(req && req.roomId);
+  var room = requireGroupRoom_(me, roomId);
+  var rid = String(roomId);
+  var all = messagesOf_(rid);
   var lastSeq = all.length ? Number(all[all.length - 1].seq) : 0;
   var limit = Number(req.limit || 60);
   if (!isFinite(limit) || limit <= 0) limit = 60;
@@ -2845,45 +3345,51 @@ function apiGroupGet_(me, req) {
     list = all.slice(-limit);
   }
   var markRead = req.markRead !== false && !req.aroundMessageId;
-  if (markRead && lastSeq > 0) setReadSeq_(GROUP_ID, me.id, lastSeq);
-  setGroupSeq_(lastSeq);
-  var readSeq = markRead ? Math.max(readSeqFor_(GROUP_ID, me.id), lastSeq) : readSeqFor_(GROUP_ID, me.id);
-  if (markRead) setGroupReadSeqCache_(me.id, readSeq);
+  if (markRead && lastSeq > 0) setReadSeq_(rid, me.id, lastSeq);
+  setGroupSeq_(lastSeq, rid);
+  var readSeq = markRead ? Math.max(readSeqFor_(rid, me.id), lastSeq) : readSeqFor_(rid, me.id);
+  if (markRead) setGroupReadSeqCache_(me.id, readSeq, rid);
   var memberMap = memberNameMap_();
-  var filesByMsg = filesByMessageMap_(GROUP_ID);
+  var filesByMsg = filesByMessageMap_(rid);
   var badges = buildGroupAssignments_(me, list.map(function (m) { return m.id; }));
   var outMsgs = list.map(function (m) { return groupMessageView_(m, memberMap, filesByMsg, badges[String(m.id)] || []); });
-  var activeCount = readTable_('MEMBERS').filter(function (m) { return isActive_(m); }).length;
+  var members = roomMembersPublic_(room, memberMap);
   return {
-    channel: { id: GROUP_ID, title: groupChannelTitle_(), lastSeq: lastSeq, readSeq: readSeq, memberCount: activeCount },
+    channel: {
+      id: rid, title: roomDisplayName_(room, me, memberMap), type: String(room.type || ROOM_TYPES.ALL),
+      lastSeq: lastSeq, readSeq: readSeq, memberCount: members.length, members: members,
+      canManage: canManageRoom_(me, room), archived: isY_(room.archived)
+    },
     messages: outMsgs, me: groupMeInfo_(me),
     dataVersion: getDataVersion_(), serverTime: nowIso_()
   };
 }
 
-/** 단체창 증분 폴링 — 읽기 전용(락 없음·시트 쓰기 없음). 변동이 없으면 시트를 읽지 않고 unchanged 만 돌려준다.
- *  (WT_GROUP_SEQ·WT_GREAD_<id> 캐시 + dataVersion 일치 시 시트 미읽음) */
+/** 채팅방 증분 폴링 — 읽기 전용(락 없음·시트 쓰기 없음). 변동이 없으면 시트를 읽지 않고 unchanged 만 돌려준다.
+ *  (WT_GROUP_SEQ·WT_GREAD_<id> 캐시 + dataVersion 일치 시 시트 미읽음. 'group' 은 기존 캐시 키 그대로) */
 function apiGroupPoll_(me, req) {
   requireWorkHoursFor_(me);
+  var roomId = normalizeRoomId_(req && req.roomId);
+  requireGroupRoomAccess_(me, roomId);
   var nowDate = new Date();
   var dataVersion = getDataVersion_();
   var afterSeq = Number(req.afterSeq || 0);
   if (!isFinite(afterSeq)) afterSeq = 0;
   var sinceData = String(req.sinceData || '');
-  var cachedSeq = getGroupSeq_();
-  var cachedRead = getGroupReadSeqCached_(me.id);
+  var cachedSeq = getGroupSeq_(roomId);
+  var cachedRead = getGroupReadSeqCached_(me.id, roomId);
   if (cachedSeq >= 0 && cachedRead >= 0 && sinceData && sinceData === dataVersion && afterSeq >= cachedSeq) {
     var wm0 = workWindowMeta_(nowDate);
-    return { unchanged: true, lastSeq: cachedSeq, readSeq: cachedRead, dataVersion: dataVersion, serverTime: toIsoKst_(nowDate), outsideWorkHours: wm0.outsideWorkHours, nextOpenAt: wm0.nextOpenAt };
+    return { unchanged: true, roomId: roomId, lastSeq: cachedSeq, readSeq: cachedRead, dataVersion: dataVersion, serverTime: toIsoKst_(nowDate), outsideWorkHours: wm0.outsideWorkHours, nextOpenAt: wm0.nextOpenAt };
   }
-  var all = messagesOf_(GROUP_ID);
+  var all = messagesOf_(roomId);
   var lastSeq = all.length ? Number(all[all.length - 1].seq) : 0;
-  setGroupSeq_(lastSeq);
-  var readSeq = readSeqFor_(GROUP_ID, me.id);
-  setGroupReadSeqCache_(me.id, readSeq);
+  setGroupSeq_(lastSeq, roomId);
+  var readSeq = readSeqFor_(roomId, me.id);
+  setGroupReadSeqCache_(me.id, readSeq, roomId);
   var newMsgs = all.filter(function (m) { return Number(m.seq) > afterSeq; });
   var memberMap = memberNameMap_();
-  var filesByMsg = filesByMessageMap_(GROUP_ID);
+  var filesByMsg = filesByMessageMap_(roomId);
   // 배지 갱신 창: 최근 25개 + 새 메시지 전체 (다른 사람의 상태 변경이 배지에 바로 반영되게)
   var winSet = {};
   var winIds = [];
@@ -2894,22 +3400,27 @@ function apiGroupPoll_(me, req) {
   var outMsgs = newMsgs.map(function (m) { return groupMessageView_(m, memberMap, filesByMsg, badgeUpdates[String(m.id)] || []); });
   var wm = workWindowMeta_(nowDate);
   return {
-    unchanged: false, messages: outMsgs, lastSeq: lastSeq, readSeq: readSeq, badgeUpdates: badgeUpdates,
+    unchanged: false, roomId: roomId, messages: outMsgs, lastSeq: lastSeq, readSeq: readSeq, badgeUpdates: badgeUpdates,
     dataVersion: dataVersion, serverTime: toIsoKst_(nowDate), outsideWorkHours: wm.outsideWorkHours, nextOpenAt: wm.nextOpenAt
   };
 }
 
-/** 단체창 메시지 보내기 — clientMsgId 멱등. 기도 알림(groupNotify='Y')은 발신자 제외 활성 전원 type='group'. */
+/** 채팅방 메시지 보내기 — clientMsgId 멱등. 그 방 멤버만 쓸 수 있고, 보관된 방엔 못 쓴다.
+ *  알림(groupNotify='Y')은 그 방의 다른 활성 멤버에게만 type='group', taskId=roomId 로 간다. */
 function apiGroupPost_(me, req) {
   requireWorkHoursFor_(me);
+  var roomId = normalizeRoomId_(req && req.roomId);
+  var room = requireGroupRoom_(me, roomId);
+  var rid = String(roomId);
+  if (isY_(room.archived)) throw appError_('보관된 채팅방에는 메시지를 보낼 수 없습니다.', 'BAD_REQUEST');
   var clientMsgId = cleanText_(req.clientMsgId, 64);
   if (clientMsgId) {
-    var dup = findClientMessage_(clientMsgId, me.id, GROUP_ID);
+    var dup = findClientMessage_(clientMsgId, me.id, rid);
     if (dup) {
       var memberMap0 = memberNameMap_();
-      var filesByMsg0 = filesByMessageMap_(GROUP_ID);
+      var filesByMsg0 = filesByMessageMap_(rid);
       var msgView0 = groupMessageView_(dup, memberMap0, filesByMsg0, []);
-      return { messageId: dup.id, seq: Number(dup.seq), message: msgView0, clientMsgId: clientMsgId, duplicate: true, dataVersion: getDataVersion_() };
+      return { roomId: rid, messageId: dup.id, seq: Number(dup.seq), message: msgView0, clientMsgId: clientMsgId, duplicate: true, dataVersion: getDataVersion_() };
     }
   }
   var body = cleanText_(req.body, APP.MAX_BODY);
@@ -2919,29 +3430,31 @@ function apiGroupPost_(me, req) {
   if (attachments.length + attachmentCount > APP.MAX_FILES_PER_MESSAGE) throw appError_('한 번에 첨부할 수 있는 파일은 최대 ' + APP.MAX_FILES_PER_MESSAGE + '개입니다.', 'BAD_REQUEST');
   if (!body && !attachments.length && !attachmentCount) throw appError_('메시지 내용을 입력하세요.', 'BAD_REQUEST');
   validateAttachments_(attachments);
-  var all = messagesOf_(GROUP_ID);
+  var all = messagesOf_(rid);
   var seq = all.length ? Number(all[all.length - 1].seq) + 1 : 1;
   var nowIso = nowIso_();
   var msgId = newId_('m', 5);
-  appendRow_('MESSAGES', { id: msgId, taskId: GROUP_ID, seq: seq, senderId: me.id, kind: 'comment', body: body, createdAt: nowIso, clientMsgId: clientMsgId });
-  setGroupSeq_(seq);
-  setReadSeq_(GROUP_ID, me.id, seq);
+  appendRow_('MESSAGES', { id: msgId, taskId: rid, seq: seq, senderId: me.id, kind: 'comment', body: body, createdAt: nowIso, clientMsgId: clientMsgId });
+  setGroupSeq_(seq, rid);
+  setReadSeq_(rid, me.id, seq);
   var uploaded = [];
   if (attachments.length) {
-    var pseudo = { id: GROUP_ID, title: groupChannelTitle_(), createdAt: nowIso };
+    var pseudo = { id: rid, title: roomDisplayName_(room, me, memberNameMap_()), createdAt: nowIso };
     for (var i = 0; i < attachments.length; i++) uploaded.push(uploadAttachment_(pseudo, msgId, me.id, attachments[i]));
   }
   if (getSetting_('groupNotify', 'Y').toUpperCase() !== 'N') {
-    var recipients = [];
-    readTable_('MEMBERS').forEach(function (m) { if (isActive_(m) && String(m.id) !== String(me.id)) recipients.push(m.id); });
+    // 그 방의 다른 활성 멤버에게만 — 초대되지 않은 사람에게 방 내용이 새지 않는다.
+    var recipients = roomActiveMemberIds_(room).filter(function (id) { return String(id) !== String(me.id); });
     var preview = body ? (body.length > 60 ? body.slice(0, 60) + '…' : body) : ('📎 ' + (uploaded[0] ? uploaded[0].name : '파일'));
-    notifyMembers_(recipients, { type: 'group', taskId: '', title: '💬 단체창 · ' + me.name, body: preview, actorId: me.id });
+    var roomName = roomDisplayName_(room, me, memberNameMap_());
+    var notifTitle = (String(room.type) === ROOM_TYPES.DIRECT) ? ('💬 ' + me.name) : ('💬 ' + roomName + ' · ' + me.name);
+    notifyMembers_(recipients, { type: 'group', taskId: rid, title: notifTitle, body: preview, actorId: me.id });
   }
   var memberMap = memberNameMap_();
   var filesByMsg = {};
   filesByMsg[String(msgId)] = uploaded;
   return {
-    messageId: msgId, seq: seq, clientMsgId: clientMsgId,
+    roomId: rid, messageId: msgId, seq: seq, clientMsgId: clientMsgId,
     message: {
       id: msgId, seq: seq, senderId: me.id, senderName: me.name, kind: 'comment', body: body, createdAt: nowIso, clientMsgId: clientMsgId,
       attachments: uploaded.map(publicAttachment_), assignments: []
@@ -2950,43 +3463,51 @@ function apiGroupPost_(me, req) {
   };
 }
 
-/** 단체창 읽음 위치 저장(증가만). 포커스 중 새 메시지 수신·탭 열기 뒤 디바운스로 부른다. */
+/** 채팅방 읽음 위치 저장(증가만). 포커스 중 새 메시지 수신·방 열기 뒤 디바운스로 부른다. */
 function apiGroupRead_(me, req) {
   requireWorkHoursFor_(me);
+  var roomId = normalizeRoomId_(req && req.roomId);
+  requireGroupRoomAccess_(me, roomId);
   var seq = Number(req.seq || 0);
   if (!isFinite(seq) || seq < 0) seq = 0;
   seq = Math.floor(seq);
-  var cached = getGroupSeq_();
+  var cached = getGroupSeq_(roomId);
   if (cached >= 0 && seq > cached) seq = cached;
   else if (cached < 0) {
-    var all = messagesOf_(GROUP_ID);
+    var all = messagesOf_(roomId);
     var lastSeq = all.length ? Number(all[all.length - 1].seq) : 0;
     if (seq > lastSeq) seq = lastSeq;
   }
-  if (seq > 0) setReadSeq_(GROUP_ID, me.id, seq);
-  return { readSeq: Math.max(readSeqFor_(GROUP_ID, me.id), seq) };
+  if (seq > 0) setReadSeq_(roomId, me.id, seq);
+  return { roomId: roomId, readSeq: Math.max(readSeqFor_(roomId, me.id), seq) };
 }
 
 /** 단체창 메시지 → 파생 업무 배정(task.assign). 교역자 이상만.
  *  업무 행(originMessageId=원본 메시지 id) + 대상자 행 + 지시 메시지 + 단체창 시스템 메시지 + 알림. */
+/** 채팅방 메시지 → 파생 업무 배정(task.assign). 교역자 이상만, 그 채팅방의 멤버만(비회원 FORBIDDEN).
+ *  업무 행(originMessageId=원본 메시지 id) + 대상자 행 + 지시 메시지 + 그 채팅방 시스템 메시지 + 알림. */
 function apiTaskAssign_(me, req) {
   requireWorkHoursFor_(me);
   if (!isLeader_(me)) throw appError_('업무 지시 작성·배정은 교역자 이상만 할 수 있습니다.', 'FORBIDDEN');
+  var roomId = normalizeRoomId_(req && req.roomId);
+  requireGroupRoom_(me, roomId);   // 비회원은 메시지 존재 여부도 알 수 없게 FORBIDDEN
+  var rid = String(roomId);
   var clientMsgId = cleanText_(req.clientMsgId, 64);
   if (clientMsgId) {
     var dup = findClientMessage_(clientMsgId, me.id, null);
-    if (dup && dup.kind === 'instruction' && String(dup.taskId) !== GROUP_ID) {
+    if (dup && dup.kind === 'instruction' && !isRoomTaskId_(dup.taskId)) {
       var dupTask = getTaskRow_(dup.taskId);
       if (dupTask && dupTask.originMessageId) {
         var rsp0 = buildTaskCreateResponse_(me, dupTask, dup.id, { duplicate: true, clientMsgId: clientMsgId });
         rsp0.groupSystemSeq = 0;
+        rsp0.roomId = rid;
         return rsp0;
       }
     }
   }
   var originId = cleanText_(req.messageId, 60);
-  var origin = originId ? messageOfTask_(GROUP_ID, originId) : null;
-  if (!origin) throw appError_('배정할 단체창 메시지를 찾을 수 없습니다.', 'NOT_FOUND');
+  var origin = originId ? messageOfTask_(rid, originId) : null;
+  if (!origin) throw appError_('배정할 채팅방 메시지를 찾을 수 없습니다.', 'NOT_FOUND');
   if (origin.kind === 'system') throw appError_('시스템 메시지는 업무로 배정할 수 없습니다.', 'BAD_REQUEST');
   var memberMap = memberNameMap_();
   var targetIds = uniqueArr_(req.targetIds);
@@ -3001,7 +3522,7 @@ function apiTaskAssign_(me, req) {
     title = cleanText_(origin.body, 80).replace(/\s+/g, ' ').trim();
     if (!title) {
       var fs = readTable_('FILES').filter(function (f) { return String(f.messageId) === String(origin.id); });
-      title = fs.length ? cleanText_(fs[0].name, 80) : '단체창 업무';
+      title = fs.length ? cleanText_(fs[0].name, 80) : '채팅방 업무';
     }
   }
   if (!content && !title) throw appError_('지시 내용을 입력하세요.', 'BAD_REQUEST');
@@ -3023,16 +3544,16 @@ function apiTaskAssign_(me, req) {
   var msgId = newId_('m', 5);
   var msgRow = { id: msgId, taskId: task.id, seq: 1, senderId: me.id, kind: 'instruction', body: content, createdAt: nowIso, clientMsgId: clientMsgId };
   appendRows_('MESSAGES', [msgRow]);
-  // 단체창에 배정 안내 시스템 메시지 추가
-  var gMsgs = messagesOf_(GROUP_ID);
+  // 원본 채팅방에 배정 안내 시스템 메시지 추가
+  var gMsgs = messagesOf_(rid);
   var gSeq = gMsgs.length ? Number(gMsgs[gMsgs.length - 1].seq) + 1 : 1;
   var names = targetIds.map(function (id) { return nameOf_(memberMap, id); }).join(', ');
   var sysBody = '📌 ' + me.name + ' 님이 「' + title + '」 업무로 배정했습니다 · 대상: ' + names;
-  appendRow_('MESSAGES', { id: newId_('m', 5), taskId: GROUP_ID, seq: gSeq, senderId: '', kind: 'system', body: sysBody, createdAt: nowIso, clientMsgId: '' });
-  setGroupSeq_(gSeq);
+  appendRow_('MESSAGES', { id: newId_('m', 5), taskId: rid, seq: gSeq, senderId: '', kind: 'system', body: sysBody, createdAt: nowIso, clientMsgId: '' });
+  setGroupSeq_(gSeq, rid);
   notifyMembers_(targetIds, { type: 'task', taskId: task.id, title: '📌 새 업무: ' + title, body: me.name + ' 님이 업무를 배정했습니다.', actorId: me.id });
   return {
-    taskId: task.id, messageId: msgId, attachments: 0, attachmentPending: 0, originMessageId: origin.id, groupSystemSeq: gSeq,
+    taskId: task.id, messageId: msgId, roomId: rid, attachments: 0, attachmentPending: 0, originMessageId: origin.id, groupSystemSeq: gSeq,
     category: category, categoryLabel: groupLabel_(category), clientMsgId: clientMsgId,
     task: buildTaskSummaryFromParts_(me, task, targetRows, [msgRow], [], memberMap),
     detail: buildTaskDetailFromParts_(me, task, targetRows, [msgRow], [], memberMap)
@@ -3041,7 +3562,7 @@ function apiTaskAssign_(me, req) {
 
 /** 업무 대화방 증분 폴링 — 읽기 전용(락 없음·시트 쓰기 0). 확인 처리·시스템 메시지·READS 갱신을 하지 않는다. */
 function apiTaskPoll_(me, req) {
-  if (String(req.taskId) === GROUP_ID) throw appError_('단체창은 group.poll 로 불러옵니다.', 'BAD_REQUEST');
+  if (isRoomTaskId_(req.taskId)) throw appError_('채팅방은 group.poll 로 불러옵니다.', 'BAD_REQUEST');
   requireWorkHoursFor_(me);
   var task = getTaskRow_(req.taskId);
   if (!task) throw appError_('업무를 찾을 수 없습니다.', 'NOT_FOUND');
@@ -3075,7 +3596,7 @@ function apiUploadList_(me, req) {
   readTable_('UPLOADS').forEach(function (u) {
     if (String(u.memberId) !== String(me.id)) return;
     if (!isFreshPending_(u, nowMs)) return;
-    out.push({ uploadId: u.id, taskId: u.taskId, target: String(u.taskId) === GROUP_ID ? GROUP_ID : u.taskId, messageId: u.messageId, name: u.name, mime: u.mime, size: Number(u.size || 0), createdAt: u.createdAt });
+    out.push({ uploadId: u.id, taskId: u.taskId, target: u.taskId, messageId: u.messageId, name: u.name, mime: u.mime, size: Number(u.size || 0), createdAt: u.createdAt });
   });
   return { uploads: out };
 }
@@ -3119,6 +3640,10 @@ var API_ACTIONS = {
   'group.poll': { write: false, fn: apiGroupPoll_ },
   'group.post': { write: true, fn: apiGroupPost_ },
   'group.read': { write: true, fn: apiGroupRead_ },
+  'rooms.list': { write: false, fn: apiRoomsList_ },
+  'room.create': { write: true, fn: apiRoomCreate_ },
+  'room.update': { write: true, fn: apiRoomUpdate_ },
+  'calendar.list': { write: false, fn: apiCalendarList_ },
   'member.add': { write: true, fn: apiMemberAdd_ },
   'member.update': { write: true, fn: apiMemberUpdate_ },
   'member.reissue': { write: true, fn: apiMemberReissue_ },
@@ -3193,7 +3718,7 @@ function handleApiRequest_(request) {
       var shouldBump = (action === 'task.get') ? !!(data && data.addedSystem) : !(action === 'group.read' || action === 'group.get');
       if (shouldBump) {
         var dvAfter = bumpDataVersion_();
-        if (data && typeof data === 'object' && (action === 'task.create' || action === 'task.comment' || action === 'task.assign' || action === 'group.post')) data.dataVersion = dvAfter;
+        if (data && typeof data === 'object' && (action === 'task.create' || action === 'task.comment' || action === 'task.assign' || action === 'group.post' || action === 'room.create' || action === 'room.update')) data.dataVersion = dvAfter;
       }
     }
     // 락을 먼저 풀고(또는 읽기 요청이면 그대로) 미뤄 둔 푸시를 보낸다 — 푸시 네트워크가 다른 요청을 막지 않게.
@@ -3236,6 +3761,7 @@ function firstSetup() {
   setSetting_('driveFolderName', '업무지시_자료');
   setSetting_('defaultNotify', JSON.stringify({ quietEnabled: true, quietStart: '22:00', quietEnd: '07:00', skipWorship: true, pushEnabled: true }));
   setSetting_('worshipWindows', JSON.stringify(DEFAULT_WORSHIP_WINDOWS));
+  ensureDefaultRoom_();   // 「채팅방」 시트: 전체 채팅방(id='group', type='all') 행
   var email = '';
   try { email = Session.getEffectiveUser().getEmail(); } catch (e) { /* ignore */ }
   generateVapidKeys_(email ? ('mailto:' + email) : 'mailto:admin@example.com');

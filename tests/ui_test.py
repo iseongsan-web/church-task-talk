@@ -149,6 +149,8 @@ def main():
         admin = c1.new_page()
         admin.on('dialog', lambda d: d.accept())
         admin.goto(BASE + '#token=' + ids['admin_token'])
+        admin.wait_for_selector('#tabBar button[data-view="tasks"]')
+        admin.locator('#tabBar button[data-view="tasks"]').click()
         admin.wait_for_selector('.task-item')
         check('초대 링크 로그인: URL 해시 제거', admin.evaluate('location.hash') == '')
         check('초대 링크 로그인: 토큰 localStorage 저장', admin.evaluate("localStorage.getItem('wt_token_v1')") == ids['admin_token'])
@@ -225,6 +227,8 @@ def main():
         c2 = new_ctx()
         pa = c2.new_page()
         pa.goto(BASE + '#token=' + ids['a']['token'])
+        pa.wait_for_selector('#tabBar button[data-view="tasks"]')
+        pa.locator('#tabBar button[data-view="tasks"]').click()
         pa.wait_for_selector('.task-item')
         pa.locator('.chip', has_text='내게 온').click()
         expect(pa.locator('.task-item')).to_have_count(2)  # t1, t3
@@ -253,6 +257,8 @@ def main():
         c3 = new_ctx()
         pb = c3.new_page()
         pb.goto(BASE + '#token=' + ids['b']['token'])
+        pb.wait_for_selector('#tabBar button[data-view="tasks"]')
+        pb.locator('#tabBar button[data-view="tasks"]').click()
         pb.wait_for_selector('.task-item')
         pb.locator('.task-item', has_text='성탄 감사예배 현수막 시안').click()
         pb.wait_for_selector('#chatScroll img.att-img[data-loaded="1"]')
@@ -300,6 +306,8 @@ def main():
 
         # ---------- 관리자: 새로고침 후 최신 상태·관리자 화면 ----------
         admin.reload()
+        admin.wait_for_selector('#tabBar button[data-view="tasks"]')
+        admin.locator('#tabBar button[data-view="tasks"]').click()
         admin.wait_for_selector('.task-item')
         admin.locator('.task-item', has_text='주일 2부 예배 안내문 제작').click()
         admin.wait_for_selector('#chatScroll .bubble')

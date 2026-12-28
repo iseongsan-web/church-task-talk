@@ -93,7 +93,7 @@ self.addEventListener('push', (event) => {
     tag: data.tag || data.id || undefined,
     renotify: !!(data.tag || data.id),
     vibrate: [180, 80, 180],
-    data: { url: data.url || './', taskId: data.taskId || '', view: data.view || '' }
+    data: { url: data.url || './', taskId: data.taskId || '', view: data.view || '', roomId: data.roomId || '' }
   };
   event.waitUntil(self.registration.showNotification(title, options));
 });
@@ -106,7 +106,7 @@ self.addEventListener('notificationclick', (event) => {
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
       for (const client of list) {
         if (client.url.indexOf(self.registration.scope) === 0) {
-          if (data.view === 'group') client.postMessage({ type: 'openGroup' });
+          if (data.view === 'group') client.postMessage({ type: 'openGroup', roomId: data.roomId || '' });
           else client.postMessage({ type: 'openTask', taskId: data.taskId || '' });
           return client.focus();
         }

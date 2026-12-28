@@ -16,7 +16,10 @@ var __env = {
   cacheLimit: 102400,      // Apps Script CacheService 항목당 최대 100KB(문자 수 기준)
   lockEvents: [],          // 'wait' / 'release' 순서
   lockHeld: false,
-  fetchDuringLock: []      // UrlFetchApp.fetch 호출 시점의 락 점유 여부
+  fetchDuringLock: [],     // UrlFetchApp.fetch 호출 시점의 락 점유 여부
+  calendars: {},           // calendarId -> [{id,title,startMs,endMs,allDay,location,description}]
+  calendarThrow: false,    // true 면 CalendarApp 호출이 권한 예외를 던진다(권한 미승인 모의)
+  calendarCalls: 0         // CalendarApp.getEvents 호출 횟수(5분 캐시 확인용)
 };
 
 function __resetEnv() {
@@ -33,7 +36,47 @@ function __resetEnv() {
   __env.lockEvents = [];
   __env.lockHeld = false;
   __env.fetchDuringLock = [];
+  __env.calendars = {};
+  __env.calendarThrow = false;
+  __env.calendarCalls = 0;
 }
+
+/* ---- Calendar (교회 통합 캘린더 모의) ---- */
+function __calendarAdd(calendarId, ev) {
+  __env.calendars[calendarId] = __env.calendars[calendarId] || [];
+  var e = {
+    id: ev.id || ('ev' + (__env.calendars[calendarId].length + 1)),
+    title: ev.title || '', startMs: ev.startMs, endMs: ev.endMs === undefined ? ev.startMs : ev.endMs,
+    allDay: !!ev.allDay, location: ev.location || '', description: ev.description || ''
+  };
+  __env.calendars[calendarId].push(e);
+  return e;
+}
+var CalendarApp = {
+  getCalendarById: function (id) {
+    if (__env.calendarThrow) throw new Error('You do not have permission to call CalendarApp.getCalendarById');
+    if (!__env.calendars[id]) return null;
+    var list = __env.calendars[id];
+    return {
+      getId: function () { return id; },
+      getEvents: function (startDate, endDate) {
+        __env.calendarCalls++;
+        var s = startDate.getTime(), e = endDate.getTime();
+        return list.filter(function (ev) { return ev.startMs < e && ev.endMs > s; }).map(function (ev) {
+          return {
+            getId: function () { return ev.id; },
+            getTitle: function () { return ev.title; },
+            getStartTime: function () { return new Date(ev.startMs); },
+            getEndTime: function () { return new Date(ev.endMs); },
+            isAllDayEvent: function () { return ev.allDay; },
+            getLocation: function () { return ev.location; },
+            getDescription: function () { return ev.description; }
+          };
+        });
+      }
+    };
+  }
+};
 
 function __fakeDateNow() { return Date.now() + __env.nowOffsetMs; }
 

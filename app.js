@@ -12,9 +12,12 @@
   var LS_API = 'wt_api_v1';
   var LS_CACHE_PREFIX = 'wt_cache_v1_';
   var LS_GROUP_CACHE_PREFIX = 'wt_group_v1_';
+  var LS_ROOMS_CACHE_PREFIX = 'wt_rooms_v1_';
   var LS_OUTBOX_PREFIX = 'wt_outbox_v1_';
   var LS_NOTIF_SEEN = 'wt_notif_seen_v1';
-  var GROUP_ID = 'group';            // 예약 taskId — 단체창(업무 행 없음)
+  var GROUP_ID = 'group';            // 예약 taskId — 전체 채팅방(업무 행 없음)
+  var ALL_ROOM_NAME = '전체 채팅방';
+  var DEFAULT_ADMIN_HELPER = 'https://iseongsan-web.github.io/church-admin-helper/';
   var UPLOAD_IDB_NAME = 'wt_uploads_v1';
   var UPLOAD_IDB_STORE = 'jobs';
   var UPLOAD_IDB_MAX_BLOB = 50 * 1024 * 1024;   // IndexedDB 자동 저장 Blob 상한 50MB (초과는 파일 재선택 이어올리기)
@@ -35,21 +38,24 @@
   var WEEKDAYS = ['일요일', '월요일', '화요일', '수요일', '목요일', '금요일', '토요일'];
   var AVATAR_COLORS = ['#5b8def', '#e6a23c', '#56b883', '#b37feb', '#f56c6c', '#3aa6b9', '#8a7ff0', '#d48a5f', '#6f9c5a', '#c75d9b'];
 
-  function freshGroupState() {
-    return { messages: [], lastSeq: 0, readSeq: 0, summary: null, channel: { id: GROUP_ID, title: '단체창', lastSeq: 0, readSeq: 0, memberCount: 0 }, loading: false, loaded: false, pollVersion: '', badges: {}, draft: '', pendingFiles: [], sending: false };
+  function freshGroupState(roomId) {
+    var rid = roomId || '';
+    return { roomId: rid, messages: [], lastSeq: 0, readSeq: 0, summary: null, channel: { id: rid || GROUP_ID, title: '채팅방', type: '', lastSeq: 0, readSeq: 0, memberCount: 0, members: [], canManage: false, archived: false }, loading: false, loaded: false, pollVersion: '', badges: {}, draft: '', pendingFiles: [], sending: false };
   }
 
   var state = {
     token: '', me: null, members: [], settings: { worshipWindows: [], defaultNotify: {} }, tasks: [], notifications: [], unreadNotif: 0,
     serverTime: '', version: '', cachedAt: 0,
     outsideWorkHours: false, workHoursLabel: '', nextOpenAt: '',
-    view: 'tasks', filter: 'all', groupFilter: 'all', targetFilter: '', showArchived: false,
+    view: 'group', rooms: [], roomsLoaded: false, roomsLoading: false, activeRoomId: null, roomCreate: null, roomEdit: null,
+    calendar: { year: 0, month: 0, selected: '', data: null, loading: false, error: '' },
+    filter: 'all', groupFilter: 'all', targetFilter: '', showArchived: false,
     memberDetailId: null, memberEditId: null,
     overlayMode: null, openTaskId: null, taskDetail: null, taskLastSeq: 0, taskReturnTo: null, loadingTask: false, pollingTask: false,
     compose: null, pendingFiles: [], msgPendingFiles: [], msgDraft: '', fileTarget: '',
     composeCreatedTaskId: '', composeResult: null, upload: null, uploadJob: null,
     uploadQueue: [], failedUploadJob: null, pendingUploads: [],
-    group: freshGroupState(), syncingGroup: false,
+    group: freshGroupState(null), syncingGroup: false, syncingRooms: false,
     assign: null, assignBusy: false,
     outbox: [],
     swReg: null, swHadController: false,
@@ -58,7 +64,7 @@
     dataVersion: '', lastSyncAt: 0, swPendingReload: false, manualCopyText: '',
     installPrompt: null, pushStatus: null, pushBusy: false,
     taskTimer: null, syncTimer: null, toastTimer: null, groupReadTimer: null,
-    pendingTaskFromUrl: '', pendingGroupFromUrl: false
+    pendingTaskFromUrl: '', pendingGroupFromUrl: false, pendingRoomFromUrl: ''
   };
   var attCache = {};      // fileId -> dataURL
   var attMetaCache = {};  // fileId -> {name, mime}
@@ -310,7 +316,7 @@
         me: data.me, members: data.members, settings: data.settings, tasks: data.tasks, notifications: data.notifications,
         unreadNotif: data.unreadNotif, serverTime: data.serverTime, version: data.version, __cachedAt: Date.now(),
         outsideWorkHours: data.outsideWorkHours, workHoursLabel: data.workHoursLabel, nextOpenAt: data.nextOpenAt,
-        group: data.group || null,
+        group: data.group || null, rooms: data.rooms || state.rooms || [],
         dataVersion: data.dataVersion || ''
       };
       localStorage.setItem(cacheKey(token), JSON.stringify(copy));
@@ -335,21 +341,40 @@
       state.group.summary = data.group || null;
       if (data.group && data.group.title) state.group.channel.title = data.group.title;
     }
+    if (data.rooms !== undefined) {
+      state.rooms = data.rooms || [];
+      state.roomsLoaded = !!data.rooms;
+    }
   }
 
-  /* ---------- 단체창 캐시 · 아웃박스(전송 실패 메시지) ---------- */
-  function groupCacheKey(token) { return LS_GROUP_CACHE_PREFIX + hashStr(token); }
+  /* ---------- 채팅방 캐시 · 아웃박스(전송 실패 메시지) ---------- */
+  function groupCacheKey(token, roomId) {
+    var rid = roomId || GROUP_ID;
+    return LS_GROUP_CACHE_PREFIX + hashStr(token) + (rid === GROUP_ID ? '' : '_' + hashStr(rid));
+  }
   function writeGroupCache() {
     try {
       var g = state.group;
-      var rec = { channel: g.channel, messages: (g.messages || []).slice(-60), lastSeq: g.lastSeq, readSeq: g.readSeq, badges: g.badges || {}, __cachedAt: Date.now() };
-      localStorage.setItem(groupCacheKey(state.token), JSON.stringify(rec));
+      var rid = g.roomId || GROUP_ID;
+      var rec = { roomId: rid, channel: g.channel, messages: (g.messages || []).slice(-60), lastSeq: g.lastSeq, readSeq: g.readSeq, badges: g.badges || {}, __cachedAt: Date.now() };
+      localStorage.setItem(groupCacheKey(state.token, rid), JSON.stringify(rec));
     } catch (e) { /* ignore */ }
   }
-  function readGroupCache(token) {
+  function readGroupCache(token, roomId) {
     try {
-      var raw = localStorage.getItem(groupCacheKey(token));
+      var raw = localStorage.getItem(groupCacheKey(token, roomId));
       return raw ? JSON.parse(raw) : null;
+    } catch (e) { return null; }
+  }
+  function roomsCacheKey(token) { return LS_ROOMS_CACHE_PREFIX + hashStr(token); }
+  function writeRoomsCache() {
+    try { localStorage.setItem(roomsCacheKey(state.token), JSON.stringify({ rooms: state.rooms || [], __cachedAt: Date.now() })); } catch (e) { /* ignore */ }
+  }
+  function readRoomsCache(token) {
+    try {
+      var raw = localStorage.getItem(roomsCacheKey(token));
+      var d = raw ? JSON.parse(raw) : null;
+      return d && Array.isArray(d.rooms) ? d.rooms : null;
     } catch (e) { return null; }
   }
   function outboxKey(token) { return LS_OUTBOX_PREFIX + hashStr(token); }
@@ -440,11 +465,12 @@
    * 4. 부팅·로그인
    * ===================================================================== */
   function parseLocation() {
-    var out = { token: '', api: '', task: '', group: false };
+    var out = { token: '', api: '', task: '', group: false, roomId: '' };
     try {
       var qs = new URLSearchParams(location.search);
       if (qs.get('task')) out.task = qs.get('task');
-      if (qs.get('group') === '1') out.group = true;
+      if (qs.get('group') === '1' || qs.get('view') === 'group') out.group = true;
+      if (qs.get('roomId')) out.roomId = qs.get('roomId');
       var h = location.hash ? location.hash.slice(1) : '';
       if (h) {
         h.split('&').forEach(function (pair) {
@@ -453,6 +479,7 @@
           var v = idx >= 0 ? pair.slice(idx + 1) : '';
           try { k = decodeURIComponent(k); v = decodeURIComponent(v); } catch (e) { /* ignore */ }
           if (k === 'token') out.token = v; else if (k === 'api') out.api = v; else if (k === 'task') out.task = v;
+          else if (k === 'roomId') out.roomId = v; else if (k === 'view' && v === 'group') out.group = true;
         });
       }
     } catch (e) { /* ignore */ }
@@ -507,12 +534,14 @@
     state.compose = null; state.pendingFiles = []; state.msgPendingFiles = []; state.msgDraft = '';
     state.composeCreatedTaskId = ''; state.composeResult = null; state.upload = null; state.uploadJob = null;
     state.uploadQueue = []; state.failedUploadJob = null; state.pendingUploads = [];
-    state.group = freshGroupState(); state.syncingGroup = false; state.assign = null; state.assignBusy = false;
+    state.group = freshGroupState(null); state.syncingGroup = false; state.assign = null; state.assignBusy = false;
+    state.rooms = []; state.roomsLoaded = false; state.roomsLoading = false; state.activeRoomId = null; state.roomCreate = null; state.roomEdit = null; state.syncingRooms = false;
+    state.calendar = { year: 0, month: 0, selected: '', data: null, loading: false, error: '' };
     state.outbox = [];
     state.adminView = null; state.memberDetailId = null; state.memberEditId = null;
     state.filter = 'all'; state.groupFilter = 'all'; state.targetFilter = ''; state.showArchived = false;
     state.sendingTask = false; state.sendingMsg = false; state.statusBusy = false;
-    state.view = 'tasks';
+    state.view = 'group';
     closeSheet();
     renderOverlay();
   }
@@ -545,7 +574,10 @@
     state.token = ''; state.me = null; state.loggedIn = false; state.tasks = []; state.notifications = [];
     state.overlayMode = null; state.openTaskId = null; state.taskDetail = null; state.memberDetailId = null;
     state.uploadQueue = []; state.uploadJob = null; state.upload = null; state.failedUploadJob = null; state.pendingUploads = [];
-    state.group = freshGroupState(); state.outbox = [];
+    state.group = freshGroupState(null); state.rooms = []; state.roomsLoaded = false; state.activeRoomId = null;
+    state.roomCreate = null; state.roomEdit = null;
+    state.calendar = { year: 0, month: 0, selected: '', data: null, loading: false, error: '' };
+    state.outbox = [];
     stopRoomPolling();
     if (state.syncTimer) { clearTimeout(state.syncTimer); state.syncTimer = null; }
     closeSheet();
@@ -567,14 +599,17 @@
     // 중단된 업로드 복원 — IndexedDB 의 Blob 은 자동 이어올리기, 큰 파일은 upload.list 배너로 재선택 안내
     try { restoreUploadsFromIdb(); } catch (e) { /* ignore */ }
     try { syncPendingUploads(); } catch (e2) { /* ignore */ }
-    if (state.pendingGroupFromUrl) {
-      state.pendingGroupFromUrl = false;
+    if (state.pendingRoomFromUrl || state.pendingGroupFromUrl) {
+      var rid = state.pendingRoomFromUrl || GROUP_ID;
+      state.pendingRoomFromUrl = ''; state.pendingGroupFromUrl = false;
       try { history.replaceState(null, '', location.pathname); } catch (e) { /* ignore */ }
-      switchTab('group');
+      enterRoom(rid);
     } else if (state.pendingTaskFromUrl) {
       var id = state.pendingTaskFromUrl; state.pendingTaskFromUrl = '';
       try { history.replaceState(null, '', location.pathname); } catch (e) { /* ignore */ }
       openTask(id);
+    } else {
+      loadRooms();
     }
     refreshPushStatus();
   }
@@ -621,8 +656,9 @@
       return;
     }
     if (state.view === 'group' && !state.overlayMode) {
-      // 단체창 활성: group.poll 이 sync 를 대신한다
-      pollGroup().then(scheduleNextTick, scheduleNextTick);
+      // 채팅방 탭: 방 안이면 group.poll, 목록이면 rooms.list 가 sync 를 대신한다
+      if (state.activeRoomId) pollGroup().then(scheduleNextTick, scheduleNextTick);
+      else pollRooms().then(scheduleNextTick, scheduleNextTick);
       return;
     }
     syncNow({ silent: true, badge: false }).then(scheduleNextTick, scheduleNextTick);
@@ -685,29 +721,33 @@
     if (state.sheetOpen) renderSheet();
   }
 
-  /* 단체창 증분 폴링 — group.poll (읽기 전용·변경 없으면 시트 미읽음) */
+  /* 채팅방 증분 폴링 — group.poll(roomId) (읽기 전용·변경 없으면 시트 미읽음) */
   function pollGroup() {
     if (!state.loggedIn) return Promise.resolve();
+    var rid = state.group.roomId || state.activeRoomId || GROUP_ID;
     if (!state.group.loaded) return syncNow({ silent: true, badge: false });
     if (state.syncingGroup) return Promise.resolve();
     state.syncingGroup = true;
-    return api('group.poll', { afterSeq: state.group.lastSeq, sinceData: state.dataVersion || '' }, { timeoutMs: 30000 }).then(function (data) {
+    return api('group.poll', { roomId: rid, afterSeq: state.group.lastSeq, sinceData: state.dataVersion || '' }, { timeoutMs: 30000 }).then(function (data) {
       state.syncingGroup = false;
       state.lastSyncAt = Date.now();
-      if (!data) return;
+      if (!data || state.activeRoomId !== rid) return;
       applyGroupPollData(data);
     }).catch(function (e) {
       state.syncingGroup = false;
       if (e && e.code === 'OUTSIDE_WORK_HOURS' && e.info) {
         state.outsideWorkHours = true; state.workHoursLabel = e.info.workHoursLabel || state.workHoursLabel; state.nextOpenAt = e.info.nextOpenAt || '';
-        state.tasks = []; state.notifications = []; state.unreadNotif = 0; state.group = freshGroupState();
+        state.tasks = []; state.notifications = []; state.unreadNotif = 0; state.group = freshGroupState(null); state.rooms = []; state.roomsLoaded = false; state.activeRoomId = null;
         renderChrome(); renderMain();
       } else if (e && e.code === 'AUTH') { toast('로그인이 만료되었습니다.'); logout(); }
+      else if (e && e.code === 'FORBIDDEN') { toast('이 채팅방에 접근할 수 없어요.'); leaveRoom(); }
     });
   }
 
   function applyGroupPollData(data) {
     var g = state.group;
+    var rid = g.roomId || state.activeRoomId || GROUP_ID;
+    if (data.outsideWorkHours !== undefined) { state.outsideWorkHours = !!data.outsideWorkHours; state.nextOpenAt = data.nextOpenAt || ''; }
     if (data.dataVersion) state.dataVersion = String(data.dataVersion);
     if (data.dataVersion) g.pollVersion = String(data.dataVersion);
     if (data.unchanged) {
@@ -726,10 +766,15 @@
     var added = mergeGroupMessages(data.messages || []);
     if (g.summary) {
       g.summary.lastSeq = Math.max(Number(g.summary.lastSeq || 0), g.lastSeq);
-      if (added > 0 && !(state.view === 'group' && !document.hidden)) g.summary.unreadCount = Number(g.summary.unreadCount || 0) + added;
+      if (added > 0 && !(state.view === 'group' && state.activeRoomId && !document.hidden)) g.summary.unreadCount = Number(g.summary.unreadCount || 0) + added;
+    }
+    if (added > 0 && data.messages && data.messages.length) {
+      var lastNew = data.messages[data.messages.length - 1];
+      touchRoomSummary(rid, { lastSeq: g.lastSeq, lastAt: lastNew.createdAt || '', lastMessage: { seq: Number(lastNew.seq), senderId: lastNew.senderId, senderName: lastNew.senderName || '', kind: lastNew.kind, preview: String(lastNew.body || '').replace(/\s+/g, ' ').trim().slice(0, 90), createdAt: lastNew.createdAt, hasAttachments: !!(lastNew.attachments && lastNew.attachments.length) }, bumpUnread: !(state.view === 'group' && state.activeRoomId === rid && !document.hidden) });
     }
     writeGroupCache();
-    if (state.view === 'group' && !state.overlayMode) {
+    writeRoomsCache();
+    if (state.view === 'group' && !state.overlayMode && state.activeRoomId === rid) {
       if (added > 0) {
         renderGroupMessagesOnly(true);
         if (!document.hidden) scheduleGroupRead();
@@ -740,17 +785,19 @@
     updateTabBarOnly();
   }
 
-  /* 단체창을 보고 있는 동안 새 메시지가 오면 읽음 위치를 디바운스로 서버에 올린다(4초 폴링마다 쓰지 않음) */
+  /* 채팅방을 보고 있는 동안 새 메시지가 오면 읽음 위치를 디바운스로 서버에 올린다(4초 폴링마다 쓰지 않음) */
   function scheduleGroupRead(delay) {
     if (state.groupReadTimer) clearTimeout(state.groupReadTimer);
     var g = state.group;
+    var rid = g.roomId || state.activeRoomId || GROUP_ID;
     if (g.summary) { g.summary.readSeq = g.lastSeq; g.summary.unreadCount = 0; }
-    // 내 화면이므로 탭 배지에서 단체창 안 읽음은 바로 지운다(서버 기록은 아래 디바운스)
+    touchRoomSummary(rid, { lastSeq: g.lastSeq, unreadCount: 0 });
+    // 내 화면이므로 탭 배지에서 그 방 안 읽음은 바로 지운다(서버 기록은 아래 디바운스)
     state.groupReadTimer = setTimeout(function () {
       state.groupReadTimer = null;
-      if (!state.loggedIn || !state.group.loaded || !state.group.lastSeq) return;
-      api('group.read', { seq: state.group.lastSeq }).then(function (res) {
-        if (res && res.readSeq !== undefined) state.group.readSeq = Math.max(state.group.readSeq || 0, Number(res.readSeq || 0));
+      if (!state.loggedIn || !g.loaded || !g.lastSeq) return;
+      api('group.read', { roomId: rid, seq: g.lastSeq }).then(function (res) {
+        if (res && res.readSeq !== undefined) g.readSeq = Math.max(g.readSeq || 0, Number(res.readSeq || 0));
         writeGroupCache();
       }).catch(function () { /* ignore */ });
     }, (delay === 0 ? 0 : (delay || 1200)));
@@ -788,8 +835,8 @@
       applySnapshot(data);
       writeCache(state.token, data);
       maybeForegroundNotify(data.notifications);
-      if (state.group.loaded && state.view === 'group') {
-        // 단체창을 보는 중에 전체 sync 가 돌면 요약(안 읽음)이 더해진다 — 이미 열려 있으면 읽음 처리
+      if (state.group.loaded && state.view === 'group' && state.activeRoomId) {
+        // 채팅방을 보는 중에 전체 sync 가 돌면 요약(안 읽음)이 더해진다 — 이미 열려 있으면 읽음 처리
         if (state.group.summary && !document.hidden) scheduleGroupRead();
       }
       if (!(opts.noRender)) {
@@ -802,7 +849,7 @@
       if (e.code === 'AUTH') { toast('로그인이 만료되었습니다.'); logout(); }
       else if (e.code === 'OUTSIDE_WORK_HOURS' && e.info) {
         state.outsideWorkHours = true; state.workHoursLabel = e.info.workHoursLabel || state.workHoursLabel; state.nextOpenAt = e.info.nextOpenAt || '';
-        state.tasks = []; state.notifications = []; state.unreadNotif = 0; state.dataVersion = ''; state.group = freshGroupState();
+        state.tasks = []; state.notifications = []; state.unreadNotif = 0; state.dataVersion = ''; state.group = freshGroupState(null); state.rooms = []; state.roomsLoaded = false; state.activeRoomId = null;
         renderChrome(); renderMain();
       }
       else if (!opts.silent) toast('동기화 실패: ' + e.message);
@@ -817,7 +864,8 @@
     var btn = document.querySelector('[data-action="refresh-now"]');
     if (btn && btn.classList) btn.classList.add('spin');
     var done = function () {
-      if (state.view === 'group' && !state.overlayMode) loadGroup();
+      if (state.view === 'group' && !state.overlayMode) { if (state.activeRoomId) loadGroup(); else loadRooms(); }
+      if (state.view === 'calendar') loadCalendar();
       var b2 = document.querySelector('[data-action="refresh-now"]');
       if (b2 && b2.classList) b2.classList.remove('spin');
       toast('최신 상태로 새로고침했어요.');
@@ -846,10 +894,11 @@
   }
 
   function renderTopBar() {
-    var titles = { group: state.group.channel.title || '단체창', tasks: state.settings.appName || '인천성산교회 업무지시', members: '대상자별 현황', notifs: '알림', settings: '내 설정' };
+    var titles = { group: '채팅방', tasks: state.settings.appName || '인천성산교회 업무지시', calendar: '일정', members: '대상자별 현황', notifs: '알림', settings: '내 설정' };
+    var pageTitle = isWorkHoursBlocked() ? (state.settings.appName || '인천성산교회 업무지시') : (titles[state.view] || '');
     var me = state.me || { name: '', id: '' };
     $('topBar').innerHTML =
-      '<div class="topbar-title">' + esc(titles[state.view] || '') + '<span class="topbar-ver" id="topbarVer" title="앱 버전">v' + esc(APP_VERSION) + '</span></div>' +
+      '<div class="topbar-title">' + esc(pageTitle) + '<span class="topbar-ver" id="topbarVer" title="앱 버전">v' + esc(APP_VERSION) + '</span></div>' +
       '<button type="button" class="topbar-icon" data-action="refresh-now" aria-label="새로고침" title="새로고침">↻</button>' +
       '<button type="button" class="topbar-me" data-action="switch-tab" data-view="settings" aria-label="내 설정">' +
       avatarHtml(me.name, me.id) + '<span class="name">' + esc(me.name) + '</span></button>';
@@ -859,8 +908,9 @@
     if (isWorkHoursBlocked()) { $('tabBar').innerHTML = ''; $('tabBar').classList.add('hidden'); return; }
     $('tabBar').classList.remove('hidden');
     var tabs = [
-      { view: 'group', label: '단체', icon: '<svg viewBox="0 0 24 24"><path d="M20.5 11.5c0 4.1-3.8 7.4-8.5 7.4-1 0-2-.2-2.9-.5L4 20l1.4-3.5C4.2 15.2 3.5 13.4 3.5 11.5c0-4.1 3.8-7.4 8.5-7.4s8.5 3.3 8.5 7.4z"/><circle cx="8.6" cy="11.5" r="0.9" fill="currentColor"/><circle cx="12" cy="11.5" r="0.9" fill="currentColor"/><circle cx="15.4" cy="11.5" r="0.9" fill="currentColor"/></svg>' },
+      { view: 'group', label: '채팅방', icon: '<svg viewBox="0 0 24 24"><path d="M20.5 11.5c0 4.1-3.8 7.4-8.5 7.4-1 0-2-.2-2.9-.5L4 20l1.4-3.5C4.2 15.2 3.5 13.4 3.5 11.5c0-4.1 3.8-7.4 8.5-7.4s8.5 3.3 8.5 7.4z"/><circle cx="8.6" cy="11.5" r="0.9" fill="currentColor"/><circle cx="12" cy="11.5" r="0.9" fill="currentColor"/><circle cx="15.4" cy="11.5" r="0.9" fill="currentColor"/></svg>' },
       { view: 'tasks', label: '업무', icon: '<svg viewBox="0 0 24 24"><path d="M21 12a8.5 8.5 0 0 1-12.6 7.4L4 21l1.6-4.1A8.5 8.5 0 1 1 21 12z"/></svg>' },
+      { view: 'calendar', label: '일정', icon: '<svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 9.5h17M8 3.5v3M16 3.5v3"/></svg>' },
       { view: 'members', label: '대상자별', icon: '<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3 19.5c0-3.2 2.7-5.3 6-5.3s6 2.1 6 5.3"/><circle cx="17" cy="9" r="2.6"/><path d="M15.5 14.4c2.9-.2 5.5 1.7 5.5 5.1"/></svg>' },
       { view: 'notifs', label: '알림', icon: '<svg viewBox="0 0 24 24"><path d="M18 16H6l1.4-1.9c.4-.6.6-1.3.6-2V10a6 6 0 1 1 12 0v2.1c0 .7.2 1.4.6 2L18 16z"/><path d="M10 19.5a2 2 0 0 0 4 0"/></svg>' },
       { view: 'settings', label: '설정', icon: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 13.5l1.5 1.1-1.7 3-1.8-.6a6.9 6.9 0 0 1-1.9 1.1L15 20h-6l-.5-1.9a6.9 6.9 0 0 1-1.9-1.1l-1.8.6-1.7-3 1.5-1.1a7 7 0 0 1 0-1.1l-1.5-1.1 1.7-3 1.8.6c.6-.5 1.2-.9 1.9-1.1L9 4h6l.5 1.9c.7.3 1.3.6 1.9 1.1l1.8-.6 1.7 3-1.5 1.1c0 .4 0 .7 0 1.1z"/></svg>' }
@@ -869,8 +919,15 @@
     var unreadMsgs = 0;
     (state.tasks || []).forEach(function (t) { if (!t.archived) unreadMsgs += Number(t.unreadCount || 0); });
     var groupUnread = 0;
-    if (state.group && state.group.summary) groupUnread = Number(state.group.summary.unreadCount || 0);
-    if (state.view === 'group' && state.group && state.group.loaded && !document.hidden) groupUnread = 0;
+    if (state.rooms && state.rooms.length) {
+      state.rooms.forEach(function (r) {
+        if (state.view === 'group' && state.activeRoomId === r.id && state.group.loaded && !document.hidden) return;
+        groupUnread += Number(r.unreadCount || 0);
+      });
+    } else if (state.group && state.group.summary) {
+      groupUnread = Number(state.group.summary.unreadCount || 0);
+      if (state.view === 'group' && state.activeRoomId === GROUP_ID && state.group.loaded && !document.hidden) groupUnread = 0;
+    }
     tabs.forEach(function (t) {
       var badge = '';
       if (t.view === 'notifs' && state.unreadNotif > 0) badge = '<span class="tab-badge">' + (state.unreadNotif > 99 ? '99+' : state.unreadNotif) + '</span>';
@@ -896,17 +953,21 @@
       return;
     }
     var keepScroll = main.scrollTop;
-    if (state.view === 'group') { main.classList.add('main-group'); main.innerHTML = renderGroupView(); }
+    if (state.view === 'group') {
+      if (state.activeRoomId) { main.classList.add('main-group'); main.innerHTML = renderGroupView(); }
+      else { main.classList.remove('main-group'); main.innerHTML = renderRoomsListView(); }
+    }
     else if (state.view === 'tasks') { main.classList.remove('main-group'); main.innerHTML = renderTasksView(); }
+    else if (state.view === 'calendar') { main.classList.remove('main-group'); main.innerHTML = renderCalendarView(); }
     else if (state.view === 'members') { main.classList.remove('main-group'); main.innerHTML = renderMembersTab(); }
     else if (state.view === 'notifs') { main.classList.remove('main-group'); main.innerHTML = renderNotifsTab(); }
     else { main.classList.remove('main-group'); main.innerHTML = renderSettingsTab(); }
-    if (state.view === 'tasks') main.scrollTop = keepScroll;
-    if (state.view === 'group') {
+    if (state.view === 'tasks' || state.view === 'calendar' || (state.view === 'group' && !state.activeRoomId)) main.scrollTop = keepScroll;
+    if (state.view === 'group' && state.activeRoomId) {
       renderGroupFoot();
       autoGrow($('groupInput'));
-      renderUploadProgress();
     }
+    if (state.view === 'group' || state.view === 'tasks') renderUploadProgress();
     if (state.view === 'settings') refreshPushStatus();
   }
 
@@ -947,7 +1008,7 @@
     var badges = '';
     var cat = taskCategory(t);
     if (cat !== 'common') badges += groupPillHtml(cat);
-    if (t.originMessageId) badges += '<span class="pill">단체창</span>';
+    if (t.originMessageId) badges += '<span class="pill">채팅방</span>';
     if (t.my.isTarget && t.my.status === '미확인') badges += '<span class="pill r">내게 미확인</span>';
     if (t.archived) badges += '<span class="pill">보관됨</span>';
     if (t.my.isAuthor && !t.archived) badges += '<span class="pill">내가 지시</span>';
@@ -1012,6 +1073,193 @@
   }
 
   /* ---------- 대상자별 현황 ---------- */
+  /* =====================================================================
+   * 6-C. 일정(월간 달력) — 교회 통합 캘린더 주요일정 + 업무 마감일
+   * ===================================================================== */
+  function adminHelperUrlSafe() {
+    var u = (state.settings && state.settings.adminHelperUrl) || DEFAULT_ADMIN_HELPER;
+    return /^https?:\/\//i.test(u) ? u : DEFAULT_ADMIN_HELPER;
+  }
+  function calendarTodayParts() {
+    var base = state.serverTime || new Date().toISOString();
+    return kstParts(base);
+  }
+  function loadCalendar(opts) {
+    opts = opts || {};
+    if (!state.loggedIn) return Promise.resolve();
+    var cal = state.calendar;
+    var tp = calendarTodayParts();
+    if (opts.today) { cal.year = tp.y; cal.month = tp.mo; cal.selected = tp.key; }
+    if (!cal.year || !cal.month) { cal.year = tp.y; cal.month = tp.mo; cal.selected = tp.key; }
+    if (opts.year && opts.month) {
+      cal.year = Number(opts.year); cal.month = Number(opts.month);
+      var sameMonth = (cal.year === tp.y && cal.month === tp.mo);
+      cal.selected = sameMonth ? tp.key : (cal.year + '-' + pad2(cal.month) + '-01');
+    }
+    if (!cal.selected) cal.selected = cal.year + '-' + pad2(cal.month) + '-01';
+    cal.loading = true;
+    if (state.view === 'calendar' && !state.overlayMode) renderMain();
+    return api('calendar.list', { year: cal.year, month: cal.month }, { timeoutMs: 30000 }).then(function (data) {
+      cal.loading = false;
+      if (!data) return;
+      if (Number(data.year) !== cal.year || Number(data.month) !== cal.month) return;
+      cal.data = data;
+      cal.error = '';
+      if (data.outsideWorkHours !== undefined) {
+        state.outsideWorkHours = !!data.outsideWorkHours;
+        state.workHoursLabel = data.workHoursLabel || state.workHoursLabel;
+        state.nextOpenAt = data.nextOpenAt || '';
+      }
+      if (data.dataVersion) state.dataVersion = String(data.dataVersion);
+      if (!cal.selected || cal.selected.slice(0, 7) !== data.ym) cal.selected = data.ym + '-01';
+      if (state.view === 'calendar' && !state.overlayMode) { renderChrome(); renderMain(); }
+    }).catch(function (e) {
+      cal.loading = false;
+      if (e && e.code === 'OUTSIDE_WORK_HOURS' && e.info) {
+        state.outsideWorkHours = true; state.workHoursLabel = e.info.workHoursLabel || state.workHoursLabel; state.nextOpenAt = e.info.nextOpenAt || '';
+        renderChrome(); renderMain();
+        return;
+      }
+      if (e && e.code === 'AUTH') { toast('로그인이 만료되었습니다.'); logout(); return; }
+      cal.error = (e && e.message) ? e.message : String(e);
+      if (state.view === 'calendar' && !state.overlayMode) renderMain();
+    });
+  }
+  function calTimeText(ev) {
+    if (!ev) return '';
+    if (ev.allDay) return '종일';
+    var s = ev.start ? fmtClock(ev.start) : '';
+    var sameDay = ev.start && ev.end && String(ev.start).slice(0, 10) === String(ev.end).slice(0, 10);
+    var e = (ev.end && sameDay) ? fmtClock(ev.end) : '';
+    return s + (e && e !== s ? ' ~ ' + e : '');
+  }
+  function calTaskMetaText(t) {
+    var bits = ['업무 마감'];
+    if (t.categoryLabel) bits.push(t.categoryLabel);
+    if (t.createdByName) bits.push('지시 ' + t.createdByName);
+    if (Number(t.total || 0) > 0) {
+      var sc = t.statusCounts || {};
+      var done = Number(sc['완료'] || 0);
+      bits.push(t.allDone ? '모두 완료' : ('완료 ' + done + '/' + t.total));
+    }
+    return bits.join(' · ');
+  }
+  function renderCalendarView() {
+    var cal = state.calendar;
+    var tp = calendarTodayParts();
+    var year = cal.year || tp.y;
+    var month = cal.month || tp.mo;
+    var ym = year + '-' + pad2(month);
+    var data = (cal.data && cal.data.ym === ym) ? cal.data : null;
+    var firstDow = new Date(Date.UTC(year, month - 1, 1)).getUTCDay();
+    var daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    var evByDate = {}, taskByDate = {};
+    ((data && data.events) || []).forEach(function (ev) {
+      var key = String(ev.start || '').slice(0, 10);
+      if (key) (evByDate[key] = evByDate[key] || []).push(ev);
+    });
+    ((data && data.tasks) || []).forEach(function (tk) {
+      if (tk.dueDate) (taskByDate[tk.dueDate] = taskByDate[tk.dueDate] || []).push(tk);
+    });
+    var helper = adminHelperUrlSafe();
+    var html = '<div class="cal-view">';
+    html += '<div class="cal-top">' +
+      '<div class="cal-top-title"><div class="cal-title">교회 주요일정</div><div class="cal-sub">' + year + '년 ' + month + '월</div></div>' +
+      '<a class="btn btn-soft btn-sm cal-helper-link" id="adminHelperLink" href="' + esc(helper) + '" target="_blank" rel="noopener noreferrer">행정도우미 ↗</a>' +
+      '</div>';
+    html += '<div class="cal-nav">' +
+      '<button type="button" class="icon-btn cal-nav-btn" data-action="cal-prev" aria-label="이전 달">‹</button>' +
+      '<div class="cal-month-label">' + year + '년 ' + month + '월</div>' +
+      '<button type="button" class="icon-btn cal-nav-btn" data-action="cal-next" aria-label="다음 달">›</button>' +
+      '<button type="button" class="btn btn-soft btn-sm cal-today-btn" data-action="cal-today">오늘</button>' +
+      '</div>';
+    if (data && data.connected === false) {
+      html += '<div class="cal-note" id="calNote">교회 통합 캘린더 연동 전에는 업무 마감 일정만 표시돼요</div>';
+    }
+    html += '<div class="cal-grid" role="grid" aria-label="' + year + '년 ' + month + '월 달력">';
+    ['일', '월', '화', '수', '목', '금', '토'].forEach(function (d, i) {
+      html += '<div class="cal-wd' + (i === 0 ? ' sun' : (i === 6 ? ' sat' : '')) + '">' + d + '</div>';
+    });
+    for (var b = 0; b < firstDow; b++) html += '<span class="cal-cell blank"></span>';
+    for (var d = 1; d <= daysInMonth; d++) {
+      var dateKey = ym + '-' + pad2(d);
+      var dow = (firstDow + d - 1) % 7;
+      var evs = evByDate[dateKey] || [];
+      var tks = taskByDate[dateKey] || [];
+      var cls = 'cal-day' + (dateKey === tp.key ? ' today' : '') + (dateKey === cal.selected ? ' selected' : '') + (dow === 0 ? ' sun' : (dow === 6 ? ' sat' : ''));
+      var dots = '';
+      if (evs.length) dots += '<i class="cal-dot cal-dot-event" title="교회 일정 ' + evs.length + '개"></i>';
+      if (tks.length) dots += '<i class="cal-dot cal-dot-task" title="업무 마감 ' + tks.length + '개"></i>';
+      html += '<button type="button" class="' + cls + '" data-action="cal-select-day" data-date="' + dateKey + '" aria-label="' + dateKey + ' 교회일정 ' + evs.length + ' 업무마감 ' + tks.length + '" aria-pressed="' + (dateKey === cal.selected ? 'true' : 'false') + '">' +
+        '<span class="cal-day-num">' + d + '</span><span class="cal-dots">' + dots + '</span></button>';
+    }
+    var totalCells = firstDow + daysInMonth;
+    var pad = (7 - (totalCells % 7)) % 7;
+    for (var p = 0; p < pad; p++) html += '<span class="cal-cell blank"></span>';
+    html += '</div>';
+    html += '<div class="cal-legend"><span><i class="cal-dot cal-dot-event"></i> 교회 일정</span><span><i class="cal-dot cal-dot-task"></i> 업무 마감</span></div>';
+
+    // 선택한 날 상세
+    var sel = cal.selected || (ym + '-01');
+    var sm = /^(\d{4})-(\d{2})-(\d{2})$/.exec(sel);
+    var selLabel = sel;
+    if (sm) {
+      var sdow = new Date(Date.UTC(Number(sm[1]), Number(sm[2]) - 1, Number(sm[3]))).getUTCDay();
+      selLabel = Number(sm[2]) + '월 ' + Number(sm[3]) + '일 (' + DAY_NAMES[sdow] + ')';
+    }
+    var selEvents = evByDate[sel] || [];
+    var selTasks = taskByDate[sel] || [];
+    html += '<div class="cal-day-list" id="calDayList"><div class="cal-list-title">' + esc(selLabel) + ' 일정 <span class="cal-list-count">' + (selEvents.length + selTasks.length) + '</span></div>';
+    if (cal.loading && !data) {
+      html += '<div class="loading-block"><div class="spinner"></div>일정을 불러오는 중…</div>';
+    } else if (cal.error && !data) {
+      html += '<div class="cal-empty">일정을 불러오지 못했습니다: ' + esc(cal.error) + '</div>';
+    } else if (!selEvents.length && !selTasks.length) {
+      html += '<div class="cal-empty">이 날은 등록된 일정이 없어요.</div>';
+    } else {
+      selEvents.forEach(function (ev) {
+        var meta = calTimeText(ev) + (ev.location ? ' · ' + ev.location : '');
+        html += '<div class="cal-card cal-event" data-event-id="' + esc(ev.id || '') + '">' +
+          '<div class="cal-card-title">📅 ' + esc(ev.title || '(제목 없음)') + '</div>' +
+          (meta ? '<div class="cal-card-meta">' + esc(meta) + '</div>' : '') +
+          (ev.description ? '<div class="cal-card-desc">' + esc(ev.description) + '</div>' : '') + '</div>';
+      });
+      selTasks.forEach(function (tk) {
+        html += '<button type="button" class="cal-card cal-task" data-action="open-task" data-id="' + esc(tk.id) + '">' +
+          '<div class="cal-card-title">📌 ' + esc(tk.title) + '</div>' +
+          '<div class="cal-card-meta">' + esc(calTaskMetaText(tk)) + '</div>' +
+          '<span class="cal-card-open">대화방 열기 ›</span></button>';
+      });
+    }
+    html += '</div>';
+
+    // 다가오는 주요일정 (오늘 이후 — 이 달이 아니면 이 달의 일정)
+    var upcoming = [];
+    ((data && data.events) || []).forEach(function (ev) { var k = String(ev.start || '').slice(0, 10); if (k) upcoming.push({ kind: 'event', date: k, ev: ev }); });
+    ((data && data.tasks) || []).forEach(function (tk) { upcoming.push({ kind: 'task', date: tk.dueDate, tk: tk }); });
+    var sameMonthToday = (year === tp.y && month === tp.mo);
+    upcoming = upcoming.filter(function (x) { return !sameMonthToday || x.date >= tp.key; })
+      .sort(function (a, b) { var c = a.date.localeCompare(b.date); if (c) return c; return (a.kind === b.kind ? 0 : (a.kind === 'event' ? -1 : 1)); })
+      .slice(0, 5);
+    if (upcoming.length) {
+      html += '<div class="cal-upcoming" id="calUpcoming"><div class="cal-list-title">다가오는 주요일정</div>';
+      upcoming.forEach(function (x) {
+        var dm = /^(\d{4})-(\d{2})-(\d{2})$/.exec(x.date);
+        var dlabel = dm ? (Number(dm[2]) + '/' + Number(dm[3])) : x.date;
+        if (x.kind === 'event') {
+          html += '<button type="button" class="cal-up-row" data-action="cal-select-day" data-date="' + esc(x.date) + '">' +
+            '<span class="cal-up-date">' + esc(dlabel) + '</span><span class="cal-up-text"><i class="cal-dot cal-dot-event"></i> ' + esc(x.ev.title || '') + '</span><span class="chev">›</span></button>';
+        } else {
+          html += '<button type="button" class="cal-up-row" data-action="open-task" data-id="' + esc(x.tk.id) + '">' +
+            '<span class="cal-up-date">' + esc(dlabel) + '</span><span class="cal-up-text"><i class="cal-dot cal-dot-task"></i> ' + esc(x.tk.title || '') + '</span><span class="chev">›</span></button>';
+        }
+      });
+      html += '</div>';
+    }
+    html += '</div>';
+    return html;
+  }
+
   function memberTaskStats(memberId) {
     var stats = { '미확인': 0, '확인': 0, '진행중': 0, '완료': 0, total: 0 };
     state.tasks.forEach(function (t) {
@@ -1125,6 +1373,9 @@
     var notify = me.notify || {};
     var ps = state.pushStatus;
     var html = '<div class="section">';
+    html += '<div class="card helper-card"><div class="card-title">바로가기</div>' +
+      '<a class="menu-item helper-link-row" id="settingsHelperLink" href="' + esc(adminHelperUrlSafe()) + '" target="_blank" rel="noopener noreferrer">🗓 교회 행정 도우미 <span class="chev">↗</span></a>' +
+      '<p class="card-sub">주보·예배·일정 등 교회 행정은 행정 도우미에서 바로 확인할 수 있어요.</p></div>';
     html += '<div class="card"><div class="card-title">내 정보</div>' +
       '<div class="row">' + avatarHtml(me.name, me.id, 'lg') + '<div class="grow"><div class="member-name">' + esc(me.name) + '</div><div class="member-role" style="margin-left:0">' + esc(groupLabel(memberGroup(me))) + ' · ' + esc(me.role || '직분 없음') + (me.isAdmin ? ' · 관리자' : '') + (me.flexHours ? ' <span class="pill flex" title="업무 시간과 상관없이 언제든 사용">유동 근무시간</span>' : '') + '</div></div></div>' +
       '<form id="meForm" class="row" style="margin-top:12px; align-items:stretch">' +
@@ -1170,18 +1421,410 @@
   }
 
   /* =====================================================================
-   * 6-B. v1.6.0 단체창(group) · 업무로 배정(task.assign)
+   * 6-B. v1.6.0 채팅방(group → roomId) · 업무로 배정(task.assign)
+   *  · 채팅방 탭 = 목록(state.activeRoomId=null) ↔ 방 안(state.activeRoomId=roomId)
+   *  · 'group' = 전체 채팅방(기존 단체창 호환), r… = 단체방, dm:… = 1:1방
    * ===================================================================== */
+  function roomById(id) {
+    var list = state.rooms || [];
+    for (var i = 0; i < list.length; i++) if (String(list[i].id) === String(id)) return list[i];
+    return null;
+  }
+  function isRoomIdValue(id) {
+    var s = String(id || '');
+    if (!s || s === GROUP_ID) return true;
+    if (s.indexOf('dm:') === 0) return true;
+    return !!roomById(s) || /^r[0-9a-f]{6,}$/i.test(s);
+  }
+  function roomTypeLabel(type) { return type === 'all' ? '전체' : (type === 'direct' ? '1:1' : '단체'); }
+  /* 방 목록 항목을 바꿔 쓴다(새 방 추가 또는 기존 방 갱신). 전체 채팅방은 항상 존재한다. */
+  function upsertRoom(room) {
+    if (!room || !room.id) return;
+    room.id = String(room.id);
+    state.rooms = state.rooms || [];
+    for (var i = 0; i < state.rooms.length; i++) {
+      if (String(state.rooms[i].id) === room.id) {
+        // 로컬의 최신 unread/last 가 서버 응답에 다 있으면 그대로, 없으면 기존 값 유지
+        state.rooms[i] = room;
+        return;
+      }
+    }
+    state.rooms.push(room);
+  }
+  function touchRoomSummary(roomId, patch) {
+    if (!roomId) return;
+    var r = roomById(roomId);
+    if (!r) return;
+    for (var k in patch) if (Object.prototype.hasOwnProperty.call(patch, k)) {
+      if (k === 'bumpUnread') { if (patch[k]) r.unreadCount = Number(r.unreadCount || 0) + 1; continue; }
+      r[k] = patch[k];
+    }
+  }
+  function sortRoomsForView(list) {
+    var all = null, others = [];
+    (list || []).forEach(function (r) {
+      if (String(r.id) === GROUP_ID || r.type === 'all') all = r; else others.push(r);
+    });
+    others.sort(function (a, b) {
+      var c = String((b && b.lastAt) || '').localeCompare(String((a && a.lastAt) || ''));
+      if (c) return c;
+      return String((b && b.createdAt) || '').localeCompare(String((a && a.createdAt) || ''));
+    });
+    return (all ? [all] : []).concat(others);
+  }
+
+  /* 채팅방 목록 불러오기 — rooms.list (읽기 전용). 캐시를 먼저 그리고 서버 응답으로 교체 */
+  function loadRooms(opts) {
+    opts = opts || {};
+    if (!state.loggedIn) return Promise.resolve();
+    if (state.roomsLoading) return Promise.resolve();
+    if (!state.roomsLoaded) {
+      var cachedRooms = readRoomsCache(state.token);
+      if (cachedRooms && cachedRooms.length) {
+        state.rooms = sortRoomsForView(cachedRooms);
+        state.roomsLoaded = true;
+        if (state.view === 'group' && !state.activeRoomId) { renderChrome(); renderMain(); }
+      }
+    }
+    state.roomsLoading = true;
+    return api('rooms.list', {}).then(function (data) {
+      state.roomsLoading = false;
+      state.roomsLoaded = true;
+      state.rooms = sortRoomsForView((data && data.rooms) || []);
+      var wasBlockedRooms = isWorkHoursBlocked();
+      if (data && data.outsideWorkHours !== undefined) {
+        state.outsideWorkHours = !!data.outsideWorkHours;
+        state.workHoursLabel = data.workHoursLabel || state.workHoursLabel;
+        state.nextOpenAt = data.nextOpenAt || '';
+      }
+      if (data && data.me) {
+        if (state.me && data.me.isLeader !== undefined) state.me.isLeader = data.me.isLeader;
+        if (state.me && data.me.canCreateRoom !== undefined) state.me.canCreate = data.me.canCreateRoom;
+      }
+      if (data && data.dataVersion) state.dataVersion = String(data.dataVersion);
+      writeRoomsCache();
+      if (wasBlockedRooms !== isWorkHoursBlocked()) { renderChrome(); renderMain(); state.dataVersion = ''; syncNow({ silent: true, badge: false }); return; }
+      if (state.view === 'group' && !state.activeRoomId && !state.overlayMode) { renderChrome(); renderMain(); }
+      else updateTabBarOnly();
+    }).catch(function (e) {
+      state.roomsLoading = false;
+      if (e && e.code === 'OUTSIDE_WORK_HOURS' && e.info) {
+        state.outsideWorkHours = true; state.workHoursLabel = e.info.workHoursLabel || state.workHoursLabel; state.nextOpenAt = e.info.nextOpenAt || '';
+        state.rooms = []; state.roomsLoaded = false; state.tasks = []; state.notifications = []; state.unreadNotif = 0;
+        renderChrome(); renderMain();
+        return;
+      }
+      if (e && e.code === 'AUTH') { toast('로그인이 만료되었습니다.'); logout(); return; }
+      if (!opts.silent) toast('채팅방 목록을 불러오지 못했습니다: ' + (e && e.message ? e.message : e));
+    });
+  }
+
+  /* 채팅방 목록 폴링 — rooms.list (읽기 전용) */
+  function pollRooms() {
+    if (!state.loggedIn) return Promise.resolve();
+    if (state.syncingRooms) return Promise.resolve();
+    if (!state.roomsLoaded) return loadRooms({ silent: true });
+    state.syncingRooms = true;
+    return api('rooms.list', {}, { timeoutMs: 30000 }).then(function (data) {
+      state.syncingRooms = false;
+      state.lastSyncAt = Date.now();
+      if (!data) return;
+      var prev = state.rooms || [];
+      var next = sortRoomsForView(data.rooms || []);
+      var wasBlockedPoll = isWorkHoursBlocked();
+      state.rooms = next;
+      if (data.outsideWorkHours !== undefined) {
+        state.outsideWorkHours = !!data.outsideWorkHours;
+        state.workHoursLabel = data.workHoursLabel || state.workHoursLabel;
+        state.nextOpenAt = data.nextOpenAt || '';
+      }
+      if (data.dataVersion) state.dataVersion = String(data.dataVersion);
+      writeRoomsCache();
+      if (wasBlockedPoll !== isWorkHoursBlocked()) { renderChrome(); renderMain(); state.dataVersion = ''; syncNow({ silent: true, badge: false }); return; }
+      if (state.view === 'group' && !state.activeRoomId && !state.overlayMode) {
+        // 목록이 바뀌었을 때만 다시 그린다(4초마다 스크롤·포커스 튐 방지)
+        if (JSON.stringify(prev.map(function (r) { return [r.id, r.unreadCount, r.lastAt, r.lastMessage && r.lastMessage.seq, r.name, r.memberCount]; })) !==
+            JSON.stringify(next.map(function (r) { return [r.id, r.unreadCount, r.lastAt, r.lastMessage && r.lastMessage.seq, r.name, r.memberCount]; }))) {
+          renderMain();
+        }
+        updateTabBarOnly();
+      } else updateTabBarOnly();
+    }).catch(function (e) {
+      state.syncingRooms = false;
+      if (e && e.code === 'OUTSIDE_WORK_HOURS' && e.info) {
+        state.outsideWorkHours = true; state.workHoursLabel = e.info.workHoursLabel || state.workHoursLabel; state.nextOpenAt = e.info.nextOpenAt || '';
+        state.rooms = []; state.roomsLoaded = false; state.tasks = []; state.notifications = []; state.unreadNotif = 0;
+        renderChrome(); renderMain();
+      } else if (e && e.code === 'AUTH') { toast('로그인이 만료되었습니다.'); logout(); }
+    });
+  }
+
+  function roomPreviewText(r) {
+    var lm = r && r.lastMessage;
+    if (!lm) return '아직 메시지가 없어요';
+    var sender = lm.kind === 'system' ? '' : (lm.senderName ? lm.senderName + ': ' : '');
+    return sender + (lm.preview || '');
+  }
+
+  /* 채팅방 목록 화면(카톡 스타일) — 전체 채팅방 맨 위 + 나머지 최근순 */
+  function renderRoomsListView() {
+    var list = sortRoomsForView(state.rooms || []);
+    var html = '<div class="rooms-view">' +
+      '<div class="rooms-head">' +
+        '<div class="rooms-head-title">채팅방 <span class="rooms-count">' + list.length + '</span></div>' +
+        (isLeaderUser() ? '<button type="button" class="btn btn-yellow btn-sm rooms-add-btn" data-action="open-room-create">＋ 채팅방</button>' : '') +
+      '</div>';
+    if (!list.length) {
+      html += '<div class="empty"><span class="big">💬</span>' + (state.roomsLoading || !state.roomsLoaded ? '채팅방을 불러오는 중…' : '아직 들어간 채팅방이 없습니다.<br>' + (isLeaderUser() ? '「＋ 채팅방」으로 새 채팅방을 만들어 보세요.' : '교역자가 초대하면 여기에 보입니다.')) + '</div>';
+    } else {
+      html += '<div id="roomsList" class="rooms-list">';
+      list.forEach(function (r) {
+        var type = r.type || 'group';
+        var unread = Number(r.unreadCount || 0);
+        var preview = roomPreviewText(r);
+        html += '<button type="button" class="room-item" data-action="enter-room" data-room-id="' + esc(r.id) + '" data-room-type="' + esc(type) + '">' +
+          '<span class="room-avatar room-av-' + esc(type) + '" aria-hidden="true">' + esc(roomTypeLabel(type)) + '</span>' +
+          '<span class="room-body">' +
+            '<span class="room-line1"><span class="room-name">' + esc(r.name || '채팅방') + '</span>' +
+              '<span class="room-meta"><span class="room-count">' + Number(r.memberCount || 0) + '명</span> <span class="room-time">' + esc(r.lastAt ? fmtTime(r.lastAt) : '') + '</span></span></span>' +
+            '<span class="room-line2"><span class="room-preview">' + esc(preview) + '</span>' +
+              (unread > 0 ? '<span class="room-unread" data-unread="' + esc(r.id) + '">' + (unread > 99 ? '99+' : unread) + '</span>' : '') +
+            '</span>' +
+          '</span></button>';
+      });
+      html += '</div>';
+    }
+    html += '</div>';
+    return html;
+  }
+
+  /* 방에 들어가기 — 목록 항목의 요약을 먼저 보여 주고 group.get(roomId) 으로 채운다 */
+  function enterRoom(roomId) {
+    roomId = String(roomId || GROUP_ID);
+    stopRoomPolling();
+    if (state.groupReadTimer) { clearTimeout(state.groupReadTimer); state.groupReadTimer = null; }
+    state.overlayMode = null; state.openTaskId = null; state.taskDetail = null; closeSheet(); renderOverlay();
+    state.view = 'group';
+    state.activeRoomId = roomId;
+    state.group = freshGroupState(roomId);
+    var r = roomById(roomId);
+    if (r) {
+      state.group.channel = { id: roomId, title: r.name || '채팅방', type: r.type || '', lastSeq: Number(r.lastSeq || 0), readSeq: Number(r.readSeq || 0), memberCount: Number(r.memberCount || 0), members: r.members || [], canManage: !!r.canManage, archived: !!r.archived };
+      state.group.lastSeq = Number(r.lastSeq || 0);
+    }
+    renderChrome(); renderMain();
+    loadGroup();
+  }
+  function leaveRoom() {
+    if (state.groupReadTimer) { clearTimeout(state.groupReadTimer); state.groupReadTimer = null; }
+    stopRoomPolling();
+    state.activeRoomId = null;
+    state.group = freshGroupState(null);
+    state.assign = null; state.assignBusy = false;
+    renderChrome(); renderMain();
+    loadRooms({ silent: true });
+  }
+
+  /* ---------- 새 채팅방 만들기 바텀 시트 ---------- */
+  function openRoomCreate() {
+    if (!isLeaderUser()) { toast('채팅방은 교역자 이상만 만들 수 있어요.'); return; }
+    state.roomCreate = { mode: 'group', name: '', memberIds: [] };
+    openSheet('room-create');
+  }
+  function closeRoomCreate() { state.roomCreate = null; closeSheet(); }
+  function presetMemberIds(kind) {
+    var meId = state.me ? String(state.me.id) : '';
+    return activeMembers().filter(function (m) {
+      if (String(m.id) === meId) return false;
+      if (kind === 'associate') return memberGroup(m) === 'pastor' && !m.isAdmin;
+      if (kind === 'office') return memberGroup(m) === 'office';
+      if (kind === 'facility') return memberGroup(m) === 'facility';
+      return false;
+    }).map(function (m) { return String(m.id); });
+  }
+  function roomMemberPicksHtml(rc, excludeSelf) {
+    var meId = state.me ? String(state.me.id) : '';
+    var members = activeMembers().filter(function (m) { return !excludeSelf || String(m.id) !== meId; });
+    var picks = '';
+    MEMBER_GROUPS.forEach(function (g) {
+      var list = members.filter(function (m) { return memberGroup(m) === g; });
+      if (!list.length) return;
+      var chips = list.map(function (m) {
+        var on = rc.memberIds.indexOf(String(m.id)) >= 0;
+        return '<button type="button" class="pick-chip room-member-chip' + (on ? ' on' : '') + '" data-action="room-toggle-member" data-id="' + esc(m.id) + '" aria-pressed="' + (on ? 'true' : 'false') + '">' +
+          avatarHtml(m.name, m.id) + esc(m.name) + (m.role ? ' <small>' + esc(m.role) + '</small>' : '') + (on ? ' <span class="pick-check">✓</span>' : '') + '</button>';
+      }).join('');
+      picks += '<div class="group-block" data-group="' + g + '"><div class="group-head"><span class="group-title">' + esc(GROUP_LABELS[g]) + ' <span class="group-count">' + list.length + '명</span></span></div><div class="pick-grid">' + chips + '</div></div>';
+    });
+    if (!picks) picks = '<p class="card-sub">초대할 수 있는 교역자·직원이 없습니다.</p>';
+    return picks;
+  }
+  function renderRoomCreateSheet(sheet) {
+    var rc = state.roomCreate;
+    if (!rc) return;
+    var html = '<div class="sheet-grip"></div>' +
+      '<div class="sheet-title">새 채팅방 <button type="button" class="btn btn-ghost btn-sm" data-action="close-room-create">닫기</button></div>' +
+      '<div class="room-mode-tabs" role="tablist">' +
+        '<button type="button" class="room-mode-tab' + (rc.mode === 'group' ? ' on' : '') + '" data-action="room-create-mode" data-mode="group">단체 채팅방</button>' +
+        '<button type="button" class="room-mode-tab' + (rc.mode === 'direct' ? ' on' : '') + '" data-action="room-create-mode" data-mode="direct">1:1 개인방</button>' +
+      '</div>';
+    if (rc.mode === 'group') {
+      var presets = [
+        { key: 'associate', label: '부교역자' },
+        { key: 'office', label: '사무직원' },
+        { key: 'facility', label: '관리직원' }
+      ];
+      html += '<div class="form room-create-form">' +
+        '<div><div class="field-label">채팅방 이름 <span class="hint">' + String(rc.name || '').length + '/40</span></div>' +
+        '<input class="input" id="roomName" maxlength="40" placeholder="예: 관리권사 방" value="' + esc(rc.name || '') + '" aria-label="채팅방 이름"></div>' +
+        '<div><div class="field-label">빠른 선택 <span class="hint">역할별로 한 번에 고르기</span></div><div class="room-presets">' +
+        presets.map(function (p) {
+          var ids = presetMemberIds(p.key);
+          var on = ids.length > 0 && ids.every(function (id) { return rc.memberIds.indexOf(id) >= 0; });
+          return '<button type="button" class="preset-chip' + (on ? ' on' : '') + '" data-action="room-preset" data-preset="' + p.key + '">' + esc(p.label) + ' <span class="preset-count">' + ids.length + '</span></button>';
+        }).join('') + '</div></div>' +
+        '<div><div class="field-label">멤버 <span class="hint">' + rc.memberIds.length + '명 선택' + (state.me ? ' · 나(' + esc(state.me.name) + ')는 자동 포함' : '') + '</span></div>' +
+        '<div id="roomMembers" class="target-picks">' + roomMemberPicksHtml(rc, true) + '</div></div>' +
+        '<button type="button" class="btn btn-yellow btn-block" id="roomCreateSubmit" data-action="submit-room-create">채팅방 만들기</button>' +
+        '<p class="card-sub">만든 방은 초대된 멤버에게만 보이고, 초대되지 않은 사람은 목록·메시지·파일 어디에도 접근할 수 없어요.</p>' +
+        '</div>';
+    } else {
+      var meId = state.me ? String(state.me.id) : '';
+      var others = activeMembers().filter(function (m) { return String(m.id) !== meId; });
+      html += '<div class="form room-create-form">' +
+        '<p class="card-sub" style="margin:0">1:1로 대화할 사람을 누르면 바로 개인방이 열려요. 이미 있는 방은 같은 방으로 들어가요.</p>' +
+        '<div id="roomDirectList" class="direct-list">' +
+        (others.length ? others.map(function (m) {
+          var label = GROUP_LABELS[memberGroup(m)] || '';
+          return '<button type="button" class="direct-item" data-action="room-create-direct" data-id="' + esc(m.id) + '">' +
+            avatarHtml(m.name, m.id) + '<span class="grow"><span class="direct-name">' + esc(m.name) + '</span>' + (m.role ? ' <small>' + esc(m.role) + '</small>' : '') +
+            ' <span class="pill gpill gp-' + esc(memberGroup(m)) + '">' + esc(label) + '</span></span><span class="chev">›</span></button>';
+        }).join('') : '<p class="card-sub">대화할 교역자·직원이 없습니다.</p>') +
+        '</div></div>';
+    }
+    sheet.innerHTML = html;
+  }
+  function submitRoomCreate() {
+    var rc = state.roomCreate;
+    if (!rc) return;
+    if ($('roomName')) rc.name = $('roomName').value;
+    var name = String(rc.name || '').trim();
+    if (!name) { toast('채팅방 이름을 입력하세요.'); return; }
+    if (!rc.memberIds.length) { toast('채팅방에 넣을 멤버를 한 명 이상 선택하세요.'); return; }
+    var btn = $('roomCreateSubmit'); if (btn) { btn.disabled = true; btn.textContent = '만드는 중…'; }
+    api('room.create', { type: 'group', name: name, memberIds: rc.memberIds.slice() }, { timeoutMs: 60000 }).then(function (res) {
+      state.roomCreate = null; closeSheet();
+      if (res && res.room) upsertRoom(res.room);
+      state.rooms = sortRoomsForView(state.rooms);
+      writeRoomsCache();
+      toast('「' + (res && res.room ? res.room.name : name) + '」 채팅방을 만들었어요.');
+      if (res && res.room) enterRoom(res.room.id);
+    }).catch(function (e) {
+      if (btn) { btn.disabled = false; btn.textContent = '채팅방 만들기'; }
+      toast('채팅방을 만들지 못했습니다: ' + (e && e.message ? e.message : e), 3600);
+    });
+  }
+  function createDirectRoom(memberId) {
+    if (!memberId) return;
+    api('room.create', { type: 'direct', memberId: memberId }, { timeoutMs: 60000 }).then(function (res) {
+      state.roomCreate = null; closeSheet();
+      if (res && res.room) upsertRoom(res.room);
+      state.rooms = sortRoomsForView(state.rooms);
+      writeRoomsCache();
+      var m = memberById(memberId);
+      toast((res && res.existing ? '기존 1:1 채팅방을 열었어요' : (m ? m.name + ' 님과의 1:1 채팅방을 만들었어요' : '1:1 채팅방을 열었어요')));
+      if (res && res.room) enterRoom(res.room.id);
+    }).catch(function (e) { toast('1:1 채팅방을 열지 못했습니다: ' + (e && e.message ? e.message : e), 3600); });
+  }
+
+  /* ---------- 채팅방 설정(이름·멤버·보관) 바텀 시트 ---------- */
+  function openRoomEdit() {
+    var ch = state.group && state.group.channel;
+    if (!ch || !ch.canManage || ch.type === 'all') { toast('이 채팅방은 설정을 바꿀 수 없어요.'); return; }
+    state.roomEdit = {
+      roomId: ch.id, name: ch.title || '', type: ch.type || 'group', archived: !!ch.archived,
+      memberIds: (ch.members || []).map(function (m) { return String(m.id); }).filter(function (id) { return state.me && id !== String(state.me.id); })
+    };
+    openSheet('room-edit');
+  }
+  function renderRoomEditSheet(sheet) {
+    var re = state.roomEdit;
+    if (!re) return;
+    var html = '<div class="sheet-grip"></div>' +
+      '<div class="sheet-title">채팅방 설정 <button type="button" class="btn btn-ghost btn-sm" data-action="close-sheet">닫기</button></div>';
+    if (re.type === 'group') {
+      html += '<div class="form room-create-form">' +
+        '<div><div class="field-label">채팅방 이름</div><input class="input" id="roomEditName" maxlength="40" value="' + esc(re.name || '') + '" aria-label="채팅방 이름"></div>' +
+        '<div><div class="field-label">멤버 <span class="hint">' + (re.memberIds.length + (state.me ? 1 : 0)) + '명</span></div><div id="roomEditMembers" class="target-picks">' + roomMemberPicksHtml(re, true) + '</div></div>' +
+        '<button type="button" class="btn btn-yellow btn-block" id="roomEditSubmit" data-action="submit-room-edit">저장하기</button>' +
+        '<button type="button" class="btn btn-ghost btn-block" data-action="room-archive-toggle" data-archived="' + (re.archived ? '0' : '1') + '">' + (re.archived ? '보관 해제하기' : '채팅방 보관하기') + '</button>' +
+        '<p class="card-sub">보관한 채팅방은 목록에서 숨겨지고, 메시지는 그대로 남습니다.</p></div>';
+    } else {
+      html += '<div class="form room-create-form">' +
+        '<p class="card-sub" style="margin:0">1:1 채팅방은 상대 이름·멤버를 바꿀 수 없어요.</p>' +
+        '<button type="button" class="btn btn-ghost btn-block" data-action="room-archive-toggle" data-archived="' + (re.archived ? '0' : '1') + '">' + (re.archived ? '보관 해제하기' : '채팅방 보관하기') + '</button></div>';
+    }
+    sheet.innerHTML = html;
+  }
+  function submitRoomEdit() {
+    var re = state.roomEdit;
+    if (!re) return;
+    var payload = { roomId: re.roomId };
+    if (re.type === 'group') {
+      if ($('roomEditName')) re.name = $('roomEditName').value;
+      var nm = String(re.name || '').trim();
+      if (!nm) { toast('채팅방 이름을 입력하세요.'); return; }
+      var ids = re.memberIds.filter(function (id) { return state.me && String(id) !== String(state.me.id); });
+      if (!ids.length) { toast('멤버를 한 명 이상 선택하세요.'); return; }
+      payload.name = nm;
+      payload.memberIds = ids.concat([String(state.me.id)]);
+    }
+    api('room.update', payload, { timeoutMs: 60000 }).then(function (res) {
+      if (res && res.room) {
+        upsertRoom(res.room);
+        if (state.activeRoomId === res.room.id) {
+          state.group.channel.title = res.room.name;
+          state.group.channel.members = res.room.members || state.group.channel.members;
+          state.group.channel.memberCount = res.room.memberCount;
+        }
+      }
+      state.roomEdit = null; closeSheet();
+      writeRoomsCache();
+      renderChrome(); renderMain();
+      toast('채팅방을 저장했어요.');
+    }).catch(function (e) { toast('채팅방을 저장하지 못했습니다: ' + (e && e.message ? e.message : e), 3600); });
+  }
+  function toggleRoomArchive(archived) {
+    var re = state.roomEdit;
+    var roomId = re ? re.roomId : state.activeRoomId;
+    if (!roomId) return;
+    api('room.update', { roomId: roomId, archived: !!archived }, { timeoutMs: 60000 }).then(function (res) {
+      state.roomEdit = null; closeSheet();
+      if (archived) {
+        state.rooms = (state.rooms || []).filter(function (r) { return String(r.id) !== String(roomId); });
+        writeRoomsCache();
+        toast('채팅방을 보관했어요.');
+        leaveRoom();
+      } else {
+        if (res && res.room) { upsertRoom(res.room); state.rooms = sortRoomsForView(state.rooms); }
+        writeRoomsCache();
+        renderChrome(); renderMain();
+        toast('보관을 해제했어요.');
+      }
+    }).catch(function (e) { toast('보관 상태를 바꾸지 못했습니다: ' + (e && e.message ? e.message : e), 3600); });
+  }
+
   function loadGroup(opts) {
     opts = opts || {};
     var g = state.group;
+    var roomId = g.roomId || state.activeRoomId || GROUP_ID;
     if (g.loading) return Promise.resolve();
     g.loading = true;
-    var payload = { limit: 60 };
+    var payload = { limit: 60, roomId: roomId };
     if (opts.aroundMessageId) { payload.aroundMessageId = opts.aroundMessageId; payload.markRead = false; }
     // 캐시 최우선: 저장된 최근 메시지를 먼저 그리고 서버 응답으로 교체한다
     if (!g.loaded) {
-      var cached = readGroupCache(state.token);
+      var cached = readGroupCache(state.token, roomId);
       if (cached && cached.messages && cached.messages.length) {
         g.channel = cached.channel || g.channel;
         g.messages = cached.messages;
@@ -1190,15 +1833,17 @@
         g.badges = cached.badges || {};
         g.loaded = true;
         g.cachedView = true;
-        if (state.view === 'group') { renderChrome(); renderMain(); }
+        if (state.view === 'group' && state.activeRoomId === roomId) { renderChrome(); renderMain(); }
       }
     }
     return api('group.get', payload).then(function (data) {
       g.loading = false;
+      if (state.activeRoomId !== roomId || state.group !== g) return;
       g.loaded = true;
       applyGroupGetData(data, !!opts.aroundMessageId);
       writeGroupCache();
-      if (state.view === 'group') { renderChrome(); renderMain(); }
+      writeRoomsCache();
+      if (state.view === 'group' && state.activeRoomId === roomId) { renderChrome(); renderMain(); }
       else updateTabBarOnly();
       if (opts.aroundMessageId) {
         scrollGroupToMessage(opts.aroundMessageId);
@@ -1208,21 +1853,29 @@
       }
     }).catch(function (e) {
       g.loading = false;
+      if (state.activeRoomId !== roomId || state.group !== g) return;
       if (e && e.code === 'OUTSIDE_WORK_HOURS' && e.info) {
         state.outsideWorkHours = true; state.workHoursLabel = e.info.workHoursLabel || state.workHoursLabel; state.nextOpenAt = e.info.nextOpenAt || '';
+        state.rooms = []; state.roomsLoaded = false; state.activeRoomId = null;
         renderChrome(); renderMain();
         toast('지금은 업무 시간이 아닙니다.');
         return;
       }
       if (e && e.code === 'AUTH') { toast('로그인이 만료되었습니다.'); logout(); return; }
-      toast('단체창을 불러오지 못했습니다: ' + (e && e.message ? e.message : e));
+      if (e && e.code === 'FORBIDDEN') { toast('이 채팅방에 접근할 수 없어요.'); leaveRoom(); return; }
+      toast('채팅방을 불러오지 못했습니다: ' + (e && e.message ? e.message : e));
     });
   }
 
   function applyGroupGetData(data, around) {
     var g = state.group;
+    var rid = g.roomId || state.activeRoomId || GROUP_ID;
     var ch = (data && data.channel) || {};
-    g.channel = { id: GROUP_ID, title: ch.title || '단체창', lastSeq: Number(ch.lastSeq || 0), readSeq: Number(ch.readSeq || 0), memberCount: Number(ch.memberCount || 0) };
+    g.channel = {
+      id: ch.id || rid, title: ch.title || '채팅방', type: ch.type || '',
+      lastSeq: Number(ch.lastSeq || 0), readSeq: Number(ch.readSeq || 0), memberCount: Number(ch.memberCount || 0),
+      members: ch.members || [], canManage: !!ch.canManage, archived: !!ch.archived
+    };
     g.lastSeq = Number(ch.lastSeq || 0);
     if (around) g.readSeq = Math.max(Number(g.readSeq || 0), Number(ch.readSeq || 0));
     else g.readSeq = Number(ch.readSeq || 0);
@@ -1235,7 +1888,22 @@
       if (data.me.canCreate !== undefined) state.me.canCreate = data.me.canCreate;
       if (data.me.flexHours !== undefined) state.me.flexHours = data.me.flexHours;
     }
-    if (g.summary) {
+    // 방 목록 요약 갱신(방이 목록에 없으면 최소 항목을 만들어 넣는다 — 알림 딥링크로 바로 들어온 경우)
+    var lastMsg = g.messages.length ? g.messages[g.messages.length - 1] : null;
+    var patch = {
+      name: g.channel.title, type: g.channel.type, members: g.channel.members, memberIds: (g.channel.members || []).map(function (m) { return String(m.id); }),
+      memberCount: g.channel.memberCount, lastSeq: g.channel.lastSeq, readSeq: g.channel.readSeq,
+      canManage: g.channel.canManage, archived: g.channel.archived,
+      lastAt: lastMsg ? (lastMsg.createdAt || '') : (roomById(rid) ? roomById(rid).lastAt || '' : ''),
+      lastMessage: lastMsg ? { seq: Number(lastMsg.seq), senderId: lastMsg.senderId, senderName: lastMsg.senderName || '', kind: lastMsg.kind, preview: String(lastMsg.body || '').replace(/\s+/g, ' ').trim().slice(0, 90), createdAt: lastMsg.createdAt, hasAttachments: !!(lastMsg.attachments && lastMsg.attachments.length) } : (roomById(rid) ? roomById(rid).lastMessage || null : null)
+    };
+    if (!around) patch.unreadCount = 0;
+    if (roomById(rid)) touchRoomSummary(rid, patch);
+    else {
+      var fresh = { id: rid, name: g.channel.title, type: g.channel.type, archived: !!g.channel.archived, createdBy: '', createdAt: '', members: g.channel.members, memberIds: patch.memberIds, memberCount: g.channel.memberCount, lastSeq: g.channel.lastSeq, readSeq: g.channel.readSeq, unreadCount: 0, lastAt: patch.lastAt, lastMessage: patch.lastMessage, canManage: g.channel.canManage };
+      upsertRoom(fresh); state.rooms = sortRoomsForView(state.rooms);
+    }
+    if (rid === GROUP_ID && g.summary) {
       g.summary.title = g.channel.title; g.summary.lastSeq = Math.max(Number(g.summary.lastSeq || 0), g.lastSeq);
       if (!around) { g.summary.readSeq = g.readSeq; g.summary.unreadCount = 0; }
     }
@@ -1245,8 +1913,10 @@
 
   function attachOutboxToGroup() {
     var g = state.group;
+    var rid = g.roomId || GROUP_ID;
     (state.outbox || []).forEach(function (o) {
       if (!o || o.ctx !== 'group') return;
+      if (String(o.roomId || GROUP_ID) !== String(rid)) return;
       for (var i = 0; i < g.messages.length; i++) if (g.messages[i].clientMsgId === o.clientMsgId) return;
       g.messages.push({ id: 'tmp-' + o.clientMsgId, seq: (g.lastSeq || 0), senderId: state.me.id, senderName: state.me.name, kind: 'comment', body: o.body, createdAt: o.createdAt, clientMsgId: o.clientMsgId, attachments: [], assignments: [], failed: true });
     });
@@ -1345,7 +2015,7 @@
       html += groupBubbleHtml(m);
     });
     if (!g.messages || !g.messages.length) {
-      html += '<div class="empty group-empty"><span class="big">💬</span>' + (g.loading || !g.loaded ? '단체창을 불러오는 중…' : '아직 단체창에 메시지가 없습니다.<br>첫 메시지를 남겨 보세요.') + '</div>';
+      html += '<div class="empty group-empty"><span class="big">💬</span>' + (g.loading || !g.loaded ? '채팅방을 불러오는 중…' : '아직 채팅방에 메시지가 없습니다.<br>첫 메시지를 남겨 보세요.') + '</div>';
     }
     return html;
   }
@@ -1367,15 +2037,30 @@
       '<div class="upload-progress hidden" id="groupUploadProgress" data-upload-progress="group"></div>' +
       '<div class="composer-row">' +
       '<button type="button" class="paperclip" data-action="pick-file" data-target="group" aria-label="파일 첨부">📎</button>' +
-      '<textarea id="groupInput" rows="1" placeholder="단체창에 메시지 입력" aria-label="단체창 메시지 입력">' + esc(g.draft || '') + '</textarea>' +
+      '<textarea id="groupInput" rows="1" placeholder="메시지 입력" aria-label="채팅방 메시지 입력">' + esc(g.draft || '') + '</textarea>' +
       '<button type="button" class="send-btn" data-action="send-group-msg" aria-label="보내기"' + (g.sending ? ' disabled' : '') + '><svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2.5-6.5L4 12z"/></svg></button>' +
       '</div></div>';
     autoGrow($('groupInput'));
     renderUploadProgress();
   }
 
+  /* 방 안 상단 바 — 목록으로(‹) · 방 이름 + 인원 · 설정(멤버 ⋯, 만들었거나 관리 권한 있을 때) */
+  function renderGroupRoomBar() {
+    var g = state.group;
+    var ch = (g && g.channel) || {};
+    var canEdit = !!ch.canManage && ch.type !== 'all';
+    var typeTxt = ch.type === 'direct' ? '1:1' : (ch.type === 'group' ? '단체' : '전체');
+    return '<div class="room-bar" id="roomBar">' +
+      '<button type="button" class="icon-btn room-back" data-action="leave-room" aria-label="채팅방 목록">‹</button>' +
+      '<div class="room-bar-title"><div class="room-bar-name" id="roomBarName">' + esc(ch.title || '채팅방') + '</div>' +
+      '<div class="room-bar-sub" id="roomBarSub">' + Number(ch.memberCount || 0) + '명 · ' + esc(typeTxt) + (ch.archived ? ' · 보관됨' : '') + '</div></div>' +
+      (canEdit ? '<button type="button" class="btn btn-soft btn-sm room-edit-btn" data-action="open-room-edit" aria-label="채팅방 설정">멤버 ⋯</button>' : '') +
+      '</div>';
+  }
+
   function renderGroupView() {
     return '<div class="group-view">' +
+      renderGroupRoomBar() +
       renderResumeBannerHtml() +
       '<div id="groupScroll" class="group-scroll" style="background:linear-gradient(180deg,var(--chat-bg) 0%,var(--chat-bg-2) 100%)">' + renderGroupMessagesHtml() + '</div>' +
       '<div id="groupFoot" class="group-foot"></div>' +
@@ -1395,7 +2080,7 @@
   }
 
   function renderGroupAfterChange(scrollBottom) {
-    if (state.view === 'group' && state.overlayMode === null) {
+    if (state.view === 'group' && state.overlayMode === null && state.activeRoomId) {
       var main = $('main');
       if (!main.classList.contains('main-group')) main.classList.add('main-group');
       main.innerHTML = renderGroupView();
@@ -1419,19 +2104,25 @@
     if (el) { el.classList.add('highlight'); setTimeout(function () { try { el.classList.remove('highlight'); } catch (e2) { /* ignore */ } }, 2400); }
   }
 
-  function openGroupAtMessage(msgId) {
+  function openGroupAtMessage(msgId, roomId) {
     stopRoomPolling();
+    if (state.groupReadTimer) { clearTimeout(state.groupReadTimer); state.groupReadTimer = null; }
     state.overlayMode = null; state.openTaskId = null; state.taskDetail = null; closeSheet(); renderOverlay();
     state.view = 'group';
-    if (!state.group.loaded) { state.group.loaded = true; }
+    var rid = String(roomId || GROUP_ID);
+    state.activeRoomId = rid;
+    state.group = freshGroupState(rid);
+    var r = roomById(rid);
+    if (r) state.group.channel = { id: rid, title: r.name || '채팅방', type: r.type || '', lastSeq: Number(r.lastSeq || 0), readSeq: Number(r.readSeq || 0), memberCount: Number(r.memberCount || 0), members: r.members || [], canManage: !!r.canManage, archived: !!r.archived };
     renderChrome(); renderMain();
     loadGroup({ aroundMessageId: msgId });
   }
 
   function postGroupMessage(clientMsgId, body, files) {
     var g = state.group;
+    var rid = g.roomId || state.activeRoomId || GROUP_ID;
     g.sending = true;
-    return api('group.post', { body: body, attachments: [], attachmentCount: files.length, clientMsgId: clientMsgId }, { timeoutMs: 60000 }).then(function (res) {
+    return api('group.post', { roomId: rid, body: body, attachments: [], attachmentCount: files.length, clientMsgId: clientMsgId }, { timeoutMs: 60000 }).then(function (res) {
       g.sending = false;
       var msg = res.message || {};
       var target = null;
@@ -1451,13 +2142,19 @@
       if (Number(res.seq) > g.lastSeq) g.lastSeq = Number(res.seq);
       if (res.dataVersion) { state.dataVersion = String(res.dataVersion); g.pollVersion = String(res.dataVersion); }
       removeOutbox(clientMsgId);
+      touchRoomSummary(rid, {
+        lastSeq: g.lastSeq, readSeq: g.lastSeq, unreadCount: 0, lastAt: msg.createdAt || (target ? target.createdAt : '') || '',
+        lastMessage: { seq: Number(res.seq || (target ? target.seq : 0)), senderId: state.me.id, senderName: msg.senderName || state.me.name, kind: 'comment', preview: String(body || (files.length ? '📎 ' + files[0].name : '')).replace(/\s+/g, ' ').trim().slice(0, 90), createdAt: msg.createdAt || (target ? target.createdAt : ''), hasAttachments: !!(files && files.length) }
+      });
+      if (g.summary) { g.summary.lastSeq = Math.max(Number(g.summary.lastSeq || 0), g.lastSeq); g.summary.readSeq = g.lastSeq; g.summary.unreadCount = 0; }
       writeGroupCache();
-      if (state.view === 'group' && !state.overlayMode) renderGroupMessagesOnly(true);
+      writeRoomsCache();
+      if (state.view === 'group' && !state.overlayMode && state.activeRoomId === rid) renderGroupMessagesOnly(true);
       updateTabBarOnly();
       if (files && files.length) {
-        enqueueUploadJob({ context: 'group', taskId: GROUP_ID, messageId: res.messageId, files: files, nextIndex: 0, results: [] });
+        enqueueUploadJob({ context: 'group', taskId: rid, messageId: res.messageId, files: files, nextIndex: 0, results: [] });
       }
-      scheduleGroupRead(0);
+      if (state.activeRoomId === rid) scheduleGroupRead(0);
     }).catch(function (e) {
       g.sending = false;
       throw e;
@@ -1466,7 +2163,8 @@
 
   function sendGroupMessage() {
     var g = state.group;
-    if (!state.loggedIn) return;
+    if (!state.loggedIn || !state.activeRoomId) return;
+    var rid = g.roomId || state.activeRoomId || GROUP_ID;
     var body = (g.draft || '').trim();
     var files = (g.pendingFiles || []).slice();
     if (!body && !files.length) return;
@@ -1482,10 +2180,10 @@
       var t = null;
       for (var i = 0; i < g.messages.length; i++) if (g.messages[i].clientMsgId === clientMsgId) { t = g.messages[i]; break; }
       if (t) { t.pending = false; t.failed = true; }
-      addOutbox({ clientMsgId: clientMsgId, ctx: 'group', taskId: '', body: body, createdAt: nowIso });
+      addOutbox({ clientMsgId: clientMsgId, ctx: 'group', roomId: rid, taskId: '', body: body, createdAt: nowIso });
       if (files.length) g.pendingFiles = files.concat(g.pendingFiles || []);
       writeGroupCache();
-      if (state.view === 'group' && !state.overlayMode) renderGroupAfterChange(false);
+      if (state.view === 'group' && !state.overlayMode && state.activeRoomId === rid) renderGroupAfterChange(false);
       updateTabBarOnly();
       toast('메시지를 보내지 못했습니다: ' + (e && e.message ? e.message : e), 3600);
     });
@@ -1496,15 +2194,16 @@
     if (!clientMsgId) return;
     if (ctx === 'group') {
       var g = state.group;
+      var rid = g.roomId || state.activeRoomId || GROUP_ID;
       var target = null;
       for (var i = 0; i < g.messages.length; i++) if (g.messages[i].clientMsgId === clientMsgId) { target = g.messages[i]; break; }
       if (!target) return;
       var body = target.body || '';
       target.failed = false; target.pending = true;
-      if (state.view === 'group' && !state.overlayMode) renderGroupMessagesOnly(false);
+      if (state.view === 'group' && !state.overlayMode && state.activeRoomId === rid) renderGroupMessagesOnly(false);
       postGroupMessage(clientMsgId, body, []).catch(function (e) {
         target.pending = false; target.failed = true;
-        if (state.view === 'group' && !state.overlayMode) renderGroupMessagesOnly(false);
+        if (state.view === 'group' && !state.overlayMode && state.activeRoomId === rid) renderGroupMessagesOnly(false);
         toast('다시 보내지 못했습니다: ' + (e && e.message ? e.message : e), 3600);
       });
       return;
@@ -1532,14 +2231,25 @@
     });
   }
 
-  /* ---------- 업무로 배정 (바텀 시트) ---------- */
+  /* ---------- 업무로 배정 (바텀 시트) — 그 채팅방 멤버를 미리 선택해 둔다 ---------- */
   function openAssignSheet(msgId) {
     var origin = findGroupMessage(msgId);
     if (!origin) { toast('배정할 메시지를 찾지 못했습니다.'); return; }
     if (!isLeaderUser()) { toast('업무 배정은 교역자 이상만 할 수 있어요.'); return; }
     var autoTitle = String(origin.body || '').replace(/\s+/g, ' ').trim().slice(0, 40);
     if (!autoTitle && origin.attachments && origin.attachments.length) autoTitle = String(origin.attachments[0].name || '').slice(0, 40);
-    state.assign = { msgId: msgId, title: autoTitle, content: String(origin.body || ''), targetIds: [], dueDate: '', category: 'common', categoryAuto: true, clientMsgId: newClientMsgId() };
+    var rid = state.activeRoomId || state.group.roomId || GROUP_ID;
+    var ch = state.group.channel || {};
+    var roomType = ch.type || 'all';
+    // 전체 채팅방이 아니면 그 방 멤버(나 제외)를 미리 선택 — 1:1방은 상대 1명이 바로 선택된다.
+    var preset = [];
+    if (rid !== GROUP_ID && roomType !== 'all') {
+      var meId = state.me ? String(state.me.id) : '';
+      var memberIds = (ch.members || []).map(function (m) { return String(m.id); }).filter(function (id) { return id !== meId; });
+      if (memberIds.length) preset = memberIds;
+    }
+    state.assign = { msgId: msgId, roomId: rid, roomName: ch.title || '', title: autoTitle, content: String(origin.body || ''), targetIds: preset, dueDate: '', category: 'common', categoryAuto: true, clientMsgId: newClientMsgId() };
+    recomputeAssignCategory();
     state.assignBusy = false;
     openSheet('assign');
   }
@@ -1578,7 +2288,8 @@
       return '<button type="button" class="cat-chip' + (a.category === k ? ' on' : '') + '" data-action="assign-set-category" data-category="' + k + '">' + esc(GROUP_LABELS[k]) + '</button>';
     }).join('');
     sheet.innerHTML = '<div class="sheet-grip"></div>' +
-      '<div class="sheet-title">단체창 메시지 → 업무로 배정 <button type="button" class="btn btn-ghost btn-sm" data-action="close-assign">닫기</button></div>' +
+      '<div class="sheet-title">채팅방 메시지 → 업무로 배정 <button type="button" class="btn btn-ghost btn-sm" data-action="close-assign">닫기</button></div>' +
+      (a.roomName ? '<div class="card-sub" style="margin:-4px 0 8px">「' + esc(a.roomName) + '」 채팅방</div>' : '') +
       '<div class="assign-origin card-sub">' + esc(preview || '(내용 없음)') + '</div>' +
       '<form id="assignForm" class="form">' +
       '<div><div class="field-label">업무 제목 <span class="hint">' + String(a.title || '').length + '/80</span></div><input class="input" id="assignTitle" maxlength="80" value="' + esc(a.title) + '" placeholder="업무 제목"></div>' +
@@ -1606,13 +2317,14 @@
     if (!a.targetIds.length) { toast('업무를 받을 교역자·직원을 선택하세요.'); return; }
     state.assignBusy = true;
     renderSheet();
-    api('task.assign', { messageId: a.msgId, title: title, content: content, targetIds: a.targetIds.slice(), dueDate: a.dueDate || '', category: a.category || 'common', clientMsgId: a.clientMsgId }, { timeoutMs: 90000 }).then(function (res) {
+    api('task.assign', { roomId: a.roomId || GROUP_ID, messageId: a.msgId, title: title, content: content, targetIds: a.targetIds.slice(), dueDate: a.dueDate || '', category: a.category || 'common', clientMsgId: a.clientMsgId }, { timeoutMs: 90000 }).then(function (res) {
       state.assignBusy = false;
       var msgId = a.msgId;
+      var rid = a.roomId || GROUP_ID;
       state.assign = null;
       closeSheet();
       if (res.dataVersion) state.dataVersion = String(res.dataVersion);
-      var origin = findGroupMessage(msgId);
+      var origin = (state.activeRoomId === rid) ? findGroupMessage(msgId) : null;
       if (origin && res.task) {
         var badge = {
           taskId: res.taskId, title: res.task.title, dueDate: res.task.dueDate || '', archived: false,
@@ -1625,13 +2337,17 @@
         writeGroupCache();
       }
       if (res.task) upsertTaskSummary(res.task, res.taskId);
-      // 단체창 시스템 메시지(📌 … 배정했습니다) 반영
+      // 채팅방 시스템 메시지(📌 … 배정했습니다) 반영
       if (res.groupSystemSeq) {
         var sysMsg = { id: 'sys-' + res.groupSystemSeq, seq: Number(res.groupSystemSeq), senderId: '', senderName: '', kind: 'system', body: '📌 ' + state.me.name + ' 님이 「' + title + '」 업무로 배정했습니다 · 대상: ' + a.targetIds.map(function (id) { var m = memberById(id); return m ? m.name : ''; }).filter(Boolean).join(', '), createdAt: new Date().toISOString(), attachments: [], assignments: [] };
         var g = state.group;
-        var exists = false; for (var i = 0; i < g.messages.length; i++) if (Number(g.messages[i].seq) === sysMsg.seq && g.messages[i].kind === 'system') { exists = true; break; }
-        if (!exists) { g.messages.push(sysMsg); g.lastSeq = Math.max(g.lastSeq, sysMsg.seq); g.messages.sort(function (x, y) { return Number(x.seq) - Number(y.seq); }); }
+        if (state.activeRoomId === rid) {
+          var exists = false; for (var i = 0; i < g.messages.length; i++) if (Number(g.messages[i].seq) === sysMsg.seq && g.messages[i].kind === 'system') { exists = true; break; }
+          if (!exists) { g.messages.push(sysMsg); g.lastSeq = Math.max(g.lastSeq, sysMsg.seq); g.messages.sort(function (x, y) { return Number(x.seq) - Number(y.seq); }); }
+        }
       }
+      touchRoomSummary(rid, { lastAt: new Date().toISOString(), lastMessage: { seq: Number(res.groupSystemSeq || 0), senderId: '', senderName: '', kind: 'system', preview: '📌 「' + title + '」 업무로 배정했습니다', createdAt: new Date().toISOString(), hasAttachments: false } });
+      writeRoomsCache();
       if (state.view === 'group' && !state.overlayMode) renderGroupAfterChange(true);
       else { renderChrome(); renderMain(); }
       toast('「' + title + '」 업무로 배정했어요.');
@@ -1804,10 +2520,10 @@
       bits.push('지시 ' + (d.task.createdByName || ''));
       var dcat = taskCategory(d.task);
       if (dcat !== 'common') bits.push(groupLabel(dcat));
-      if (d.task.originMessageId) bits.push('단체창에서 배정');
+      if (d.task.originMessageId) bits.push('채팅방에서 배정');
       sub = bits.join(' · ');
       if (d.task.archived) sub = '보관된 업무 · ' + sub;
-      if (d.task.originMessageId) sub += ' <button type="button" class="link-btn origin-link" data-action="open-origin-group" data-id="' + esc(d.task.originMessageId) + '">단체창 원본 보기</button>';
+      if (d.task.originMessageId) sub += ' <button type="button" class="link-btn origin-link" data-action="open-origin-group" data-id="' + esc(d.task.originMessageId) + '" data-room="' + esc(d.task.originRoomId || 'group') + '">채팅방 원본 보기</button>';
     }
     return '<div class="overlay-head">' +
       '<button type="button" class="icon-btn" data-action="close-overlay" aria-label="뒤로">←</button>' +
@@ -1989,6 +2705,8 @@
     var sheet = $('sheet');
     if (!state.sheetOpen) return;
     if (state.sheetKind === 'assign') { renderAssignSheet(sheet); return; }
+    if (state.sheetKind === 'room-create') { renderRoomCreateSheet(sheet); return; }
+    if (state.sheetKind === 'room-edit') { renderRoomEditSheet(sheet); return; }
     if (!state.taskDetail) return;
     var d = state.taskDetail;
     var html = '<div class="sheet-grip"></div>';
@@ -2209,7 +2927,7 @@
       '<div class="resume-list">' + items + (list.length > 4 ? '<span class="resume-item">+' + (list.length - 4) + '개</span>' : '') + '</div></div>';
   }
   function renderPendingUploadBanner() {
-    if (state.view === 'tasks' || state.view === 'group') renderMain();
+    if (state.view === 'tasks' || (state.view === 'group' && state.activeRoomId)) renderMain();
   }
 
   function setUploadProgress(index, totalCount, bytesDone, totalBytes, labelSuffix) {
@@ -2375,12 +3093,13 @@
     return null;
   }
 
-  /* 업로드 완료 파일을 열려 있는 화면(단체창·대화방·작성 결과)에 붙인다 */
+  /* 업로드 완료 파일을 열려 있는 화면(채팅방·대화방·작성 결과)에 붙인다 */
   function applyUploadedAttachment(job, att) {
     if (!job || !att) return;
     if (job.context === 'group') {
       var g = state.group;
-      if (g && g.messages) {
+      var jobRoom = String(job.taskId || GROUP_ID);
+      if (g && g.messages && String(g.roomId || GROUP_ID) === jobRoom) {
         for (var i = 0; i < g.messages.length; i++) {
           if (String(g.messages[i].id) === String(job.messageId)) {
             g.messages[i].attachments = (g.messages[i].attachments || []).concat([att]);
@@ -2388,7 +3107,7 @@
           }
         }
         writeGroupCache();
-        if (state.view === 'group' && state.overlayMode === null) renderGroupMessagesOnly(true);
+        if (state.view === 'group' && state.overlayMode === null && String(state.activeRoomId) === jobRoom) renderGroupMessagesOnly(true);
       }
     } else if (job.context === 'msg') {
       var d = state.taskDetail;
@@ -2502,7 +3221,7 @@
         ((j.files || [])).forEach(function (f) { covered[String(j.messageId) + '|' + String(f.name) + '|' + Number(f.size || 0)] = true; });
       });
       state.pendingUploads = list.filter(function (u) { return !covered[String(u.messageId) + '|' + String(u.name) + '|' + Number(u.size || 0)]; });
-      if (state.view === 'tasks' || state.view === 'group') renderMain();
+      if (state.view === 'tasks' || (state.view === 'group' && state.activeRoomId)) renderMain();
     }).catch(function () { /* 업무 시간 밖 등은 무시 */ });
   }
 
@@ -2563,7 +3282,7 @@
     }).then(function (res) {
       state.upload = null; renderUploadProgress();
       var att = res && res.attachment;
-      if (att) applyUploadedAttachment({ context: upload.target === GROUP_ID ? 'group' : 'msg', taskId: upload.taskId, messageId: upload.messageId }, att);
+      if (att) applyUploadedAttachment({ context: isRoomIdValue(upload.taskId) ? 'group' : 'msg', taskId: upload.taskId, messageId: upload.messageId }, att);
       toast('이어올리기를 마쳤어요: ' + upload.name, 3200);
     }).catch(function (e) {
       state.upload = null; renderUploadProgress();
@@ -2639,9 +3358,8 @@
   }
 
   function refreshOpenRoomFoot() {
-    if (state.overlayMode === 'task' && state.overlayOpenRoomFoot) { /* noop */ }
     if (state.overlayMode === 'task' && $('roomFoot') && state.taskDetail) renderRoomFoot();
-    if (state.view === 'group' && state.overlayMode === null && $('groupFoot')) renderGroupFoot();
+    if (state.view === 'group' && state.overlayMode === null && state.activeRoomId && $('groupFoot')) renderGroupFoot();
   }
 
   function runUploadJob(job) {
@@ -2920,12 +3638,18 @@
       '<div class="card"><div class="card-title">첨부파일 저장 폴더</div>' +
       '<div class="field-label">공유드라이브 「인천성산교회 행정 파일 공용」 안의 폴더 이름</div>' +
       '<div class="row"><input class="input" id="driveFolderName" value="' + esc(s.driveFolderName || '업무지시_자료') + '" maxlength="40"><button type="submit" class="btn btn-yellow btn-sm">저장</button></div>' +
-      '<p class="card-sub">파일은 <b>' + esc(s.driveFolderName || '업무지시_자료') + '/연도/월/날짜_업무ID_제목/</b> 구조로 저장되고, 단체창 첨부는 <b>' + esc(s.driveFolderName || '업무지시_자료') + '/단체창/월/</b> 에 모입니다. 교회 PC나 NAS에서 이 폴더를 Google Drive로 동기화하면 자동 백업됩니다.</p></div>' +
-      '<div class="card"><div class="card-title">근무 시간 · 단체창 알림</div>' +
+      '<p class="card-sub">파일은 <b>' + esc(s.driveFolderName || '업무지시_자료') + '/연도/월/날짜_업무ID_제목/</b> 구조로 저장되고, 전체 채팅방 첨부는 <b>' + esc(s.driveFolderName || '업무지시_자료') + '/단체창/월/</b>, 그 밖의 채팅방 첨부는 <b>' + esc(s.driveFolderName || '업무지시_자료') + '/채팅방/방/월/</b> 에 모입니다. 교회 PC나 NAS에서 이 폴더를 Google Drive로 동기화하면 자동 백업됩니다.</p></div>' +
+      '<div class="card"><div class="card-title">행정도우미 · 교회 캘린더</div>' +
+      '<div class="field-label">행정도우미 주소</div>' +
+      '<input class="input" id="adminHelperUrl" value="' + esc(s.adminHelperUrl || DEFAULT_ADMIN_HELPER) + '" maxlength="300" placeholder="https://…">' +
+      '<div class="field-label" style="margin-top:10px">교회 통합 캘린더 ID <span class="hint">일정 탭 캘린더 연동</span></div>' +
+      '<input class="input" id="calendarId" value="' + esc(s.calendarId || '') + '" maxlength="200" placeholder="…@group.calendar.google.com">' +
+      '<p class="card-sub">비워 두면 캘린더 연동을 끄고 업무 마감 일정만 표시해요. 주소를 바꾸면 「행정도우미」 버튼 링크가 바뀝니다.</p></div>' +
+      '<div class="card"><div class="card-title">근무 시간 · 채팅방 알림</div>' +
       '<label class="switch-row"><span class="switch-label" style="font-size:13px">관리직원(관리권사) 근무시간 유동</span><span class="switch"><input type="checkbox" id="facilityFlexHours"' + (s.facilityFlexHours !== 'N' ? ' checked' : '') + '><span class="slider"></span></span></label>' +
       '<p class="card-sub">켜면 관리직원은 업무 시간(화~토 09:30~17:30 · 주일 08:00~20:00) 밖에도 언제든 사용할 수 있어요. 기본 켜짐 — 개인별로는 직원 정보 수정에서 따로 정할 수 있습니다.</p>' +
-      '<label class="switch-row"><span class="switch-label" style="font-size:13px">단체창 새 메시지 알림</span><span class="switch"><input type="checkbox" id="groupNotify"' + (s.groupNotify !== 'N' ? ' checked' : '') + '><span class="slider"></span></span></label>' +
-      '<p class="card-sub">켜면 단체창에 새 메시지가 올 때마다 보낸 사람을 뺀 전원에게 알림을 보냅니다(방해금지·업무 시간 규칙은 그대로 적용).</p>' +
+      '<label class="switch-row"><span class="switch-label" style="font-size:13px">채팅방 새 메시지 알림</span><span class="switch"><input type="checkbox" id="groupNotify"' + (s.groupNotify !== 'N' ? ' checked' : '') + '><span class="slider"></span></span></label>' +
+      '<p class="card-sub">켜면 채팅방에 새 메시지가 올 때마다 그 방의 다른 멤버에게만 알림을 보냅니다(방해금지·업무 시간 규칙은 그대로 적용).</p>' +
       '<button type="submit" class="btn btn-yellow btn-block" style="margin-top:6px">설정 저장</button></div>' +
       '</form>' +
       '<div class="section"><div class="card"><div class="card-title">웹 푸시 (VAPID)</div>' +
@@ -2947,9 +3671,15 @@
     renderMain();
     if (view === 'notifs') markNotifsRead();
     if (view === 'group') {
-      if (!state.group.loaded) loadGroup();
-      else { scrollGroupToBottom(true); if (!document.hidden) scheduleGroupRead(); }
+      if (state.activeRoomId) {
+        if (!state.group.loaded) loadGroup();
+        else { scrollGroupToBottom(true); if (!document.hidden) scheduleGroupRead(); }
+      } else {
+        loadRooms({ silent: true });
+      }
     }
+    if (view === 'tasks' && state.loggedIn && !state.tasks.length) { state.dataVersion = ''; syncNow({ silent: true, badge: false }); }
+    if (view === 'calendar') loadCalendar();
     $('main').scrollTop = 0;
   }
 
@@ -3245,7 +3975,7 @@
       if (n.readAt || n.type === 'test' || n.type === 'muted') return;
       if (shownNotifIds[n.id]) return;
       if (state.view === 'notifs' && !document.hidden) return;
-      if (n.type === 'group' && state.view === 'group' && !state.overlayMode && !document.hidden) return;
+      if (n.type === 'group' && state.view === 'group' && state.activeRoomId && !state.overlayMode && !document.hidden && String(state.activeRoomId) === String(n.taskId || GROUP_ID)) return;
       if (state.overlayMode === 'task' && String(n.taskId) === String(state.openTaskId) && !document.hidden) return;
       shownNotifIds[n.id] = true;
       showLocalNotification(n);
@@ -3256,9 +3986,11 @@
   function showLocalNotification(n) {
     try {
       var isGroup = n.type === 'group';
+      var nRoomId = isGroup ? String(n.taskId || GROUP_ID) : '';
+      var notifUrl = location.pathname + (isGroup ? ('?view=group&roomId=' + encodeURIComponent(nRoomId)) : (n.taskId ? '?task=' + encodeURIComponent(n.taskId) : ''));
       var opts = {
         body: n.body || '', icon: './icons/icon-192.png', badge: './icons/badge-72.png', tag: n.id, renotify: true, vibrate: [180, 80, 180],
-        data: { url: location.pathname + (isGroup ? '?group=1' : (n.taskId ? '?task=' + encodeURIComponent(n.taskId) : '')), taskId: n.taskId || '', view: isGroup ? 'group' : '' }
+        data: { url: notifUrl, taskId: n.taskId || '', view: isGroup ? 'group' : '', roomId: nRoomId }
       };
       if (navigator.serviceWorker && navigator.serviceWorker.ready) {
         navigator.serviceWorker.ready.then(function (reg) { reg.showNotification(n.title || '인천성산교회 업무지시', opts); }).catch(function () { new Notification(n.title || '인천성산교회 업무지시', { body: n.body || '', tag: n.id }); });
@@ -3336,7 +4068,7 @@
       if (kind === 'msg') {
         if (state.overlayMode === 'task') renderRoomFoot();
       } else if (kind === 'group') {
-        if (state.view === 'group' && !state.overlayMode) renderGroupFoot();
+        if (state.view === 'group' && !state.overlayMode && state.activeRoomId) renderGroupFoot();
       } else {
         if (state.overlayMode === 'compose') renderCompose();
       }
@@ -3502,10 +4234,56 @@
         if (state.assign) { state.assign.category = t.getAttribute('data-category') || 'common'; state.assign.categoryAuto = false; syncAssignFromInputs(); renderSheet(); }
         break;
       case 'open-assigned-task': openAssignedTask(t.getAttribute('data-id')); break;
-      case 'open-origin-group': openGroupAtMessage(t.getAttribute('data-id')); break;
+      case 'open-origin-group': openGroupAtMessage(t.getAttribute('data-id'), t.getAttribute('data-room') || GROUP_ID); break;
+      case 'enter-room': enterRoom(t.getAttribute('data-room-id')); break;
+      case 'leave-room': leaveRoom(); break;
+      case 'open-room-create': openRoomCreate(); break;
+      case 'close-room-create': closeRoomCreate(); break;
+      case 'room-create-mode': {
+        if (!state.roomCreate) break;
+        if ($('roomName')) state.roomCreate.name = $('roomName').value;
+        state.roomCreate.mode = t.getAttribute('data-mode') === 'direct' ? 'direct' : 'group';
+        renderSheet();
+        break;
+      }
+      case 'room-toggle-member': {
+        var trc = state.sheetKind === 'room-edit' ? state.roomEdit : state.roomCreate;
+        if (!trc) break;
+        if (state.sheetKind === 'room-create' && $('roomName')) state.roomCreate.name = $('roomName').value;
+        if (state.sheetKind === 'room-edit' && $('roomEditName')) state.roomEdit.name = $('roomEditName').value;
+        var rmid = String(t.getAttribute('data-id') || '');
+        var rpos = trc.memberIds.indexOf(rmid);
+        if (rpos >= 0) trc.memberIds.splice(rpos, 1); else trc.memberIds.push(rmid);
+        renderSheet();
+        break;
+      }
+      case 'room-preset': {
+        if (!state.roomCreate) break;
+        if ($('roomName')) state.roomCreate.name = $('roomName').value;
+        var pkey = t.getAttribute('data-preset') || '';
+        var pids = presetMemberIds(pkey);
+        var pallOn = pids.length > 0 && pids.every(function (id) { return state.roomCreate.memberIds.indexOf(id) >= 0; });
+        if (pallOn) state.roomCreate.memberIds = state.roomCreate.memberIds.filter(function (id) { return pids.indexOf(id) < 0; });
+        else pids.forEach(function (id) { if (state.roomCreate.memberIds.indexOf(id) < 0) state.roomCreate.memberIds.push(id); });
+        if (!pallOn && !String(state.roomCreate.name || '').trim()) {
+          var plabel = pkey === 'associate' ? '부교역자' : (pkey === 'office' ? '사무직원' : (pkey === 'facility' ? '관리직원' : ''));
+          if (plabel) state.roomCreate.name = plabel;
+        }
+        renderSheet();
+        break;
+      }
+      case 'submit-room-create': submitRoomCreate(); break;
+      case 'room-create-direct': createDirectRoom(t.getAttribute('data-id')); break;
+      case 'open-room-edit': openRoomEdit(); break;
+      case 'submit-room-edit': submitRoomEdit(); break;
+      case 'room-archive-toggle': toggleRoomArchive(t.getAttribute('data-archived') === '1'); break;
+      case 'cal-prev': { var cc1 = state.calendar; var cy1 = cc1.year, cm1 = cc1.month - 1; if (cm1 < 1) { cm1 = 12; cy1--; } loadCalendar({ year: cy1, month: cm1 }); break; }
+      case 'cal-next': { var cc2 = state.calendar; var cy2 = cc2.year, cm2 = cc2.month + 1; if (cm2 > 12) { cm2 = 1; cy2++; } loadCalendar({ year: cy2, month: cm2 }); break; }
+      case 'cal-today': loadCalendar({ today: true }); break;
+      case 'cal-select-day': state.calendar.selected = t.getAttribute('data-date') || state.calendar.selected; if (state.view === 'calendar') renderMain(); break;
       case 'resend-outgoing': resendOutgoing(t.getAttribute('data-client-id') || '', t.getAttribute('data-ctx') || 'group', t.getAttribute('data-task-id') || ''); break;
-      case 'remove-group-file': { var gi = Number(t.getAttribute('data-idx')); state.group.pendingFiles.splice(gi, 1); if (state.view === 'group' && !state.overlayMode) renderGroupFoot(); break; }
-      case 'clear-group-files': state.group.pendingFiles = []; if (state.view === 'group' && !state.overlayMode) renderGroupFoot(); break;
+      case 'remove-group-file': { var gi = Number(t.getAttribute('data-idx')); state.group.pendingFiles.splice(gi, 1); if (state.view === 'group' && !state.overlayMode && state.activeRoomId) renderGroupFoot(); break; }
+      case 'clear-group-files': state.group.pendingFiles = []; if (state.view === 'group' && !state.overlayMode && state.activeRoomId) renderGroupFoot(); break;
       case 'resume-pick-file': state.fileTarget = 'resume'; var rfi = $('fileInput'); if (rfi) { rfi.value = ''; rfi.click(); } break;
       case 'set-filter': state.filter = t.getAttribute('data-filter'); renderMain(); break;
       case 'set-group-filter': state.groupFilter = t.getAttribute('data-group') || 'all'; renderMain(); break;
@@ -3531,7 +4309,7 @@
         var tid = t.getAttribute('data-task');
         var nkind = t.getAttribute('data-kind') || '';
         markNotifsRead();
-        if (nkind === 'group') { switchTab('group'); if (state.group.loaded) loadGroup(); }
+        if (nkind === 'group') { enterRoom(tid || GROUP_ID); }
         else if (tid) openTask(tid);
         break;
       }
@@ -3569,7 +4347,7 @@
       case 'test-push': testPush(); break;
       case 'install-app': doInstall(); break;
       case 'admin-open': openAdmin(t.getAttribute('data-admin')); break;
-      case 'admin-back': state.adminView = null; state.memberEditId = null; state.overlayMode = null; renderOverlay(); break;
+      case 'admin-back': state.adminView = null; state.memberEditId = null; state.overlayMode = null; renderOverlay(); renderChrome(); renderMain(); break;
       case 'refresh-now': refreshNow(); break;
       case 'copy-invite': {
         var m = memberById(t.getAttribute('data-member'));
@@ -3723,6 +4501,8 @@
     var payload = { driveFolderName: fname };
     if ($('facilityFlexHours')) payload.facilityFlexHours = $('facilityFlexHours').checked ? 'Y' : 'N';
     if ($('groupNotify')) payload.groupNotify = $('groupNotify').checked ? 'Y' : 'N';
+    if ($('adminHelperUrl')) payload.adminHelperUrl = $('adminHelperUrl').value;
+    if ($('calendarId')) payload.calendarId = $('calendarId').value;
     api('settings.update', payload).then(function (res) {
       state.settings = res.settings;
       toast('설정을 저장했어요.');
@@ -3790,6 +4570,8 @@
       if (!t || !t.id) return;
       if (t.id === 'msgInput') { state.msgDraft = t.value; autoGrow(t); }
       else if (t.id === 'groupInput') { state.group.draft = t.value; autoGrow(t); }
+      else if (t.id === 'roomName') { if (state.roomCreate) state.roomCreate.name = t.value; }
+      else if (t.id === 'roomEditName') { if (state.roomEdit) state.roomEdit.name = t.value; }
       else if (t.id === 'assignTitle' || t.id === 'assignContent' || t.id === 'assignDue') {
         if (state.assign) {
           if (t.id === 'assignTitle') state.assign.title = t.value;
@@ -3844,7 +4626,7 @@
       if (!document.hidden) {
         if (state.loggedIn) {
           if (state.overlayMode === 'task' && state.openTaskId) pollTaskDetail();
-          else if (state.view === 'group' && !state.overlayMode && state.group.loaded) pollGroup();
+          else if (state.view === 'group' && !state.overlayMode) { if (state.activeRoomId && state.group.loaded) pollGroup(); else if (!state.activeRoomId) pollRooms(); }
           else syncNow({ silent: true, badge: false });
         }
         if (state.swReg) checkSWUpdate(state.swReg);
@@ -3856,7 +4638,7 @@
       reschedulePoll();
       if (state.loggedIn && !document.hidden && Date.now() - (state.lastSyncAt || 0) > 2000) {
         if (state.overlayMode === 'task' && state.openTaskId) pollTaskDetail();
-        else if (state.view === 'group' && !state.overlayMode && state.group.loaded) pollGroup();
+        else if (state.view === 'group' && !state.overlayMode) { if (state.activeRoomId && state.group.loaded) pollGroup(); else if (!state.activeRoomId) pollRooms(); }
         else syncNow({ silent: true, badge: false });
       }
     });
@@ -3881,6 +4663,9 @@
       } else if (parsed.task) {
         try { history.replaceState(null, '', location.pathname); } catch (e) { /* ignore */ }
         if (state.loggedIn) openTask(parsed.task);
+      } else if (parsed.group || parsed.roomId) {
+        try { history.replaceState(null, '', location.pathname); } catch (e) { /* ignore */ }
+        if (state.loggedIn) enterRoom(parsed.roomId || GROUP_ID);
       }
     });
 
@@ -3905,8 +4690,7 @@
         if (ev.data && ev.data.type === 'openTask' && state.loggedIn) {
           if (ev.data.taskId) openTask(ev.data.taskId);
         } else if (ev.data && ev.data.type === 'openGroup' && state.loggedIn) {
-          switchTab('group');
-          if (state.group.loaded) loadGroup();
+          enterRoom(ev.data.roomId || GROUP_ID);
         }
       });
     }
@@ -3961,11 +4745,14 @@
       // 해시의 토큰은 검증 전에 주소창에서 지운다
       try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* ignore */ }
       state.pendingTaskFromUrl = parsed.task || '';
+      state.pendingGroupFromUrl = !!parsed.group;
+      state.pendingRoomFromUrl = parsed.roomId || '';
       acceptInviteToken(parsed.token);
       return;
     }
     if (parsed.task) state.pendingTaskFromUrl = parsed.task;
     if (parsed.group) state.pendingGroupFromUrl = true;
+    if (parsed.roomId) state.pendingRoomFromUrl = parsed.roomId;
     var saved = localStorage.getItem(LS_TOKEN);
     if (saved) {
       var cached = readCache(saved);
