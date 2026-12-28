@@ -5,7 +5,7 @@
   /* =====================================================================
    * 0. 상수·상태
    * ===================================================================== */
-  var APP_VERSION = '1.6.0';   // index.html 의 ?v=1.6.0 · sw.js CACHE_NAME v7 · gas-backend APP.VERSION 과 함께 올린다
+  var APP_VERSION = '1.7.0';   // index.html 의 ?v=1.7.0 · sw.js CACHE_NAME v8 · gas-backend APP.VERSION 과 함께 올린다
   var SW_RELOAD_KEY = 'wt_sw_reloaded_at';
   var DEFAULT_API_URL = 'https://script.google.com/macros/s/AKfycbyX6-iEgmtZHEd11DFt9N85uL4x3GZJ6kAoGBKR3BKiogp_vKVE998UaboAuPJOOhae/exec';
   var LS_TOKEN = 'wt_token_v1';
@@ -40,7 +40,7 @@
 
   function freshGroupState(roomId) {
     var rid = roomId || '';
-    return { roomId: rid, messages: [], lastSeq: 0, readSeq: 0, summary: null, channel: { id: rid || GROUP_ID, title: '채팅방', type: '', lastSeq: 0, readSeq: 0, memberCount: 0, members: [], canManage: false, archived: false }, loading: false, loaded: false, pollVersion: '', badges: {}, draft: '', pendingFiles: [], sending: false };
+    return { roomId: rid, messages: [], lastSeq: 0, readSeq: 0, summary: null, channel: { id: rid || GROUP_ID, title: '채팅방', type: '', lastSeq: 0, readSeq: 0, memberCount: 0, members: [], canManage: false, archived: false, activeNotice: null }, loading: false, loaded: false, pollVersion: '', badges: {}, draft: '', pendingFiles: [], sending: false, activeNotice: null, noticeExpanded: false };
   }
 
   var state = {
@@ -57,6 +57,7 @@
     uploadQueue: [], failedUploadJob: null, pendingUploads: [],
     group: freshGroupState(null), syncingGroup: false, syncingRooms: false,
     assign: null, assignBusy: false,
+    notices: {}, noticeUi: { editor: null, historyRoomId: '', busy: false },
     outbox: [],
     swReg: null, swHadController: false,
     adminView: null, sheetOpen: false, sheetKind: '',
@@ -344,6 +345,7 @@
     if (data.rooms !== undefined) {
       state.rooms = data.rooms || [];
       state.roomsLoaded = !!data.rooms;
+      syncNoticesFromRooms();
     }
   }
 
@@ -377,6 +379,103 @@
       return d && Array.isArray(d.rooms) ? d.rooms : null;
     } catch (e) { return null; }
   }
+  /* ---------- v1.7.0 NAS 바로가기 · 채팅방 공지 (로컬 캐시 우선 + 서버 무효화) ---------- */
+  function nasUrlSafe() {
+    var u = String((state.settings && state.settings.nasPortalUrl) || '').trim();
+    if (!u || u.length > 500) return '';
+    if (/[\u0000-\u001f\u007f\s]/.test(u)) return '';
+    if (!/^https?:\/\/[^\s]+$/i.test(u)) return '';
+    return u;
+  }
+  function nasSmbHintText() {
+    var h = String((state.settings && state.settings.nasSmbHint) || '').trim();
+    return h || '\\\\NAS주소\\backup\\업무지시_자료';
+  }
+  /* NAS ↗ 탭: 캐시된 설정으로 클릭 핸들러 안에서 동기적으로 창을 연다(await 없음 → 팝업 차단·지연 없음).
+   * 주소가 비어 있거나 http(s) 가 아니면 안내 시트를 바로 보여준다. */
+  function openNasPortal() {
+    var url = nasUrlSafe();
+    if (url) {
+      try { window.open(url, '_blank', 'noopener,noreferrer'); } catch (e) { /* ignore */ }
+      return;
+    }
+    openSheet('nas');
+  }
+  function renderNasSheet(sheet) {
+    var smb = nasSmbHintText();
+    sheet.innerHTML = '<div class="sheet-grip"></div>' +
+      '<div class="sheet-title">NAS 바로가기 <button type="button" class="btn btn-ghost btn-sm" data-action="close-sheet">닫기</button></div>' +
+      '<div class="nas-empty-box">' +
+        '<div class="nas-empty-icon" aria-hidden="true">🗂</div>' +
+        '<div class="nas-empty-title">아직 NAS 외부접속 주소가 설정되지 않았어요</div>' +
+        '<p class="card-sub">관리자가 <b>내 설정 → 관리자 → 자료 폴더 · 시스템 정보</b>에서 <b>NAS 외부접속 주소</b>(https://…)를 넣으면 이 버튼으로 바로 열려요.<br>주소는 서버 설정에만 저장되고 앱 코드에는 들어가지 않습니다.</p>' +
+        '<div class="nas-smb-box"><div class="field-label">PC 탐색기에서 열기 (같은 교회 네트워크)</div><div class="nas-smb-path" id="nasSmbPath">' + esc(smb) + '</div>' +
+        '<button type="button" class="btn btn-soft btn-sm" data-action="copy-nas-smb" data-text="' + esc(smb) + '">주소 복사</button></div>' +
+      '</div>';
+  }
+  function noticeCacheKey(token, roomId) { return 'wt_notice_v1_' + hashStr(token) + '_' + hashStr(roomId || GROUP_ID); }
+  function noticeState(roomId) {
+    var rid = String(roomId || GROUP_ID);
+    state.notices = state.notices || {};
+    if (!state.notices[rid]) state.notices[rid] = { active: null, hasActive: false, list: null, loadedAt: 0, loading: false, optimistic: false, hydrated: false };
+    return state.notices[rid];
+  }
+  function hydrateNoticeState(roomId) {
+    var st = noticeState(roomId);
+    if (!st.hydrated) {
+      st.hydrated = true;
+      var c = null;
+      try { var raw = localStorage.getItem(noticeCacheKey(state.token, roomId)); c = raw ? JSON.parse(raw) : null; } catch (e) { c = null; }
+      if (c) {
+        if (!st.hasActive && c.active !== undefined) { st.active = c.active || null; st.hasActive = true; }
+        if (st.list === null && Array.isArray(c.notices)) st.list = c.notices;
+      }
+    }
+    return st;
+  }
+  function writeNoticeCache(roomId) {
+    var rid = String(roomId || GROUP_ID);
+    var st = state.notices && state.notices[rid];
+    if (!st || state.notices[rid].optimistic) return;
+    try { localStorage.setItem(noticeCacheKey(state.token, rid), JSON.stringify({ active: st.hasActive ? st.active : null, notices: st.list || null, __cachedAt: Date.now() })); } catch (e) { /* ignore */ }
+  }
+  function currentActiveNotice(roomId) {
+    var rid = String(roomId || GROUP_ID);
+    hydrateNoticeState(rid);
+    var st = noticeState(rid);
+    if (st.hasActive) return st.active || null;
+    var r = roomById(rid);
+    if (r && r.activeNotice !== undefined) return r.activeNotice || null;
+    if (state.group && String(state.group.roomId || state.activeRoomId || '') === rid && state.group.activeNotice !== undefined) return state.group.activeNotice || null;
+    return null;
+  }
+  /* 방의 지금 공지를 모든 캐시(방·로컬·공지 캐시)에 반영한다. persist=false 면 화면만 바꿔고 저장은 호출부가 한다. */
+  function applyActiveNotice(roomId, notice, persist) {
+    var rid = String(roomId || GROUP_ID);
+    var st = noticeState(rid);
+    st.active = notice || null; st.hasActive = true; st.hydrated = true;
+    var r = roomById(rid);
+    if (r) r.activeNotice = notice || null;
+    var g = state.group;
+    if (g && String(g.roomId || state.activeRoomId || '') === rid) { g.activeNotice = notice || null; g.channel.activeNotice = notice || null; }
+    if (persist !== false) { writeNoticeCache(rid); if (r) writeRoomsCache(); }
+  }
+  function syncNoticesFromRooms() {
+    (state.rooms || []).forEach(function (r) {
+      if (!r || r.activeNotice === undefined) return;
+      var st = noticeState(r.id);
+      if (st.optimistic) return;
+      st.active = r.activeNotice || null; st.hasActive = true;
+    });
+  }
+  function replaceNoticeInList(roomId, notice) {
+    var st = noticeState(roomId);
+    if (!st.list) return;
+    var found = false;
+    st.list = st.list.map(function (n) { if (n.noticeId === notice.noticeId) { found = true; return notice; } return n; });
+    if (!found) st.list.unshift(notice);
+  }
+
   function outboxKey(token) { return LS_OUTBOX_PREFIX + hashStr(token); }
   function loadOutbox() {
     try { var raw = localStorage.getItem(outboxKey(state.token)); state.outbox = raw ? (JSON.parse(raw) || []) : []; } catch (e) { state.outbox = []; }
@@ -754,6 +853,15 @@
       if (data.readSeq !== undefined) g.readSeq = Math.max(g.readSeq || 0, Number(data.readSeq || 0));
       return;
     }
+    if (data.activeNotice !== undefined) {
+      var curN = currentActiveNotice(rid);
+      var nextN = data.activeNotice || null;
+      if (JSON.stringify(curN) !== JSON.stringify(nextN)) {
+        g.activeNotice = nextN;
+        applyActiveNotice(rid, nextN, true);
+        if (state.view === 'group' && state.activeRoomId === rid && !state.overlayMode) renderNoticeBarOnly();
+      }
+    }
     if (data.readSeq !== undefined) g.readSeq = Math.max(g.readSeq || 0, Number(data.readSeq || 0));
     if (data.lastSeq !== undefined) g.lastSeq = Math.max(g.lastSeq || 0, Number(data.lastSeq || 0));
     if (data.badgeUpdates) {
@@ -899,6 +1007,7 @@
     var me = state.me || { name: '', id: '' };
     $('topBar').innerHTML =
       '<div class="topbar-title">' + esc(pageTitle) + '<span class="topbar-ver" id="topbarVer" title="앱 버전">v' + esc(APP_VERSION) + '</span></div>' +
+      '<button type="button" class="topbar-icon topbar-nas" id="topBarNas" data-action="open-nas" aria-label="NAS 바로가기" title="NAS 바로가기">NAS ↗</button>' +
       '<button type="button" class="topbar-icon" data-action="refresh-now" aria-label="새로고침" title="새로고침">↻</button>' +
       '<button type="button" class="topbar-me" data-action="switch-tab" data-view="settings" aria-label="내 설정">' +
       avatarHtml(me.name, me.id) + '<span class="name">' + esc(me.name) + '</span></button>';
@@ -1165,8 +1274,10 @@
     var html = '<div class="cal-view">';
     html += '<div class="cal-top">' +
       '<div class="cal-top-title"><div class="cal-title">교회 주요일정</div><div class="cal-sub">' + year + '년 ' + month + '월</div></div>' +
+      '<div class="cal-top-links">' +
       '<a class="btn btn-soft btn-sm cal-helper-link" id="adminHelperLink" href="' + esc(helper) + '" target="_blank" rel="noopener noreferrer">행정도우미 ↗</a>' +
-      '</div>';
+      '<button type="button" class="btn btn-soft btn-sm cal-helper-link" id="calendarNasLink" data-action="open-nas" aria-label="NAS 바로가기">NAS ↗</button>' +
+      '</div></div>';
     html += '<div class="cal-nav">' +
       '<button type="button" class="icon-btn cal-nav-btn" data-action="cal-prev" aria-label="이전 달">‹</button>' +
       '<div class="cal-month-label">' + year + '년 ' + month + '월</div>' +
@@ -1299,7 +1410,7 @@
 
   /* ---------- 알림 ---------- */
   function notifIcon(type) {
-    return { task: '📌', comment: '💬', status: '✅', nudge: '⏰', group: '💬', test: '🔔' }[type] || '🔔';
+    return { task: '📌', comment: '💬', status: '✅', nudge: '⏰', group: '💬', notice: '📌', test: '🔔' }[type] || '🔔';
   }
   function renderNotifsTab() {
     var list = state.notifications || [];
@@ -1311,7 +1422,7 @@
         html += '<div class="filter-summary" style="padding:0 4px 8px"><span>읽지 않은 알림 ' + state.unreadNotif + '개</span><button type="button" class="link-btn" data-action="mark-all-read">모두 읽음</button></div>';
       }
       list.forEach(function (n) {
-        var isGroup = n.type === 'group';
+        var isGroup = n.type === 'group' || n.type === 'notice';
         html += '<button type="button" class="notif-item' + (!n.readAt ? ' unread' : '') + '" data-action="open-notif-task" data-task="' + esc(n.taskId || '') + '" data-kind="' + (isGroup ? 'group' : '') + '">' +
           '<span class="notif-icon">' + notifIcon(n.type) + '</span>' +
           '<span class="grow"><span class="notif-title">' + esc(n.title) + '</span><span class="notif-body" style="display:block">' + esc(n.body) + '</span>' +
@@ -1375,7 +1486,8 @@
     var html = '<div class="section">';
     html += '<div class="card helper-card"><div class="card-title">바로가기</div>' +
       '<a class="menu-item helper-link-row" id="settingsHelperLink" href="' + esc(adminHelperUrlSafe()) + '" target="_blank" rel="noopener noreferrer">🗓 교회 행정 도우미 <span class="chev">↗</span></a>' +
-      '<p class="card-sub">주보·예배·일정 등 교회 행정은 행정 도우미에서 바로 확인할 수 있어요.</p></div>';
+      '<button type="button" class="menu-item helper-link-row" id="settingsNasLink" data-action="open-nas">🗂 NAS 바로가기 <span class="chev">↗</span></button>' +
+      '<p class="card-sub">주보·예배·일정 등 교회 행정은 행정 도우미에서, 첨부파일 보관함은 NAS에서 바로 확인할 수 있어요.</p></div>';
     html += '<div class="card"><div class="card-title">내 정보</div>' +
       '<div class="row">' + avatarHtml(me.name, me.id, 'lg') + '<div class="grow"><div class="member-name">' + esc(me.name) + '</div><div class="member-role" style="margin-left:0">' + esc(groupLabel(memberGroup(me))) + ' · ' + esc(me.role || '직분 없음') + (me.isAdmin ? ' · 관리자' : '') + (me.flexHours ? ' <span class="pill flex" title="업무 시간과 상관없이 언제든 사용">유동 근무시간</span>' : '') + '</div></div></div>' +
       '<form id="meForm" class="row" style="margin-top:12px; align-items:stretch">' +
@@ -1491,6 +1603,7 @@
       state.roomsLoading = false;
       state.roomsLoaded = true;
       state.rooms = sortRoomsForView((data && data.rooms) || []);
+      syncNoticesFromRooms();
       var wasBlockedRooms = isWorkHoursBlocked();
       if (data && data.outsideWorkHours !== undefined) {
         state.outsideWorkHours = !!data.outsideWorkHours;
@@ -1533,6 +1646,7 @@
       var next = sortRoomsForView(data.rooms || []);
       var wasBlockedPoll = isWorkHoursBlocked();
       state.rooms = next;
+      syncNoticesFromRooms();
       if (data.outsideWorkHours !== undefined) {
         state.outsideWorkHours = !!data.outsideWorkHours;
         state.workHoursLabel = data.workHoursLabel || state.workHoursLabel;
@@ -1607,9 +1721,11 @@
     state.view = 'group';
     state.activeRoomId = roomId;
     state.group = freshGroupState(roomId);
+    hydrateNoticeState(roomId);
+    state.group.activeNotice = currentActiveNotice(roomId);
     var r = roomById(roomId);
     if (r) {
-      state.group.channel = { id: roomId, title: r.name || '채팅방', type: r.type || '', lastSeq: Number(r.lastSeq || 0), readSeq: Number(r.readSeq || 0), memberCount: Number(r.memberCount || 0), members: r.members || [], canManage: !!r.canManage, archived: !!r.archived };
+      state.group.channel = { id: roomId, title: r.name || '채팅방', type: r.type || '', lastSeq: Number(r.lastSeq || 0), readSeq: Number(r.readSeq || 0), memberCount: Number(r.memberCount || 0), members: r.members || [], canManage: !!r.canManage, archived: !!r.archived, activeNotice: r.activeNotice || null };
       state.group.lastSeq = Number(r.lastSeq || 0);
     }
     renderChrome(); renderMain();
@@ -1833,6 +1949,7 @@
         g.badges = cached.badges || {};
         g.loaded = true;
         g.cachedView = true;
+        if (g.channel && g.channel.activeNotice !== undefined) g.activeNotice = g.channel.activeNotice || null;
         if (state.view === 'group' && state.activeRoomId === roomId) { renderChrome(); renderMain(); }
       }
     }
@@ -1871,10 +1988,13 @@
     var g = state.group;
     var rid = g.roomId || state.activeRoomId || GROUP_ID;
     var ch = (data && data.channel) || {};
+    var noticeIn = (ch.activeNotice !== undefined) ? (ch.activeNotice || null) : (data.activeNotice !== undefined ? (data.activeNotice || null) : undefined);
+    if (noticeIn !== undefined) { g.activeNotice = noticeIn; applyActiveNotice(rid, noticeIn, true); }
     g.channel = {
       id: ch.id || rid, title: ch.title || '채팅방', type: ch.type || '',
       lastSeq: Number(ch.lastSeq || 0), readSeq: Number(ch.readSeq || 0), memberCount: Number(ch.memberCount || 0),
-      members: ch.members || [], canManage: !!ch.canManage, archived: !!ch.archived
+      members: ch.members || [], canManage: !!ch.canManage, archived: !!ch.archived,
+      activeNotice: noticeIn !== undefined ? noticeIn : (g.activeNotice || null)
     };
     g.lastSeq = Number(ch.lastSeq || 0);
     if (around) g.readSeq = Math.max(Number(g.readSeq || 0), Number(ch.readSeq || 0));
@@ -1894,6 +2014,7 @@
       name: g.channel.title, type: g.channel.type, members: g.channel.members, memberIds: (g.channel.members || []).map(function (m) { return String(m.id); }),
       memberCount: g.channel.memberCount, lastSeq: g.channel.lastSeq, readSeq: g.channel.readSeq,
       canManage: g.channel.canManage, archived: g.channel.archived,
+      activeNotice: g.channel.activeNotice !== undefined ? g.channel.activeNotice : (roomById(rid) ? roomById(rid).activeNotice || null : null),
       lastAt: lastMsg ? (lastMsg.createdAt || '') : (roomById(rid) ? roomById(rid).lastAt || '' : ''),
       lastMessage: lastMsg ? { seq: Number(lastMsg.seq), senderId: lastMsg.senderId, senderName: lastMsg.senderName || '', kind: lastMsg.kind, preview: String(lastMsg.body || '').replace(/\s+/g, ' ').trim().slice(0, 90), createdAt: lastMsg.createdAt, hasAttachments: !!(lastMsg.attachments && lastMsg.attachments.length) } : (roomById(rid) ? roomById(rid).lastMessage || null : null)
     };
@@ -2044,16 +2165,307 @@
     renderUploadProgress();
   }
 
+  /* ---------- v1.7.0 채팅방 공지 UI (고정 공지 바 · 이전 공지 · 관리자 편집) ---------- */
+  function noticeActiveRoomId() {
+    return String((state.group && state.group.roomId) || state.activeRoomId || (state.noticeUi && state.noticeUi.historyRoomId) || GROUP_ID);
+  }
+  function renderNoticeBarHtml(roomId) {
+    var rid = String(roomId || state.group.roomId || state.activeRoomId || GROUP_ID);
+    hydrateNoticeState(rid);
+    var n = currentActiveNotice(rid);
+    var g = state.group;
+    var expanded = !!(g && g.noticeExpanded);
+    var isAdmin = !!(state.me && state.me.isAdmin);
+    var html = '<div id="noticeBar" class="notice-bar' + (n ? '' : ' hidden') + '" data-notice-id="' + esc(n ? n.noticeId : '') + '" data-expanded="' + (expanded ? '1' : '0') + '" role="region" aria-label="채팅방 공지">';
+    if (n) {
+      var preview = String(n.body || '').replace(/\s+/g, ' ').trim();
+      if (preview.length > 80) preview = preview.slice(0, 80) + '…';
+      html += '<button type="button" class="notice-head" data-action="toggle-notice" aria-expanded="' + (expanded ? 'true' : 'false') + '">' +
+        '<span class="notice-tag">📌 공지</span>' +
+        '<span class="notice-title">' + esc(n.title) + '</span>' +
+        '<span class="notice-chev" aria-hidden="true">' + (expanded ? '⌃' : '⌄') + '</span></button>';
+      if (expanded) {
+        html += '<div class="notice-body" id="noticeBody">' + esc(n.body) + '</div>' +
+          '<div class="notice-meta">' + esc(n.authorName || '') + ' · ' + esc(fmtTime(n.updatedAt || n.createdAt)) + (Number(n.version || 1) > 1 ? ' · 수정 v' + Number(n.version) : '') + '</div>';
+        if (isAdmin) {
+          html += '<div class="notice-admin" id="noticeAdminActions">' +
+            '<button type="button" class="btn btn-soft btn-sm" data-action="open-notice-editor" data-id="' + esc(n.noticeId) + '">수정</button>' +
+            '<button type="button" class="btn btn-soft btn-sm" data-action="unpin-notice" data-id="' + esc(n.noticeId) + '">고정 해제</button>' +
+            '<button type="button" class="btn btn-danger btn-sm" data-action="delete-notice" data-id="' + esc(n.noticeId) + '">삭제</button></div>';
+        }
+      } else {
+        html += '<div class="notice-preview">' + esc(preview) + '</div>';
+      }
+    }
+    html += '</div>';
+    return html;
+  }
+  function renderNoticeBarOnly() {
+    var wrap = $('noticeBarWrap');
+    if (!wrap) return;
+    wrap.innerHTML = renderNoticeBarHtml(state.group.roomId || state.activeRoomId || GROUP_ID);
+  }
+  function toggleNoticeExpanded() {
+    if (!state.group) return;
+    state.group.noticeExpanded = !state.group.noticeExpanded;
+    renderNoticeBarOnly();
+  }
+  function noticeByIdInState(roomId, noticeId) {
+    var st = hydrateNoticeState(roomId);
+    var found = null;
+    (st.list || []).forEach(function (n) { if (String(n.noticeId) === String(noticeId)) found = n; });
+    if (!found && st.active && String(st.active.noticeId) === String(noticeId)) found = st.active;
+    return found;
+  }
+  function openNoticeHistory() {
+    var rid = noticeActiveRoomId();
+    state.noticeUi.historyRoomId = rid;
+    hydrateNoticeState(rid);
+    openSheet('notice-history');
+    loadNoticeList(rid, { silent: true });
+  }
+  function loadNoticeList(roomId, opts) {
+    opts = opts || {};
+    var rid = String(roomId || noticeActiveRoomId());
+    var st = hydrateNoticeState(rid);
+    if (st.loading) return Promise.resolve();
+    st.loading = true;
+    return api('notice.list', { roomId: rid }).then(function (data) {
+      st.loading = false;
+      if (!data) return;
+      st.list = data.notices || [];
+      st.loadedAt = Date.now();
+      if (data.active !== undefined) {
+        st.active = data.active || null; st.hasActive = true;
+        var r = roomById(rid); if (r) r.activeNotice = st.active;
+        if (state.group && String(state.group.roomId || state.activeRoomId || '') === rid) { state.group.activeNotice = st.active; state.group.channel.activeNotice = st.active; }
+        writeRoomsCache();
+      }
+      writeNoticeCache(rid);
+      if (String(state.activeRoomId || '') === rid) renderNoticeBarOnly();
+      if (state.sheetOpen && state.sheetKind === 'notice-history' && String(state.noticeUi.historyRoomId) === rid) renderSheet();
+    }).catch(function (e) {
+      st.loading = false;
+      if (opts.silent) return;
+      if (e && (e.code === 'OUTSIDE_WORK_HOURS' || e.code === 'AUTH')) return;
+      toast('공지를 불러오지 못했습니다: ' + (e && e.message ? e.message : e));
+    });
+  }
+  function renderNoticeHistorySheet(sheet) {
+    var rid = String(state.noticeUi.historyRoomId || state.activeRoomId || GROUP_ID);
+    var st = hydrateNoticeState(rid);
+    var isAdmin = !!(state.me && state.me.isAdmin);
+    var list = st.list;
+    var html = '<div class="sheet-grip"></div>' +
+      '<div class="sheet-title">이전 공지 <span class="notice-sheet-actions">' +
+      (isAdmin ? '<button type="button" class="btn btn-yellow btn-sm" data-action="open-notice-editor">＋ 공지 등록</button>' : '') +
+      '<button type="button" class="btn btn-ghost btn-sm" data-action="close-sheet">닫기</button></span></div>';
+    if (!list) {
+      html += '<div class="loading-block"><div class="spinner"></div>공지를 불러오는 중…</div>';
+    } else if (!list.length) {
+      html += '<div class="empty"><span class="big">📌</span>아직 등록된 공지가 없어요.</div>';
+    } else {
+      html += '<div class="notice-hist-list" id="noticeHistoryList">';
+      list.forEach(function (n) {
+        var active = n.status === 'active' && st.active && String(st.active.noticeId) === String(n.noticeId);
+        html += '<div class="notice-hist-item' + (active ? ' active' : '') + '" data-notice-id="' + esc(n.noticeId) + '" data-status="' + esc(n.status) + '">' +
+          '<div class="notice-hist-top"><span class="notice-tag">' + (active ? '📌 고정 중' : '📄 지난 공지') + '</span><span class="notice-hist-time">' + esc(fmtTime(n.updatedAt || n.createdAt)) + '</span></div>' +
+          '<div class="notice-hist-title">' + esc(n.title) + '</div>' +
+          '<div class="notice-hist-body">' + esc(n.body) + '</div>' +
+          '<div class="notice-hist-meta">' + esc(n.authorName || '') + (Number(n.version || 1) > 1 ? ' · 수정 v' + Number(n.version) : '') + '</div>' +
+          (isAdmin ? '<div class="notice-hist-actions">' +
+            (active ? '<button type="button" class="btn btn-soft btn-sm" data-action="open-notice-editor" data-id="' + esc(n.noticeId) + '">수정</button>' +
+              '<button type="button" class="btn btn-soft btn-sm" data-action="unpin-notice" data-id="' + esc(n.noticeId) + '">고정 해제</button>' : '') +
+            '<button type="button" class="btn btn-danger btn-sm" data-action="delete-notice" data-id="' + esc(n.noticeId) + '">삭제</button></div>' : '') +
+          '</div>';
+      });
+      html += '</div>';
+    }
+    sheet.innerHTML = html;
+  }
+  function openNoticeEditor(noticeId) {
+    if (!state.me || !state.me.isAdmin) { toast('공지는 관리자만 등록·수정할 수 있어요.'); return; }
+    var rid = noticeActiveRoomId();
+    hydrateNoticeState(rid);
+    var ed = { mode: 'create', roomId: rid, noticeId: '', title: '', body: '', version: 0, notifyPush: true };
+    if (noticeId) {
+      var found = noticeByIdInState(rid, noticeId);
+      if (!found) { toast('공지를 찾을 수 없습니다.'); return; }
+      ed = { mode: 'edit', roomId: rid, noticeId: found.noticeId, title: found.title, body: found.body, version: Number(found.version || 1), notifyPush: false };
+    }
+    state.noticeUi.editor = ed;
+    state.noticeUi.historyRoomId = rid;
+    openSheet('notice-editor');
+  }
+  function renderNoticeEditorSheet(sheet) {
+    var ed = state.noticeUi.editor;
+    if (!ed) { closeSheet(); return; }
+    var isCreate = ed.mode === 'create';
+    sheet.innerHTML = '<div class="sheet-grip"></div>' +
+      '<div class="sheet-title">' + (isCreate ? '공지 등록' : '공지 수정') + ' <button type="button" class="btn btn-ghost btn-sm" data-action="close-sheet">닫기</button></div>' +
+      '<form id="noticeForm" class="form notice-form" autocomplete="off">' +
+      '<div><div class="field-label">제목 <span class="hint">최대 100자</span></div>' +
+      '<input class="input" id="noticeTitle" maxlength="100" value="' + esc(ed.title || '') + '" placeholder="공지 제목" aria-label="공지 제목"></div>' +
+      '<div><div class="field-label">내용 <span class="hint">최대 3000자</span></div>' +
+      '<textarea class="textarea" id="noticeEditBody" rows="7" maxlength="3000" placeholder="공지 내용을 입력하세요" aria-label="공지 내용">' + esc(ed.body || '') + '</textarea></div>' +
+      (isCreate ? '<label class="switch-row"><span class="switch-label" style="font-size:13px">새 공지 알림 보내기</span><span class="switch"><input type="checkbox" id="noticeNotifyPush"' + (ed.notifyPush ? ' checked' : '') + '><span class="slider"></span></span></label>' : '') +
+      '<p class="card-sub">공지는 <b>관리자만</b> 등록·수정·고정 해제·삭제할 수 있어요. 새 공지를 고정하면 이전 공지는 「이전 공지」에 보관됩니다.</p>' +
+      '<div class="notice-form-actions"><button type="submit" class="btn btn-yellow btn-block" id="noticeSaveBtn">' + (isCreate ? '공지 등록·고정' : '수정 저장') + '</button></div>' +
+      '</form>';
+  }
+  /* 공지 저장 — 낙관적 UI: 바·목록을 먼저 바꿔고( < 100ms) 서버 실패·충돌 시 되돌린 뒤 토스트를 보여준다. */
+  function submitNoticeEditor() {
+    var ed = state.noticeUi.editor;
+    if (!ed || state.noticeUi.busy) return;
+    var title = ($('noticeTitle') ? $('noticeTitle').value : ed.title || '').trim().slice(0, 100);
+    var body = ($('noticeEditBody') ? $('noticeEditBody').value : ed.body || '').trim().slice(0, 3000);
+    if (!title) { toast('공지 제목을 입력하세요.'); return; }
+    if (!body) { toast('공지 내용을 입력하세요.'); return; }
+    ed.title = title; ed.body = body;
+    ed.notifyPush = $('noticeNotifyPush') ? !!$('noticeNotifyPush').checked : false;
+    var rid = String(ed.roomId || noticeActiveRoomId());
+    var st = hydrateNoticeState(rid);
+    var prevActive = st.active;
+    var prevList = st.list ? st.list.slice() : null;
+    var nowIso = new Date().toISOString();
+    var me = state.me || {};
+    state.noticeUi.busy = true; st.optimistic = true;
+    state.noticeUi.editor = null;
+    closeSheet();
+    if (ed.mode === 'create') {
+      var tempId = 'tmp-notice-' + Date.now();
+      var temp = { noticeId: tempId, roomId: rid, title: title, body: body, authorId: me.id, authorName: me.name || '', version: 1, status: 'active', createdAt: nowIso, updatedAt: nowIso, updatedBy: me.id, notifyPush: ed.notifyPush, _pending: true };
+      var archivedList = (prevList || (prevActive ? [prevActive] : [])).map(function (n) { return n.noticeId === (prevActive && prevActive.noticeId) ? Object.assign({}, n, { status: 'archived' }) : n; });
+      st.list = [temp].concat(archivedList.filter(function (n) { return n.noticeId !== tempId; }));
+      applyActiveNotice(rid, temp, false);
+      renderNoticeBarOnly();
+      writeNoticeCache(rid);
+      api('notice.create', { roomId: rid, title: title, body: body, notifyPush: ed.notifyPush }).then(function (res) {
+        state.noticeUi.busy = false; st.optimistic = false;
+        var real = (res && res.notice) || temp;
+        real._pending = false;
+        st.list = (st.list || []).map(function (n) { return n.noticeId === tempId ? real : n; });
+        if (st.active && st.active.noticeId === tempId) { st.active = real; st.hasActive = true; }
+        applyActiveNotice(rid, st.active, true);
+        if (res && res.dataVersion) state.dataVersion = String(res.dataVersion);
+        renderNoticeBarOnly();
+        if (state.sheetOpen && state.sheetKind === 'notice-history') renderSheet();
+        toast('공지를 등록·고정했어요.');
+      }).catch(function (e) {
+        state.noticeUi.busy = false; st.optimistic = false;
+        st.list = prevList; st.active = prevActive || null; st.hasActive = true;
+        applyActiveNotice(rid, st.active, true);
+        renderNoticeBarOnly();
+        if (state.sheetOpen && state.sheetKind === 'notice-history') renderSheet();
+        toast('공지 등록에 실패했어요: ' + (e && e.message ? e.message : e));
+      });
+      return;
+    }
+    // 수정
+    var target = noticeByIdInState(rid, ed.noticeId);
+    if (!target) { state.noticeUi.busy = false; st.optimistic = false; toast('공지를 찾을 수 없습니다.'); return; }
+    var prevNotice = Object.assign({}, target);
+    var optimistic = Object.assign({}, target, { title: title, body: body, version: Number(target.version || 1) + 1, updatedAt: nowIso, updatedBy: me.id, _pending: true });
+    replaceNoticeInList(rid, optimistic);
+    if (st.active && st.active.noticeId === ed.noticeId) applyActiveNotice(rid, optimistic, false);
+    renderNoticeBarOnly();
+    if (state.sheetOpen && state.sheetKind === 'notice-history') renderSheet();
+    writeNoticeCache(rid);
+    api('notice.update', { noticeId: ed.noticeId, title: title, body: body, version: ed.version }).then(function (res) {
+      state.noticeUi.busy = false; st.optimistic = false;
+      var real = (res && res.notice) || optimistic;
+      replaceNoticeInList(rid, real);
+      if (st.active && st.active.noticeId === real.noticeId) applyActiveNotice(rid, real, true);
+      writeNoticeCache(rid);
+      renderNoticeBarOnly();
+      if (state.sheetOpen && state.sheetKind === 'notice-history') renderSheet();
+      toast('공지를 수정했어요.');
+    }).catch(function (e) {
+      state.noticeUi.busy = false; st.optimistic = false;
+      replaceNoticeInList(rid, prevNotice);
+      if (st.active && st.active.noticeId === prevNotice.noticeId) applyActiveNotice(rid, prevNotice, true); else writeNoticeCache(rid);
+      renderNoticeBarOnly();
+      if (state.sheetOpen && state.sheetKind === 'notice-history') renderSheet();
+      if (e && e.code === 'CONFLICT') { toast(e.message); loadNoticeList(rid, { silent: true }); }
+      else toast('공지 수정에 실패했어요: ' + (e && e.message ? e.message : e));
+    });
+  }
+  function unpinNotice(noticeId) {
+    if (!state.me || !state.me.isAdmin) return;
+    var rid = noticeActiveRoomId();
+    var st = hydrateNoticeState(rid);
+    var target = noticeByIdInState(rid, noticeId);
+    if (!target) return;
+    var prevActive = st.active, prevList = st.list ? st.list.slice() : null;
+    st.optimistic = true;
+    var archived = Object.assign({}, target, { status: 'archived' });
+    replaceNoticeInList(rid, archived);
+    if (st.active && String(st.active.noticeId) === String(noticeId)) {
+      applyActiveNotice(rid, null, false);
+      if (state.group) state.group.noticeExpanded = false;
+    }
+    renderNoticeBarOnly();
+    if (state.sheetOpen && state.sheetKind === 'notice-history') renderSheet();
+    writeNoticeCache(rid);
+    api('notice.unpin', { noticeId: noticeId }).then(function (res) {
+      st.optimistic = false;
+      if (res && res.notice) replaceNoticeInList(rid, res.notice);
+      writeNoticeCache(rid);
+      renderNoticeBarOnly();
+      if (state.sheetOpen && state.sheetKind === 'notice-history') renderSheet();
+      toast('공지 고정을 해제했어요.');
+    }).catch(function (e) {
+      st.optimistic = false; st.active = prevActive || null; st.hasActive = true; st.list = prevList;
+      applyActiveNotice(rid, st.active, true);
+      renderNoticeBarOnly();
+      if (state.sheetOpen && state.sheetKind === 'notice-history') renderSheet();
+      toast('공지 고정 해제에 실패했어요: ' + (e && e.message ? e.message : e));
+    });
+  }
+  function deleteNotice(noticeId) {
+    if (!state.me || !state.me.isAdmin) return;
+    var rid = noticeActiveRoomId();
+    var st = hydrateNoticeState(rid);
+    var target = noticeByIdInState(rid, noticeId);
+    if (!target) return;
+    var prevActive = st.active, prevList = st.list ? st.list.slice() : null;
+    st.optimistic = true;
+    st.list = (st.list || []).filter(function (n) { return String(n.noticeId) !== String(noticeId); });
+    if (st.active && String(st.active.noticeId) === String(noticeId)) {
+      applyActiveNotice(rid, null, false);
+      if (state.group) state.group.noticeExpanded = false;
+    }
+    renderNoticeBarOnly();
+    if (state.sheetOpen && state.sheetKind === 'notice-history') renderSheet();
+    writeNoticeCache(rid);
+    api('notice.delete', { noticeId: noticeId }).then(function () {
+      st.optimistic = false;
+      writeNoticeCache(rid);
+      renderNoticeBarOnly();
+      if (state.sheetOpen && state.sheetKind === 'notice-history') renderSheet();
+      toast('공지를 삭제했어요.');
+    }).catch(function (e) {
+      st.optimistic = false; st.active = prevActive || null; st.hasActive = true; st.list = prevList;
+      applyActiveNotice(rid, st.active, true);
+      renderNoticeBarOnly();
+      if (state.sheetOpen && state.sheetKind === 'notice-history') renderSheet();
+      toast('공지 삭제에 실패했어요: ' + (e && e.message ? e.message : e));
+    });
+  }
+
   /* 방 안 상단 바 — 목록으로(‹) · 방 이름 + 인원 · 설정(멤버 ⋯, 만들었거나 관리 권한 있을 때) */
   function renderGroupRoomBar() {
     var g = state.group;
     var ch = (g && g.channel) || {};
     var canEdit = !!ch.canManage && ch.type !== 'all';
+    var isAdmin = !!(state.me && state.me.isAdmin);
     var typeTxt = ch.type === 'direct' ? '1:1' : (ch.type === 'group' ? '단체' : '전체');
     return '<div class="room-bar" id="roomBar">' +
       '<button type="button" class="icon-btn room-back" data-action="leave-room" aria-label="채팅방 목록">‹</button>' +
       '<div class="room-bar-title"><div class="room-bar-name" id="roomBarName">' + esc(ch.title || '채팅방') + '</div>' +
       '<div class="room-bar-sub" id="roomBarSub">' + Number(ch.memberCount || 0) + '명 · ' + esc(typeTxt) + (ch.archived ? ' · 보관됨' : '') + '</div></div>' +
+      (isAdmin ? '<button type="button" class="btn btn-yellow btn-sm room-notice-add" id="roomNoticeAdd" data-action="open-notice-editor" aria-label="공지 등록">＋ 공지</button>' : '') +
+      '<button type="button" class="icon-btn room-notice-hist" id="roomNoticeHistory" data-action="open-notice-history" aria-label="이전 공지" title="이전 공지">📋</button>' +
       (canEdit ? '<button type="button" class="btn btn-soft btn-sm room-edit-btn" data-action="open-room-edit" aria-label="채팅방 설정">멤버 ⋯</button>' : '') +
       '</div>';
   }
@@ -2061,6 +2473,7 @@
   function renderGroupView() {
     return '<div class="group-view">' +
       renderGroupRoomBar() +
+      '<div id="noticeBarWrap" class="notice-bar-wrap">' + renderNoticeBarHtml() + '</div>' +
       renderResumeBannerHtml() +
       '<div id="groupScroll" class="group-scroll" style="background:linear-gradient(180deg,var(--chat-bg) 0%,var(--chat-bg-2) 100%)">' + renderGroupMessagesHtml() + '</div>' +
       '<div id="groupFoot" class="group-foot"></div>' +
@@ -2112,8 +2525,10 @@
     var rid = String(roomId || GROUP_ID);
     state.activeRoomId = rid;
     state.group = freshGroupState(rid);
+    hydrateNoticeState(rid);
+    state.group.activeNotice = currentActiveNotice(rid);
     var r = roomById(rid);
-    if (r) state.group.channel = { id: rid, title: r.name || '채팅방', type: r.type || '', lastSeq: Number(r.lastSeq || 0), readSeq: Number(r.readSeq || 0), memberCount: Number(r.memberCount || 0), members: r.members || [], canManage: !!r.canManage, archived: !!r.archived };
+    if (r) state.group.channel = { id: rid, title: r.name || '채팅방', type: r.type || '', lastSeq: Number(r.lastSeq || 0), readSeq: Number(r.readSeq || 0), memberCount: Number(r.memberCount || 0), members: r.members || [], canManage: !!r.canManage, archived: !!r.archived, activeNotice: r.activeNotice || null };
     renderChrome(); renderMain();
     loadGroup({ aroundMessageId: msgId });
   }
@@ -2704,6 +3119,9 @@
   function renderSheet() {
     var sheet = $('sheet');
     if (!state.sheetOpen) return;
+    if (state.sheetKind === 'nas') { renderNasSheet(sheet); return; }
+    if (state.sheetKind === 'notice-history') { renderNoticeHistorySheet(sheet); return; }
+    if (state.sheetKind === 'notice-editor') { renderNoticeEditorSheet(sheet); return; }
     if (state.sheetKind === 'assign') { renderAssignSheet(sheet); return; }
     if (state.sheetKind === 'room-create') { renderRoomCreateSheet(sheet); return; }
     if (state.sheetKind === 'room-edit') { renderRoomEditSheet(sheet); return; }
@@ -3645,6 +4063,12 @@
       '<div class="field-label" style="margin-top:10px">교회 통합 캘린더 ID <span class="hint">일정 탭 캘린더 연동</span></div>' +
       '<input class="input" id="calendarId" value="' + esc(s.calendarId || '') + '" maxlength="200" placeholder="…@group.calendar.google.com">' +
       '<p class="card-sub">비워 두면 캘린더 연동을 끄고 업무 마감 일정만 표시해요. 주소를 바꾸면 「행정도우미」 버튼 링크가 바뀝니다.</p></div>' +
+      '<div class="card"><div class="card-title">NAS 바로가기 · 주 1회 백업</div>' +
+      '<div class="field-label">NAS 외부접속 주소 <span class="hint">비우면 버튼이 안내를 보여줘요</span></div>' +
+      '<input class="input" id="nasPortalUrl" value="' + esc(s.nasPortalUrl || '') + '" maxlength="500" placeholder="https://nas.example.com/" inputmode="url" spellcheck="false">' +
+      '<div class="field-label" style="margin-top:10px">PC 탐색기 주소 안내 <span class="hint">선택</span></div>' +
+      '<input class="input" id="nasSmbHint" value="' + esc(s.nasSmbHint || '') + '" maxlength="200" placeholder="\\\\NAS이름\\backup\\업무지시_자료" spellcheck="false">' +
+      '<p class="card-sub">주소는 <b>http:// 또는 https://</b> 로 시작해야 하며 서버 설정에만 저장됩니다. 앱 코드에는 주소·IP·계정을 넣지 않아요. 주 1회 NAS 백업은 저장소의 <b>ops/nas-weekly-backup/</b> 스크립트로 실행합니다.</p></div>' +
       '<div class="card"><div class="card-title">근무 시간 · 채팅방 알림</div>' +
       '<label class="switch-row"><span class="switch-label" style="font-size:13px">관리직원(관리권사) 근무시간 유동</span><span class="switch"><input type="checkbox" id="facilityFlexHours"' + (s.facilityFlexHours !== 'N' ? ' checked' : '') + '><span class="slider"></span></span></label>' +
       '<p class="card-sub">켜면 관리직원은 업무 시간(화~토 09:30~17:30 · 주일 08:00~20:00) 밖에도 언제든 사용할 수 있어요. 기본 켜짐 — 개인별로는 직원 정보 수정에서 따로 정할 수 있습니다.</p>' +
@@ -4237,6 +4661,13 @@
       case 'open-origin-group': openGroupAtMessage(t.getAttribute('data-id'), t.getAttribute('data-room') || GROUP_ID); break;
       case 'enter-room': enterRoom(t.getAttribute('data-room-id')); break;
       case 'leave-room': leaveRoom(); break;
+      case 'open-nas': openNasPortal(); break;
+      case 'copy-nas-smb': copyWithFallback(t.getAttribute('data-text') || nasSmbHintText(), 'NAS 주소를 복사했어요.'); break;
+      case 'toggle-notice': toggleNoticeExpanded(); break;
+      case 'open-notice-editor': openNoticeEditor(t.getAttribute('data-id') || ''); break;
+      case 'open-notice-history': openNoticeHistory(); break;
+      case 'unpin-notice': unpinNotice(t.getAttribute('data-id') || ''); break;
+      case 'delete-notice': deleteNotice(t.getAttribute('data-id') || ''); break;
       case 'open-room-create': openRoomCreate(); break;
       case 'close-room-create': closeRoomCreate(); break;
       case 'room-create-mode': {
@@ -4503,6 +4934,12 @@
     if ($('groupNotify')) payload.groupNotify = $('groupNotify').checked ? 'Y' : 'N';
     if ($('adminHelperUrl')) payload.adminHelperUrl = $('adminHelperUrl').value;
     if ($('calendarId')) payload.calendarId = $('calendarId').value;
+    if ($('nasPortalUrl')) {
+      var nurl = ($('nasPortalUrl').value || '').trim();
+      if (nurl && !/^https?:\/\/[^\s]+$/i.test(nurl)) { toast('NAS 주소는 http:// 또는 https:// 로 시작하는 웹 주소만 쓸 수 있습니다.'); return; }
+      payload.nasPortalUrl = nurl;
+    }
+    if ($('nasSmbHint')) payload.nasSmbHint = $('nasSmbHint').value;
     api('settings.update', payload).then(function (res) {
       state.settings = res.settings;
       toast('설정을 저장했어요.');
@@ -4563,6 +5000,7 @@
       if (form.id === 'memberEditForm') { ev.preventDefault(); saveMemberEdit(form.getAttribute('data-member')); return; }
       if (form.id === 'worshipForm') { ev.preventDefault(); saveWorship(); return; }
       if (form.id === 'systemForm') { ev.preventDefault(); saveSystem(); return; }
+      if (form.id === 'noticeForm') { ev.preventDefault(); submitNoticeEditor(); return; }
     });
 
     document.addEventListener('input', function (ev) {
@@ -4572,6 +5010,8 @@
       else if (t.id === 'groupInput') { state.group.draft = t.value; autoGrow(t); }
       else if (t.id === 'roomName') { if (state.roomCreate) state.roomCreate.name = t.value; }
       else if (t.id === 'roomEditName') { if (state.roomEdit) state.roomEdit.name = t.value; }
+      else if (t.id === 'noticeTitle') { if (state.noticeUi && state.noticeUi.editor) state.noticeUi.editor.title = t.value; }
+      else if (t.id === 'noticeEditBody') { if (state.noticeUi && state.noticeUi.editor) state.noticeUi.editor.body = t.value; }
       else if (t.id === 'assignTitle' || t.id === 'assignContent' || t.id === 'assignDue') {
         if (state.assign) {
           if (t.id === 'assignTitle') state.assign.title = t.value;
@@ -4600,6 +5040,7 @@
     });
 
     document.addEventListener('change', function (ev) {
+      if (ev.target && ev.target.id === 'noticeNotifyPush' && state.noticeUi && state.noticeUi.editor) state.noticeUi.editor.notifyPush = !!ev.target.checked;
       if (ev.target && ev.target.id === 'fileInput') {
         if (state.fileTarget === 'resume') handleResumeFiles(ev.target.files);
         else addFiles(ev.target.files);

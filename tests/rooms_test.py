@@ -91,8 +91,8 @@ def main():
     # A. 「채팅방」 시트 자동 생성 · 기본 행 · 기존 시트 스키마 불변
     # =================================================================
     hdr_rooms = sheet_headers(env, '채팅방')
-    check('시트 「채팅방」 자동 생성·열 8개(id,name,type,memberIdsJson,createdBy,createdAt,active,archived)',
-          hdr_rooms == ['id', 'name', 'type', 'memberIdsJson', 'createdBy', 'createdAt', 'active', 'archived'], hdr_rooms)
+    check('시트 「채팅방」 자동 생성·열 9개(v1.7.0 activeNoticeId 추가, 기존 8열 유지)',
+          hdr_rooms == ['id', 'name', 'type', 'memberIdsJson', 'createdBy', 'createdAt', 'active', 'archived', 'activeNoticeId'], hdr_rooms)
     rooms0 = table(env, 'ROOMS')
     check('firstSetup: 전체 채팅방 행(id=group·type=all·name=전체 채팅방·active=Y·archived=N)',
           len(rooms0) == 1 and rooms0[0]['id'] == 'group' and rooms0[0]['type'] == 'all'

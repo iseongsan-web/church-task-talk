@@ -22,6 +22,10 @@
  *    읽기 전용 폴링(group.poll/task.poll)·clientMsgId 멱등·CacheService 90KB 청크 스냅샷 캐시·락 해제 후 푸시 발송
  *  · v1.6.0 다중 채팅방: 시트 「채팅방」(all·group·direct) · rooms.list / room.create / room.update ·
  *    모든 채팅방 메시지·첨부파일·읽음은 기존 taskId 열에 roomId 를 저장(다른 시트 스키마 변경 없음)
+ *  · v1.7.0 공지(관리자 전용 작성·수정·고정 해제·삭제 — notice.list/create/update/unpin/delete) ·
+ *    시트 「채팅방」에 activeNoticeId 열 1개 추가 · 새 시트 「공지」 · 공지 쓰기 즉시 CacheService 무효화 ·
+ *    NAS 외부접속 주소 설정(nasPortalUrl·nasSmbHint — 주소는 시트 설정에만 저장, 코드에 하드코딩 금지) ·
+ *    관리자 전용 백업 매니페스트(backup.manifest — 첨부파일 메타데이터만, 읽기 전용)
  *
  * 공개 저장소에 비밀값(토큰·시트 ID)을 두지 않습니다. 모든 설정은 ScriptProperties 에 저장됩니다.
  */
@@ -29,7 +33,7 @@
 var APP = {
   NAME: '인천성산교회 업무지시',
   CODE: 'church-task-talk',
-  VERSION: '1.6.0',
+  VERSION: '1.7.0',
   TIME_ZONE: 'Asia/Seoul',
   PUBLIC_URL: 'https://iseongsan-web.github.io/church-task-talk/',
   PUBLIC_ORIGIN: 'https://iseongsan-web.github.io',
@@ -53,6 +57,30 @@ var ROOM_TYPES = { ALL: 'all', GROUP: 'group', DIRECT: 'direct' };
 var ALL_ROOM_NAME = '전체 채팅방';
 var DEFAULT_ADMIN_HELPER_URL = 'https://iseongsan-web.github.io/church-admin-helper/';
 var DEFAULT_CALENDAR_ID = 'c_9334207c24d6abe8a7bfdf25e53dba92bf387e39f7b3451d96959c5614712570@group.calendar.google.com';
+var MAX_NOTICE_TITLE = 100;
+var MAX_NOTICE_BODY = 3000;
+var NOTICE_STATUS = { ACTIVE: 'active', ARCHIVED: 'archived', DELETED: 'deleted' };
+
+/* NAS 외부접속 주소는 http:// 또는 https:// 만 허용. 빈 값은 '설정 안 함'. 잘못된 값이면 null. */
+function normalizeNasUrl_(value) {
+  var s = String(value == null ? '' : value).trim();
+  if (!s) return '';
+  if (s.length > 500) return null;
+  if (/[\u0000-\u001f\u007f\s]/.test(s)) return null;
+  if (!/^https?:\/\/[^\s]+$/i.test(s)) return null;
+  return s;
+}
+function nasPortalUrlSetting_() {
+  var map = getSettingsMap_();
+  var raw = Object.prototype.hasOwnProperty.call(map, 'nasPortalUrl') ? map['nasPortalUrl'] : '';
+  var v = normalizeNasUrl_(raw);
+  return v || '';
+}
+function nasSmbHintSetting_() {
+  var map = getSettingsMap_();
+  var raw = Object.prototype.hasOwnProperty.call(map, 'nasSmbHint') ? map['nasSmbHint'] : '';
+  return cleanText_(raw, 200);
+}
 
 function adminHelperUrl_() {
   var v = cleanText_(getSetting_('adminHelperUrl', DEFAULT_ADMIN_HELPER_URL), 300);
@@ -77,7 +105,8 @@ var SHEETS = {
   NOTIFS: { name: '알림', cols: ['id', 'memberId', 'type', 'taskId', 'title', 'body', 'createdAt', 'deliverAfter', 'status', 'channel', 'sentAt', 'readAt', 'error', 'actorId'] },
   SUBS: { name: '푸시구독', cols: ['id', 'memberId', 'endpoint', 'p256dh', 'auth', 'ua', 'createdAt', 'updatedAt', 'active', 'failCount'] },
   UPLOADS: { name: '업로드세션', cols: ['id', 'memberId', 'taskId', 'messageId', 'name', 'mime', 'size', 'folderId', 'drivePath', 'sessionUri', 'status', 'fileId', 'createdAt', 'completedAt'] },
-  ROOMS: { name: '채팅방', cols: ['id', 'name', 'type', 'memberIdsJson', 'createdBy', 'createdAt', 'active', 'archived'] }
+  ROOMS: { name: '채팅방', cols: ['id', 'name', 'type', 'memberIdsJson', 'createdBy', 'createdAt', 'active', 'archived', 'activeNoticeId'] },
+  NOTICES: { name: '공지', cols: ['noticeId', 'roomId', 'title', 'body', 'authorId', 'authorName', 'version', 'status', 'createdAt', 'updatedAt', 'updatedBy', 'notifyPush'] }
 };
 
 var STATUS = { UNREAD: '미확인', READ: '확인', DOING: '진행중', DONE: '완료' };
@@ -1615,11 +1644,12 @@ function sendViaRelay_(keys, sub, payloadObj) {
 
 function notifPayload_(notif) {
   var isGroup = notif.type === 'group';
-  // 채팅방 알림은 type='group' + taskId=roomId — 누르면 그 채팅방(?view=group&roomId=…)으로 바로 연다.
-  var roomId = isGroup ? normalizeRoomId_(notif.taskId) : '';
-  var qs = isGroup ? ('?view=group&roomId=' + encodeURIComponent(roomId)) : (notif.taskId ? '?task=' + encodeURIComponent(notif.taskId) : '');
+  var isRoomLink = isGroup || notif.type === 'notice';
+  // 채팅방·공지 알림은 누르면 그 채팅방(?view=group&roomId=…)으로 바로 연다.
+  var roomId = isRoomLink ? normalizeRoomId_(notif.taskId) : '';
+  var qs = isRoomLink ? ('?view=group&roomId=' + encodeURIComponent(roomId)) : (notif.taskId ? '?task=' + encodeURIComponent(notif.taskId) : '');
   var url = APP.PUBLIC_URL + qs;
-  return { id: notif.id, tag: notif.id, title: notif.title, body: notif.body, url: url, taskId: notif.taskId || '', roomId: roomId, urlPath: qs || './', view: isGroup ? 'group' : '' };
+  return { id: notif.id, tag: notif.id, title: notif.title, body: notif.body, url: url, taskId: notif.taskId || '', roomId: roomId, urlPath: qs || './', view: isRoomLink ? 'group' : '' };
 }
 
 /** 알림 한 건을 실제로 보낸다 — notif 객체에 상태 필드를 채우고, 구독 실패 수는 시트에 반영한다.
@@ -2240,6 +2270,8 @@ function publicSettings_(me) {
     facilityFlexHours: String(getSetting_('facilityFlexHours', 'Y')).toUpperCase() === 'N' ? 'N' : 'Y',
     groupNotify: String(getSetting_('groupNotify', 'Y')).toUpperCase() === 'N' ? 'N' : 'Y',
     adminHelperUrl: adminHelperUrl_(),
+    nasPortalUrl: nasPortalUrlSetting_(),
+    nasSmbHint: nasSmbHintSetting_(),
     vapidPublicKey: keys ? CRYPTO.b64UrlEncode(vapidPublicBytes_(keys)) : '',
     pushConfigured: pushConfigured_(),
     pushRelay: !!getProp_('WT_PUSH_RELAY_URL'),
@@ -2871,6 +2903,14 @@ function apiSettingsUpdate_(me, req) {
     if (!/^https?:\/\//i.test(hurl)) throw appError_('행정도우미 주소는 http:// 또는 https:// 로 시작해야 합니다.', 'BAD_REQUEST');
     setSetting_('adminHelperUrl', hurl);
   }
+  if (req.nasPortalUrl !== undefined) {
+    var nurl = normalizeNasUrl_(req.nasPortalUrl);
+    if (nurl === null) throw appError_('NAS 주소는 http:// 또는 https:// 로 시작하는 웹 주소만 쓸 수 있습니다.', 'BAD_REQUEST');
+    setSetting_('nasPortalUrl', nurl);
+  }
+  if (req.nasSmbHint !== undefined) {
+    setSetting_('nasSmbHint', cleanText_(req.nasSmbHint, 200));
+  }
   if (req.calendarId !== undefined) {
     var cid = cleanText_(req.calendarId, 200);
     setSetting_('calendarId', cid);
@@ -3043,6 +3083,99 @@ function groupChannelTitle_() {
 }
 
 /* ---------- v1.6.0 다중 채팅방: rooms.list / room.create / room.update ---------- */
+/* ---------- v1.7.0 채팅방 공지 (관리자 전용 작성 · 읽기는 그 방 멤버만) ----------
+ *  · 「공지」 시트: noticeId, roomId, title, body, authorId, authorName, version, status(active/archived/deleted), createdAt, updatedAt, updatedBy, notifyPush
+ *  · 「채팅방」 시트의 activeNoticeId 열(1개)이 지금 고정된 공지를 가리킨다(빈 값 = 공지 없음, v1.6.0 이하 행과 100% 호환).
+ *  · 읽기(active 공지·공지 목록)는 CacheService(WT_NTA_/WT_NTL_ + 세대 번호 WT_NOTICE_GEN)에 캐시하고,
+ *    공지를 쓰면 bumpNoticeCache_ 로 세대를 올려 즉시 무효화한다. 읽기 API 는 락을 잡지 않는다. */
+function noticeStatus_(n) { return String((n && n.status) || '').trim().toLowerCase(); }
+function noticeRoomKeyPart_(roomId) { return String(roomId || GROUP_ID).replace(/[^A-Za-z0-9_]/g, '_'); }
+function noticeCacheGen_() {
+  try { var c = CacheService.getScriptCache().get('WT_NOTICE_GEN'); if (c) return String(c); } catch (e) { /* ignore */ }
+  var p = getProp_('WT_NOTICE_GEN') || '1';
+  try { CacheService.getScriptCache().put('WT_NOTICE_GEN', String(p), 21600); } catch (e2) { /* ignore */ }
+  return String(p);
+}
+function bumpNoticeCache_() {
+  // 같은 밀리초(또는 테스트 고정 시계)에 여러 번 써도 세대 번호가 반드시 올라가게 한다.
+  var prev = '';
+  try { prev = CacheService.getScriptCache().get('WT_NOTICE_GEN') || ''; } catch (e0) { prev = ''; }
+  if (!prev) { try { prev = getProp_('WT_NOTICE_GEN') || ''; } catch (e1) { prev = ''; } }
+  var next = String(Date.now());
+  var prevNum = Number(prev);
+  if (prev && isFinite(prevNum) && Number(next) <= prevNum) next = String(prevNum + 1);
+  else if (prev && next === prev) next = next + '1';
+  try { setProp_('WT_NOTICE_GEN', next); } catch (e2) { /* ignore */ }
+  try { CacheService.getScriptCache().put('WT_NOTICE_GEN', next, 21600); } catch (e3) { /* ignore */ }
+  return next;
+}
+function noticeActiveCacheKey_(roomId) { return 'WT_NTA_' + noticeRoomKeyPart_(roomId) + '_' + noticeCacheGen_(); }
+function noticeListCacheKey_(roomId) { return 'WT_NTL_' + noticeRoomKeyPart_(roomId) + '_' + noticeCacheGen_(); }
+function publicNotice_(n) {
+  if (!n) return null;
+  return {
+    noticeId: n.noticeId, roomId: n.roomId, title: n.title, body: n.body,
+    authorId: n.authorId || '', authorName: n.authorName || '', version: Number(n.version || 1), status: noticeStatus_(n),
+    createdAt: n.createdAt || '', updatedAt: n.updatedAt || n.createdAt || '', updatedBy: n.updatedBy || '', notifyPush: isY_(n.notifyPush)
+  };
+}
+function findNoticeRow_(noticeId, rows) {
+  var id = String(noticeId || '');
+  if (!id) return null;
+  rows = rows || readTable_('NOTICES');
+  for (var i = 0; i < rows.length; i++) if (String(rows[i].noticeId) === id) return rows[i];
+  return null;
+}
+/** 지금 고정된(active) 공지 — CacheService 우선. 방 행의 activeNoticeId 가 비어 있으면 시트를 읽지 않고 null. */
+function activeNoticeForRoom_(roomId) {
+  var rid = normalizeRoomId_(roomId);
+  var key = noticeActiveCacheKey_(rid);
+  try {
+    var cached = CacheService.getScriptCache().get(key);
+    if (cached !== null && cached !== undefined) return cached === 'null' ? null : JSON.parse(cached);
+  } catch (e) { /* 캐시 실패 시 아래에서 계산 */ }
+  var out = null;
+  var room = roomRowById_(rid);
+  var aid = room && room.activeNoticeId ? String(room.activeNoticeId) : '';
+  if (aid) {
+    var row = findNoticeRow_(aid);
+    if (row && noticeStatus_(row) === NOTICE_STATUS.ACTIVE && String(row.roomId) === rid) out = publicNotice_(row);
+  }
+  try { CacheService.getScriptCache().put(key, out ? JSON.stringify(out) : 'null', 21600); } catch (e2) { /* ignore */ }
+  return out;
+}
+/** 그 방의 공지 목록(active + archived, 삭제 제외, 최근 수정순, 최대 50건) — CacheService 우선. */
+function noticeListForRoom_(roomId) {
+  var rid = normalizeRoomId_(roomId);
+  var key = noticeListCacheKey_(rid);
+  var cached = cacheGetBig_(key);
+  if (cached) {
+    try {
+      var parsed = JSON.parse(cached);
+      if (parsed && Array.isArray(parsed.notices)) return parsed;
+    } catch (e) { /* 손상된 캐시는 다시 계산 */ }
+  }
+  var aid = '';
+  var room = roomRowById_(rid);
+  if (room && room.activeNoticeId) aid = String(room.activeNoticeId);
+  var notices = readTable_('NOTICES').filter(function (n) {
+    return String(n.roomId) === rid && noticeStatus_(n) !== NOTICE_STATUS.DELETED;
+  }).sort(function (a, b) {
+    var c = String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || ''));
+    if (c) return c;
+    c = String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+    if (c) return c;
+    return Number(b._row || 0) - Number(a._row || 0);
+  }).slice(0, 50).map(publicNotice_);
+  var active = null;
+  for (var i = 0; i < notices.length; i++) {
+    if (aid && notices[i].noticeId === aid && notices[i].status === NOTICE_STATUS.ACTIVE) { active = notices[i]; break; }
+  }
+  var payload = { roomId: rid, active: active, notices: notices };
+  cachePutBig_(key, JSON.stringify(payload), 21600);
+  return payload;
+}
+
 function roomListData_(me) {
   var memberMap = memberNameMap_();
   var msgsByTask = {};
@@ -3084,7 +3217,8 @@ function roomPublicInfo_(me, room, data) {
     members: members, memberIds: members.map(function (x) { return x.id; }), memberCount: members.length,
     lastSeq: lastSeq, readSeq: readSeq, unreadCount: unread,
     lastAt: last ? (last.createdAt || '') : (room.createdAt || ''),
-    lastMessage: lastMessage, canManage: canManageRoom_(me, room)
+    lastMessage: lastMessage, canManage: canManageRoom_(me, room),
+    activeNotice: activeNoticeForRoom_(rid)
   };
 }
 
@@ -3358,8 +3492,10 @@ function apiGroupGet_(me, req) {
     channel: {
       id: rid, title: roomDisplayName_(room, me, memberMap), type: String(room.type || ROOM_TYPES.ALL),
       lastSeq: lastSeq, readSeq: readSeq, memberCount: members.length, members: members,
-      canManage: canManageRoom_(me, room), archived: isY_(room.archived)
+      canManage: canManageRoom_(me, room), archived: isY_(room.archived),
+      activeNotice: activeNoticeForRoom_(rid)
     },
+    activeNotice: activeNoticeForRoom_(rid),
     messages: outMsgs, me: groupMeInfo_(me),
     dataVersion: getDataVersion_(), serverTime: nowIso_()
   };
@@ -3401,6 +3537,7 @@ function apiGroupPoll_(me, req) {
   var wm = workWindowMeta_(nowDate);
   return {
     unchanged: false, roomId: roomId, messages: outMsgs, lastSeq: lastSeq, readSeq: readSeq, badgeUpdates: badgeUpdates,
+    activeNotice: activeNoticeForRoom_(roomId),
     dataVersion: dataVersion, serverTime: toIsoKst_(nowDate), outsideWorkHours: wm.outsideWorkHours, nextOpenAt: wm.nextOpenAt
   };
 }
@@ -3625,6 +3762,172 @@ function apiUploadDiscard_(me, req) {
   return { discarded: true };
 }
 
+/* =====================================================================
+ * 9-C. v1.7.0 — 채팅방 공지 (관리자 전용) · NAS 설정 · 백업 매니페스트
+ * ===================================================================== */
+
+/** 그 방 공지 목록(읽기 전용·락 없음). 그 방 멤버만(비회원 FORBIDDEN). active + archived 만, 삭제 제외. */
+function apiNoticeList_(me, req) {
+  requireWorkHoursFor_(me);
+  var roomId = normalizeRoomId_(req && req.roomId);
+  requireGroupRoomAccess_(me, roomId);
+  var payload = noticeListForRoom_(roomId);
+  return {
+    roomId: roomId, active: payload.active, notices: payload.notices, isAdmin: isAdmin_(me),
+    dataVersion: getDataVersion_(), serverTime: nowIso_()
+  };
+}
+
+/** 공지 등록 — 관리자만. 이전 active 공지는 archived 로 남기고, 채팅방.activeNoticeId 를 새 공지로 바꿀다. */
+function apiNoticeCreate_(me, req) {
+  requireWorkHoursFor_(me);
+  if (!isAdmin_(me)) throw appError_('공지 등록은 관리자만 할 수 있습니다.', 'FORBIDDEN');
+  var roomId = normalizeRoomId_(req && req.roomId);
+  ensureDefaultRoom_();
+  var room = roomRowById_(roomId);
+  if (!room) throw appError_('채팅방을 찾을 수 없습니다.', 'NOT_FOUND');
+  var title = cleanText_(req && req.title, MAX_NOTICE_TITLE);
+  var body = cleanText_(req && req.body, MAX_NOTICE_BODY);
+  if (!title) throw appError_('공지 제목을 입력하세요.', 'BAD_REQUEST');
+  if (!body) throw appError_('공지 내용을 입력하세요.', 'BAD_REQUEST');
+  var nowIso = nowIso_();
+  var all = readTable_('NOTICES');
+  for (var i = 0; i < all.length; i++) {
+    if (String(all[i].roomId) === roomId && noticeStatus_(all[i]) === NOTICE_STATUS.ACTIVE) {
+      updateRow_('NOTICES', all[i]._row, { status: NOTICE_STATUS.ARCHIVED, updatedAt: nowIso, updatedBy: me.id });
+    }
+  }
+  var noticeId = newId_('nt', 5);
+  while (findNoticeRow_(noticeId)) noticeId = newId_('nt', 5);
+  var notifyPush = !(req && (req.notifyPush === false || req.notifyPush === 'N' || req.notifyPush === 'false' || req.notifyPush === 0 || req.notifyPush === '0'));
+  var row = {
+    noticeId: noticeId, roomId: roomId, title: title, body: body, authorId: me.id, authorName: me.name || '',
+    version: 1, status: NOTICE_STATUS.ACTIVE, createdAt: nowIso, updatedAt: nowIso, updatedBy: me.id, notifyPush: notifyPush ? 'Y' : 'N'
+  };
+  appendRow_('NOTICES', row);
+  updateRow_('ROOMS', room._row, { activeNoticeId: noticeId });
+  bumpNoticeCache_();
+  var recipients = roomActiveMemberIds_(room).filter(function (id) { return String(id) !== String(me.id); });
+  if (notifyPush && recipients.length) {
+    var roomName = roomDisplayName_(room, me, memberNameMap_());
+    var preview = String(body).replace(/\s+/g, ' ').trim();
+    if (preview.length > 80) preview = preview.slice(0, 80) + '…';
+    notifyMembers_(recipients, { type: 'notice', taskId: roomId, title: '📌 공지 · ' + roomName, body: title + ' — ' + preview, actorId: me.id });
+  }
+  return { notice: publicNotice_(row), active: publicNotice_(row), roomId: roomId, dataVersion: getDataVersion_() };
+}
+
+/** 공지 수정 — 관리자만, version 낙관적 검사(CONFLICT). */
+function apiNoticeUpdate_(me, req) {
+  requireWorkHoursFor_(me);
+  if (!isAdmin_(me)) throw appError_('공지 수정은 관리자만 할 수 있습니다.', 'FORBIDDEN');
+  var noticeId = cleanText_(req && req.noticeId, 40);
+  var row = findNoticeRow_(noticeId);
+  if (!row) throw appError_('공지를 찾을 수 없습니다.', 'NOT_FOUND');
+  if (noticeStatus_(row) === NOTICE_STATUS.DELETED) throw appError_('삭제된 공지는 수정할 수 없습니다.', 'BAD_REQUEST');
+  var expVer = req && req.version;
+  if (expVer === undefined || expVer === null || expVer === '') throw appError_('공지 버전 정보가 필요합니다. 새로고침 후 다시 시도해 주세요.', 'BAD_REQUEST');
+  if (Number(expVer) !== Number(row.version || 1)) throw appError_('다른 곳에서 공지가 먼저 수정되었습니다. 새로고침 후 다시 시도해 주세요.', 'CONFLICT');
+  var title = (req && req.title !== undefined) ? cleanText_(req.title, MAX_NOTICE_TITLE) : row.title;
+  var body = (req && req.body !== undefined) ? cleanText_(req.body, MAX_NOTICE_BODY) : row.body;
+  if (!title) throw appError_('공지 제목을 입력하세요.', 'BAD_REQUEST');
+  if (!body) throw appError_('공지 내용을 입력하세요.', 'BAD_REQUEST');
+  var nowIso = nowIso_();
+  updateRow_('NOTICES', row._row, { title: title, body: body, version: Number(row.version || 1) + 1, updatedAt: nowIso, updatedBy: me.id });
+  bumpNoticeCache_();
+  var updated = findNoticeRow_(noticeId);
+  return { notice: publicNotice_(updated), roomId: row.roomId, dataVersion: getDataVersion_() };
+}
+
+/** 공지 고정 해제 — 관리자만. active → archived(이력은 남김), 채팅방.activeNoticeId 를 비운다. */
+function apiNoticeUnpin_(me, req) {
+  requireWorkHoursFor_(me);
+  if (!isAdmin_(me)) throw appError_('공지 고정 해제는 관리자만 할 수 있습니다.', 'FORBIDDEN');
+  var noticeId = cleanText_(req && req.noticeId, 40);
+  var row = findNoticeRow_(noticeId);
+  if (!row) throw appError_('공지를 찾을 수 없습니다.', 'NOT_FOUND');
+  if (noticeStatus_(row) === NOTICE_STATUS.DELETED) throw appError_('삭제된 공지입니다.', 'BAD_REQUEST');
+  var nowIso = nowIso_();
+  var changed = false;
+  if (noticeStatus_(row) === NOTICE_STATUS.ACTIVE) {
+    updateRow_('NOTICES', row._row, { status: NOTICE_STATUS.ARCHIVED, updatedAt: nowIso, updatedBy: me.id });
+    changed = true;
+  }
+  ensureDefaultRoom_();
+  var room = roomRowById_(row.roomId);
+  if (room && room._row && String(room.activeNoticeId || '') === noticeId) {
+    updateRow_('ROOMS', room._row, { activeNoticeId: '' });
+    changed = true;
+  }
+  bumpNoticeCache_();
+  return { notice: publicNotice_(findNoticeRow_(noticeId)), active: null, roomId: row.roomId, changed: changed, dataVersion: getDataVersion_() };
+}
+
+/** 공지 삭제 — 관리자만. 소프트 삭제(status='deleted')로 이력을 남기고, 고정 중이면 activeNoticeId 를 비운다. */
+function apiNoticeDelete_(me, req) {
+  requireWorkHoursFor_(me);
+  if (!isAdmin_(me)) throw appError_('공지 삭제는 관리자만 할 수 있습니다.', 'FORBIDDEN');
+  var noticeId = cleanText_(req && req.noticeId, 40);
+  var row = findNoticeRow_(noticeId);
+  if (!row) throw appError_('공지를 찾을 수 없습니다.', 'NOT_FOUND');
+  var nowIso = nowIso_();
+  var changed = false;
+  if (noticeStatus_(row) !== NOTICE_STATUS.DELETED) {
+    updateRow_('NOTICES', row._row, { status: NOTICE_STATUS.DELETED, updatedAt: nowIso, updatedBy: me.id });
+    changed = true;
+  }
+  ensureDefaultRoom_();
+  var room = roomRowById_(row.roomId);
+  if (room && room._row && String(room.activeNoticeId || '') === noticeId) {
+    updateRow_('ROOMS', room._row, { activeNoticeId: '' });
+    changed = true;
+  }
+  bumpNoticeCache_();
+  return { deleted: true, noticeId: noticeId, roomId: row.roomId, changed: changed, dataVersion: getDataVersion_() };
+}
+
+/** 주 1회 NAS 백업용 첨부파일 매니페스트 — 관리자 전용·읽기 전용(락 없음).
+ *  모든 방(전체·직군·단체·1:1 개인방)과 업무 첨부의 메타데이터를 돌려줘 백업이 빠진 파일 0건을 검증하게 한다.
+ *  파일 내용·드라이브 링크·토큰은 포함하지 않는다. */
+function apiBackupManifest_(me, req) {
+  requireAdmin_(me);
+  var memberMap = memberNameMap_();
+  var rooms = {};
+  readTable_('ROOMS').forEach(function (r) { rooms[String(r.id)] = r; });
+  var tasks = {};
+  readTable_('TASKS').forEach(function (t) { tasks[String(t.id)] = t; });
+  var files = [];
+  var totalSize = 0;
+  readTable_('FILES').forEach(function (f) {
+    var tid = String(f.taskId || '');
+    var roomId = '', roomTitle = '', roomType = '', taskId = '', taskTitle = '';
+    var room = rooms[tid] || (tid === GROUP_ID ? virtualAllRoom_() : null);
+    if (room) {
+      roomId = tid;
+      roomType = String(room.type || ROOM_TYPES.ALL);
+      roomTitle = roomDisplayName_(room, me, memberMap);
+    } else {
+      taskId = tid;
+      var t = tasks[tid];
+      taskTitle = t ? String(t.title || '') : '';
+      roomType = 'task';
+      roomTitle = taskTitle ? ('업무: ' + taskTitle) : '업무';
+    }
+    var size = Number(f.size || 0);
+    totalSize += size;
+    files.push({
+      fileId: f.id || '', messageId: f.messageId || '', roomId: roomId, roomTitle: roomTitle, roomType: roomType,
+      taskId: taskId, taskTitle: taskTitle, fileName: f.name || '', driveFileId: f.driveId || '',
+      drivePath: f.drivePath || '', mimeType: f.mime || '', size: size, uploaderId: f.uploaderId || '',
+      createdAt: f.createdAt || '', updatedAt: f.updatedAt || f.createdAt || ''
+    });
+  });
+  return {
+    generatedAt: nowIso_(), app: APP.CODE, version: APP.VERSION, dataVersion: getDataVersion_(),
+    count: files.length, totalSize: totalSize, files: files
+  };
+}
+
 var API_ACTIONS = {
   'sync': { write: false, fn: apiSync_ },
   'task.create': { write: true, fn: apiTaskCreate_ },
@@ -3643,6 +3946,12 @@ var API_ACTIONS = {
   'rooms.list': { write: false, fn: apiRoomsList_ },
   'room.create': { write: true, fn: apiRoomCreate_ },
   'room.update': { write: true, fn: apiRoomUpdate_ },
+  'notice.list': { write: false, fn: apiNoticeList_ },
+  'notice.create': { write: true, fn: apiNoticeCreate_ },
+  'notice.update': { write: true, fn: apiNoticeUpdate_ },
+  'notice.unpin': { write: true, fn: apiNoticeUnpin_ },
+  'notice.delete': { write: true, fn: apiNoticeDelete_ },
+  'backup.manifest': { write: false, fn: apiBackupManifest_ },
   'calendar.list': { write: false, fn: apiCalendarList_ },
   'member.add': { write: true, fn: apiMemberAdd_ },
   'member.update': { write: true, fn: apiMemberUpdate_ },
@@ -3718,7 +4027,7 @@ function handleApiRequest_(request) {
       var shouldBump = (action === 'task.get') ? !!(data && data.addedSystem) : !(action === 'group.read' || action === 'group.get');
       if (shouldBump) {
         var dvAfter = bumpDataVersion_();
-        if (data && typeof data === 'object' && (action === 'task.create' || action === 'task.comment' || action === 'task.assign' || action === 'group.post' || action === 'room.create' || action === 'room.update')) data.dataVersion = dvAfter;
+        if (data && typeof data === 'object' && (action === 'task.create' || action === 'task.comment' || action === 'task.assign' || action === 'group.post' || action === 'room.create' || action === 'room.update' || action === 'notice.create' || action === 'notice.update' || action === 'notice.unpin' || action === 'notice.delete')) data.dataVersion = dvAfter;
       }
     }
     // 락을 먼저 풀고(또는 읽기 요청이면 그대로) 미뤄 둔 푸시를 보낸다 — 푸시 네트워크가 다른 요청을 막지 않게.

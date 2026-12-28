@@ -45,6 +45,15 @@
 | **알림함** | 앱 안 알림 목록(읽음 처리), 앱을 열고 있을 때도 새 알림을 로컬 알림으로 표시(웹 푸시 미지원 브라우저의 대체) |
 | **관리자** | 교역자·직원 추가(이름·직군·직분·관리자 권한)·초대 링크 복사·카톡용 문구·링크 재발급·정보(이름/직군/직분) 수정·비활성화·완전 삭제, 예배 시간 억제 구간 편집, 자료 폴더 이름 변경, VAPID/릴레이 상태 보기 |
 
+## v1.7.0 변경 사항
+
+| 기능 | 내용 |
+| --- | --- |
+| **채팅방 공지 (v1.7.0)** | 모든 채팅방 상단에 **📌 고정 공지 바**(접힘: 제목+1줄 미리보기 → 탭하면 본문 펼침, HTML 은 `esc()` 로 글자 그대로 표시) · **📋 이전 공지**(현재 고정 + 지난 공지 목록). **공지 등록·수정·고정 해제·삭제는 관리자(`isAdmin`)만** — 서버가 `FORBIDDEN`(한국어 안내)으로 막고 화면에서도 비관리자에게 버튼을 숨깁니다. 공지는 그 방 멤버만 읽을 수 있고 다른 방 공지는 새지 않습니다. 수정은 `version` 낙관적 검사(`CONFLICT`), 삭제는 `status='deleted'` 소프트 삭제로 이력을 남깁니다. 새 공지를 고정하면 이전 공지는 자동 `archived`. 채팅방 시트에 `activeNoticeId` 열 1개 추가(빈 값=공지 없음, v1.6.0 이하 행 100% 호환) + 새 시트 「공지」 12열 |
+| **NAS 바로가기 (v1.7.0)** | 상단 헤더 **`NAS ↗`** 버튼(모바일·데스크톱), 일정 헤더 「행정도우미 ↗」 옆, 설정 바로가기에도 표시. 주소는 관리자 설정(`설정` 시트 `nasPortalUrl`·`nasSmbHint`, `settings.update`)에만 저장하며 **코드·저장소에 IP·주소·계정을 하드코딩하지 않습니다**. 서버·클라이언트 모두 `http://`·`https://` 만 허용(`javascript:`·`file:`·`data:` 거부). 설정이 비어 있으면 관리자 설정 위치와 PC 탐색기(SMB) 주소 안내 시트를 보여줍니다. 설정된 경우 클릭 핸들러 안에서 **동기 `window.open`**(await 없음)으로 즉시 엽니다 |
+| **NAS 주간 백업(`ops/nas-weekly-backup/`)** | 주 1회 전체 첨부파일(전체 채팅방·직군/단체방·1:1 개인방·업무 첨부)을 NAS 단일 폴더로 복사하는 Windows 작업 스케줄러 패키지(`sync_to_nas.ps1`·`register_weekly_task.ps1`·`config.example.json`·`README.md`). 구조 `[NAS_ROOT]\연-월\[방구분_방이름|업무명]\[원본]_[파일ID][확장자]`, 금지 문자 치환, `__v2` 버전 보존, **추가 전용(절대 삭제·덮어쓰기 안 함)**, CSV 로그, 관리자 전용 `backup.manifest` 와 대조한 **빠진 파일 0건 검증** |
+| **속도 예산 < 1,000ms (v1.7.0)** | `nasPortalUrl`·방별 `activeNotice` 를 `sync`·`rooms.list`·`group.get`·`group.poll` 응답에 **번들**해 방 전환·첫 화면에서 별도 `notice.list` 호출 없음. 공지·설정은 서버 `CacheService`(`WT_NTA_`·`WT_NTL_` + 세대 `WT_NOTICE_GEN`, `WT_SETTINGS_MAP`) 캐시, 읽기 API 는 락 없음. 프런트는 `localStorage` 캐시 먼저 그리고 조용히 갱신. 공지 등록·수정·고정 해제·삭제는 **낙관적 UI**(서버 실패·충돌 시 롤백+토스트). 측정값은 `tests/v170_ui_report.json` 의 `timings_ms` (모두 1,000ms 미만) |
+
 ## 2. 폴더 구조
 
 | 경로 | 설명 |
@@ -54,6 +63,7 @@
 | `gas-backend/Code.gs` | Apps Script 백엔드 단일 파일(DB·인증·업무·파일·웹 푸시 암호화·알림 큐·트리거·초기 설정) |
 | `gas-backend/appsscript.json` | Apps Script 매니페스트(Asia/Seoul, V8, 웹앱 `ANYONE_ANONYMOUS` / `USER_DEPLOYING`) |
 | `tests/` | QuickJS 모의 Google 환경 백엔드 테스트(`run_tests.py`) + Playwright 390×844 모바일 UI 테스트(`ui_test.py`) |
+| `ops/nas-weekly-backup/` | 주 1회 NAS 백업(Windows PowerShell 스크립트·설정 예시·작업 스케줄러 등록·설명서). `config.json`·`logs/` 는 git 제외 |
 
 ## 3. 백엔드(Apps Script) 준비
 
@@ -206,6 +216,9 @@ python3 tests/v150_test.py          # v1.5.0 백엔드 36개 확인(배치 쓰�
 python3 tests/v150_ui_test.py       # v1.5.0 UI 52개 확인(SW network-first·자동 새로고침·버전 표시·빠른 지시·경량 sync·계정 전환 가드·PC/모바일 초대·수동 복사 창·데스크톱 1280)
 python3 tests/v160_test.py          # v1.6.0 백엔드 152개 확인(17:30 경계·유동 근무·권한·단체창·업무로 배정·배지·멱등·무락 폴링·스냅샷 캐시·업로드 복구·하위 호환)
 python3 tests/v160_ui_test.py       # v1.6.0 UI 79개 확인(6탭·채팅방·낙관 말풍선·실패 재보내기·배정 시트·배지·task.poll/group.poll 4/8/60초·백그라운드 업로드·재시도·IndexedDB 복원·배너·17:30 안내·유동 근무·관리자 설정·데스크톱 1280)
+python3 tests/v170_test.py          # v1.7.0 백엔드 93개 확인(공지 RBAC·방 격리·버전 충돌·소프트 삭제·하위 호환·NAS 스킴 검증·backup.manifest·캐시 무효화)
+python3 tests/v170_ui_test.py       # v1.7.0 UI 51개 확인(공지 바 접기/펼치기·이전 공지·관리자 낙관 CRUD·비관리자 읽기 전용·NAS 설정됨/미설정·<1,000ms 타이밍)
+python3 tests/backup_test.py        # NAS 백업 스크립트 38개 확인(정적 검사 + 규칙 미러 시뮬레이션)
 python3 tests/rooms_test.py         # 다중 채팅방 백엔드 97개 확인(채팅방 시트·rooms.list/create/update·1:1 중복 방지·멤버 전용 격리·푸시 수신자·task.assign·보관·정렬·안 읽음·근무시간)
 python3 tests/rooms_ui_test.py      # 다중 채팅방·일정·행정도우미 UI 58개 확인(6탭 390px·목록·만들기 시트 프리셋·1:1·방 설정·배정 미리 선택·알림 딥링크·월간 달력·흰색 불투명 시트·데스크톱 1280, 스크린샷 rooms-01~05)
 python3 tests/calendar_test.py      # 일정·행정도우미 백엔드 29개 확인(calendar.list 연결/폴백·5분 캐시·업무 마감 권한·adminHelperUrl 설정)
@@ -220,4 +233,4 @@ python3 tests/calendar_test.py      # 일정·행정도우미 백엔드 29개 �
 - 선택된 파일 목록은 `max-height` 스크롤 영역에 **총 N개 · 용량** 요약과 **전체 비우기** 버튼과 함께 표시됩니다. 10MB를 넘는 파일은 칩에 **드라이브 직접** 배지가 붙고, 전송 시 브라우저가 공유드라이브로 직접 청크 업로드합니다.
 - 전송 중에는 진행 바와 `파일 3/12 · 42% · 공유드라이브 직접 업로드 중` 상태가 표시되고, 업로드 중 탭을 닫으려 하면 브라우저가 이탈 경고(`beforeunload`)를 띄웁니다. 중간에 실패하면 「남은 파일 다시 시도」 버튼으로 멈춘 파일부터 이어서 올립니다(이미 만들어진 업무·메시지에 그대로 붙음).
 - 업무 상세 대화방의 댓글 입력 영역(`.composer`)에도 파일을 끌어다 놓을 수 있습니다.
-- v1.5.0 부터 앱 핵심 파일은 **network-first** 라 새 배포가 바로 반영됩니다. 그래도 `index.html` 의 자산 쿼리(`?v=1.6.0`)와 `sw.js` 의 `CACHE_NAME`(`church-task-talk-v7`), `app.js` 의 `APP_VERSION`, `gas-backend/Code.gs` 의 `APP.VERSION` 은 함께 올립니다.
+- v1.5.0 부터 앱 핵심 파일은 **network-first** 라 새 배포가 바로 반영됩니다. 그래도 `index.html` 의 자산 쿼리(`?v=1.7.0`)와 `sw.js` 의 `CACHE_NAME`(`church-task-talk-v8`), `app.js` 의 `APP_VERSION`, `gas-backend/Code.gs` 의 `APP.VERSION` 은 함께 올립니다.

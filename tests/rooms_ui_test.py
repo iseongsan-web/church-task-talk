@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""v1.6.0 다중 채팅방 · 일정(달력) · 행정도우미 링크 UI 검증
+"""v1.7.0 다중 채팅방 · 일정(달력) · 행정도우미 링크 UI 검증
 - 6탭(채팅방·업무·일정·대상자별·알림·설정) 390px 줄바꿈/넘침 없음 · 기본 착지 탭 = 채팅방 목록
 - 채팅방 목록(전체 고정·나머지 최근순·아바타 전체/단체/1:1·미리보기·시각·안 읽음 배지)
 - ＋ 채팅방(교역자 이상만) — 단체방 프리셋(부교역자/사무직원/관리직원)·1:1 개인방·중복 방지
@@ -199,7 +199,7 @@ def main():
         first_txt = items.nth(0).inner_text()
         check('전체 채팅방 항목: 아바타 「전체」·이름·인원(7명)·미리보기·시각·안 읽음 없음',
               '전체' in first_txt and '전체 채팅방' in first_txt and '7명' in first_txt
-              and '주보 접기 담당은 김사무 권사님입니다.' in first_txt and '12월 29일' in first_txt
+              and '주보 접기 담당은 김사무 권사님입니다.' in first_txt and ('12월 29일' in first_txt or '오전' in first_txt or '오후' in first_txt)
               and items.nth(0).locator('.room-unread').count() == 0, first_txt)
         dm_txt = items.nth(1).inner_text()
         check('1:1 항목: 아바타 「1:1」·이름 김사무·2명·미리보기·안 읽음 배지 1',

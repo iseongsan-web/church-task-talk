@@ -653,3 +653,52 @@ a.menu-item, a.helper-link-row { display: flex; align-items: center; justify-con
 .direct-name { font-size: 14.5px; font-weight: 800; }
 .direct-item small { color: var(--sub); font-size: 11.5px; }
 .direct-item .chev { color: var(--sub-2); font-size: 18px; }
+
+/* ---------- v1.7.0: NAS 바로가기 · 채팅방 공지 ---------- */
+.topbar-nas { width: auto; padding: 0 10px; font-size: 12px; font-weight: 800; letter-spacing: -.02em; background: #eef2f8; color: #1e4eb5; white-space: nowrap; }
+.topbar-nas:active { background: #dfe7f5; }
+.cal-top-links { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+button.helper-link-row { border: 0; background: transparent; cursor: pointer; font: inherit; text-align: left; color: inherit; }
+.helper-card button.helper-link-row { font-weight: 800; font-size: 14px; padding: 10px 2px; border-radius: 10px; }
+.helper-card button.helper-link-row:active { background: #f4f5f7; }
+
+.notice-bar-wrap { flex: 0 0 auto; }
+.notice-bar {
+  margin: 8px 10px 0; border-radius: 14px; background: #fffbdc; border: 1.5px solid #ecd268;
+  box-shadow: 0 2px 8px rgba(17, 24, 39, .06); overflow: hidden;
+}
+.notice-head {
+  display: flex; align-items: center; gap: 7px; width: 100%; text-align: left; border: 0; background: transparent;
+  padding: 9px 11px 4px; color: var(--ink);
+}
+.notice-tag { flex: 0 0 auto; font-size: 11.5px; font-weight: 800; color: #7a5b00; background: #ffe98a; border-radius: 999px; padding: 2px 8px; white-space: nowrap; }
+.notice-title { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.notice-chev { flex: 0 0 auto; font-size: 15px; font-weight: 800; color: #8a6a00; width: 18px; text-align: center; }
+.notice-preview { padding: 0 11px 9px 11px; font-size: 12.5px; color: #5d4d00; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.notice-body { padding: 2px 12px 8px; font-size: 13.5px; line-height: 1.55; color: var(--ink); white-space: pre-wrap; word-break: break-word; }
+.notice-meta { padding: 0 12px 6px; font-size: 11px; font-weight: 600; color: #8a7a3d; }
+.notice-admin { display: flex; gap: 6px; flex-wrap: wrap; padding: 2px 11px 10px; }
+.room-notice-add { flex: 0 0 auto; padding: 6px 9px; font-size: 12px; }
+.room-notice-hist { flex: 0 0 auto; width: 32px; height: 32px; border: 0; border-radius: 999px; background: #f4f5f7; font-size: 15px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; }
+.room-notice-hist:active { background: #e9ebef; }
+.room-bar { gap: 6px; }
+
+.notice-sheet-actions { display: inline-flex; gap: 6px; align-items: center; }
+.notice-hist-list { display: flex; flex-direction: column; gap: 9px; padding-bottom: 8px; }
+.notice-hist-item { border: 1.5px solid var(--line); border-radius: 14px; padding: 10px 11px; background: #fff; }
+.notice-hist-item.active { border-color: #ecd268; background: #fffbdc; }
+.notice-hist-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.notice-hist-time { font-size: 11px; color: var(--sub); font-weight: 600; }
+.notice-hist-title { font-size: 14px; font-weight: 800; margin-top: 5px; word-break: keep-all; }
+.notice-hist-body { font-size: 13px; line-height: 1.55; color: var(--ink-2); margin-top: 4px; white-space: pre-wrap; word-break: break-word; }
+.notice-hist-meta { font-size: 11px; color: var(--sub-2); margin-top: 5px; font-weight: 600; }
+.notice-hist-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.notice-form { padding: 0 0 6px; gap: 12px; }
+.notice-form-actions { display: flex; gap: 8px; }
+
+.nas-empty-box { text-align: center; padding: 6px 2px 10px; }
+.nas-empty-icon { font-size: 40px; line-height: 1; }
+.nas-empty-title { font-size: 15.5px; font-weight: 800; margin: 8px 0 4px; }
+.nas-empty-box .card-sub { text-align: left; }
+.nas-smb-box { text-align: left; margin-top: 12px; padding: 10px 11px; border-radius: 12px; background: #f4f6f9; border: 1px solid var(--line); }
+.nas-smb-path { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; word-break: break-all; background: #fff; border: 1px solid var(--line); border-radius: 9px; padding: 8px 9px; margin: 6px 0 8px; }

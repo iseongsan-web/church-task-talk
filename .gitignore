@@ -17,3 +17,9 @@ tests/v160_ui_report.json
 tests/rooms_report.json
 tests/rooms_ui_report.json
 tests/calendar_report.json
+ops/nas-weekly-backup/config.json
+ops/nas-weekly-backup/logs/
+ops/nas-weekly-backup/*.log
+tests/v170_report.json
+tests/v170_ui_report.json
+tests/backup_report.json

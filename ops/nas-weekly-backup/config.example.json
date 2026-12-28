@@ -1,0 +1,18 @@
+{
+  "_설명": "이 파일을 같은 폴더의 config.json 으로 복사한 뒤 실제 값으로 바꿔 주세요. config.json·logs/ 는 .gitignore 로 제외되어 저장소에 올라가지 않습니다. 실제 IP·계정·토큰·드라이브 ID 는 절대 여기(예시 파일)에 적지 마세요.",
+
+  "mode": "local",
+
+  "sourceRoot": "G:\\공유드라이브\\인천성산교회 행정 파일 공용\\업무지시_자료",
+  "rcloneExe": "rclone",
+  "rcloneRemote": "gdrive:인천성산교회 행정 파일 공용/업무지시_자료",
+
+  "nasRoot": "\\\\NAS-IP\\backup\\업무지시_자료",
+  "stagingDir": "C:\\Temp\\church-task-talk-nas-staging",
+  "logDir": "C:\\ChurchTaskTalk\\nas-weekly-backup\\logs",
+
+  "manifestUrl": "https://script.google.com/macros/s/배포된_웹앱_ID/exec",
+  "adminToken": "여기에_관리자_초대_토큰",
+
+  "dryRun": false
+}
