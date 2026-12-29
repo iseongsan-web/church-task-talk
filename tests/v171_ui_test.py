@@ -72,12 +72,12 @@ def main():
     sw_text = (ROOT / 'sw.js').read_text(encoding='utf-8')
     app_text = (ROOT / 'app.js').read_text(encoding='utf-8')
     css_text = (ROOT / 'styles.css').read_text(encoding='utf-8')
-    check('index.html: ?v=1.7.6 자산·앱 v1.7.6',
-          'app.js?v=1.7.6' in html_text and 'styles.css?v=1.7.6' in html_text and 'manifest.json?v=1.7.6' in html_text and '앱 v1.7.6' in html_text)
-    check('sw.js: v9 캐시·SW_VERSION 1.7.1·?v=1.7.6 셸',
-          "CACHE_NAME = 'church-task-talk-v14'" in sw_text and "SW_VERSION = '1.7.6'" in sw_text and './app.js?v=1.7.6' in sw_text)
+    check('index.html: ?v=1.7.7 자산·앱 v1.7.7',
+          'app.js?v=1.7.7' in html_text and 'styles.css?v=1.7.7' in html_text and 'manifest.json?v=1.7.7' in html_text and '앱 v1.7.7' in html_text)
+    check('sw.js: v9 캐시·SW_VERSION 1.7.1·?v=1.7.7 셸',
+          "CACHE_NAME = 'church-task-talk-v15'" in sw_text and "SW_VERSION = '1.7.7'" in sw_text and './app.js?v=1.7.7' in sw_text)
     check('app.js: v1.7.1 개인별 NAS 함수·관리자 목록·비밀번호 저장 안내',
-          "var APP_VERSION = '1.7.6'" in app_text and 'function renderMyNasCard' in app_text and 'function saveMyNas' in app_text
+          "var APP_VERSION = '1.7.7'" in app_text and 'function renderMyNasCard' in app_text and 'function saveMyNas' in app_text
           and 'function resetMyNasUrl' in app_text and 'function renderAdminNas' in app_text and 'function saveAdminMemberNas' in app_text
           and '비밀번호는 보안상 앱에 저장하지 않아요. 브라우저/휴대폰 자동완성을 써 주세요.' in app_text)
     check('styles.css: v1.7.1 NAS 카드·관리자 NAS 스타일', '.nas-settings-card' in css_text and '.admin-nas-member' in css_text and '.nas-disabled-note' in css_text)
@@ -188,7 +188,7 @@ def main():
         admin.set_default_timeout(30000)
         admin.goto(BASE + '#token=' + ta)
         admin.wait_for_selector('.rooms-view .room-item[data-room-id="group"]')
-        check('상단 v1.7.1 · NAS 주소 없음 → 헤더 NAS ↗ 버튼 숨김', admin.inner_text('#topbarVer').strip() == 'v1.7.6' and admin.locator('#topBarNas').count() == 0, admin.inner_text('#topBar'))
+        check('상단 v1.7.1 · NAS 주소 없음 → 헤더 NAS ↗ 버튼 숨김', admin.inner_text('#topbarVer').strip() == 'v1.7.7' and admin.locator('#topBarNas').count() == 0, admin.inner_text('#topBar'))
 
         admin.locator('#tabBar button[data-view="settings"]').click()
         admin.wait_for_selector('#myNasCard')

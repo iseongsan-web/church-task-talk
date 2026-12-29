@@ -4,12 +4,12 @@
   "total": 40,
   "checks": [
     {
-      "name": "index.html: ?v=1.7.6 자산·앱 v1.7.6",
+      "name": "index.html: ?v=1.7.7 자산·앱 v1.7.7",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "sw.js: v14 캐시·SW_VERSION 1.7.6·?v=1.7.6 셸·wt-auth-v1·wt-thumb-v1 보존",
+      "name": "sw.js: v14 캐시·SW_VERSION 1.7.7·?v=1.7.7 셸·wt-auth-v1·wt-thumb-v1 보존",
       "ok": true,
       "detail": ""
     },
@@ -24,7 +24,7 @@
       "detail": ""
     },
     {
-      "name": "PC 1280: 상단 v1.7.6 · 헤더 NAS ↗ 표시(공통 기본값 있음)",
+      "name": "PC 1280: 상단 v1.7.7 · 헤더 NAS ↗ 표시(공통 기본값 있음)",
       "ok": true,
       "detail": ""
     },
@@ -64,7 +64,7 @@
       "detail": ""
     },
     {
-      "name": "모바일 390: 상단 v1.7.6 · 헤더 NAS ↗ 표시",
+      "name": "모바일 390: 상단 v1.7.7 · 헤더 NAS ↗ 표시",
       "ok": true,
       "detail": ""
     },
@@ -205,8 +205,8 @@
     }
   ],
   "timings_ms": {
-    "pc_modal_open_ms": 1.3,
-    "mobile_modal_open_ms": 1.2,
-    "my_nas_save_ms": 148.9
+    "pc_modal_open_ms": 1.6,
+    "mobile_modal_open_ms": 1.1,
+    "my_nas_save_ms": 147.1
   }
 }

@@ -45,6 +45,16 @@
 | **알림함** | 앱 안 알림 목록(읽음 처리), 앱을 열고 있을 때도 새 알림을 로컬 알림으로 표시(웹 푸시 미지원 브라우저의 대체) |
 | **관리자** | 교역자·직원 추가(이름·직군·직분·관리자 권한)·초대 링크 복사·카톡용 문구·링크 재발급·정보(이름/직군/직분) 수정·비활성화·완전 삭제, 예배 시간 억제 구간 편집, 자료 폴더 이름 변경, VAPID/릴레이 상태 보기 |
 
+## v1.7.7 변경 사항
+
+| 기능 | 내용 |
+| --- | --- |
+| **윈도우 탐색기 1클릭 열기 (v1.7.7)** | PC `NAS ↗` 시트(PC 내부 접속망)의 UNC 경로(`\\192.168.0.43` · `\\192.168.0.43\공유폴더[\하위]`)에 **「윈도우 탐색기로 열기 ↗」** 큰 노란 버튼을 둡니다. 이 버튼은 `<a href="isgnas://open?path=<encodeURIComponent(UNC)>">` 앵커라 누르면 등록된 연결 도우미가 사용자의 설정 경로를 Windows 탐색기로 바로 엽니다(한글 공유폴더·공백은 UTF-8 %인코딩 — `\\192.168.0.43\교회자료` → `isgnas://open?path=%5C%5C192.168.0.43%5C%EA%B5%90%ED%9A%8C%EC%9E%90%EB%A3%8C`). `http(s)` PC 주소는 기존 `열기 ↗`(`window.open`) 그대로이고, 휴대폰(http/FTP) 시트는 바뀌지 않습니다 |
+| **1회 연결 도우미 (v1.7.7)** | 버튼 아래 **「⬇ 1회 연결 도우미 다운로드」** → 브라우저에서 `SeongsanNAS_Setup.cmd`(순수 ASCII · CRLF)를 만들어 내려받습니다. 더블클릭 1번으로 `%LOCALAPPDATA%\SeongsanNAS\open_nas.ps1` 을 쓰고 **`HKCU\Software\Classes\isgnas`**(사용자 단위 — 관리자 권한·UAC 불필요)에 `URL Protocol` 과 `shell\open\command` = `powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "<확장된 절대경로>\open_nas.ps1" "%1"` 을 등록한 뒤 `OK! Setup complete.` 를 보여 줍니다. 교회 IP·경로·비밀번호는 파일에 넣지 않습니다(설정 경로는 URI 로만 전달). 같은 자리의 **「연결 해제」** → `SeongsanNAS_Uninstall.cmd`(HKCU 키 삭제 + `%LOCALAPPDATA%\SeongsanNAS` 삭제) |
+| **open_nas.ps1 안전 규칙 (v1.7.7)** | PowerShell 5.1 호환. `isgnas://open?path=` 만 허용(대소문자 무시) → `[System.Uri]::UnescapeDataString` → 제어문자 거부 → 끝 `\` 정리 → `..` 거부 → **UNC 허용 정규식**(`\\서버` · `\\서버\공유폴더[\하위]` 만, `& ; $ ( ) ' { }` 등 거부) → `System.Diagnostics.ProcessStartInfo`(UseShellExecute=false, Arguments = `"` + 경로 + `"`)로 `explorer.exe` 실행. `http://`·로컬 드라이브·기타 스킴은 거부하고 `%LOCALAPPDATA%\SeongsanNAS\last_error.txt` + 메시지 상자. 문자열 보간·Invoke-Expression 없음 |
+| **안내·보조 수단 (v1.7.7)** | 시트 안에 「처음 딱 1번만 … (관리자 권한 불필요 · 비밀번호 저장 없음)」 2줄 안내와 「처음 클릭할 때 뜨는 브라우저 창에서 **「항상 허용」**을 체크하면 다음부터 묻지도 않고 바로 열려요」 안내. 그 아래 **연결 도우미 없이 여는 방법** 상자에 `경로 복사` · `.bat 연결 명령 복사` · `Win + R` 안내 유지 |
+| **화면만 배포 (v1.7.7)** | `app.js` `APP_VERSION 1.7.7` · `index.html` `?v=1.7.7` · `sw.js` `SW_VERSION 1.7.7` · `CACHE_NAME church-task-talk-v15`(`wt-auth-v1` · `wt-thumb-v1` 보존). **`gas-backend/Code.gs` 변경 없음 — 서버 1.7.6(Apps Script 버전 14) 그대로**, GitHub Pages `main` 만 배포. 전체 시험 **1,949/1,949 통과**(v177 86 + v177 UI 39 포함) |
+
 ## v1.7.6 변경 사항
 
 | 기능 | 내용 |
@@ -286,6 +296,8 @@ python3 tests/v175_test.py          # v1.7.5 백엔드 131개 확인(PC/FTP 2열
 python3 tests/v175_ui_test.py       # v1.7.5 UI 46개 확인(PC·모바일 기기별 NAS 시트·4행 복사·토글·설정 두 칸·관리자 편집·<100ms)
 python3 tests/v176_test.py          # v1.7.6 백엔드 122개 확인(루트 UNC \\192.168.0.43 · 휴대폰 http(s) 주소 · 거부 규칙 · 비밀번호 거부 · 기본값 · 덮어쓰기 · 격리 · 캐시)
 python3 tests/v176_ui_test.py       # v1.7.6 UI 40개 확인(PC 루트 UNC 시트 · 모바일 http 시트 「열기 ↗」 · 설정 덮어쓰기 · 인라인 오류 · 관리자 편집 · <100ms)
+python3 tests/v177_test.py          # v1.7.7 검증 86개 확인(isgnas:// URI · SeongsanNAS_Setup.cmd ASCII·HKCU·base64→open_nas.ps1 · PS 5.1·UNC 허용/거부 규칙 재현 · Uninstall.cmd · 서버 1.7.6 유지)
+python3 tests/v177_ui_test.py       # v1.7.7 UI 39개 확인(PC 1클릭 버튼·도우미 다운로드 2종·한글/공백 폴더 URI·http 열기 유지·모바일 그대로·오류 0)
 python3 tests/backup_test.py        # NAS 백업 스크립트 38개 확인(정적 검사 + 규칙 미러 시뮬레이션)
 python3 tests/rooms_test.py         # 다중 채팅방 백엔드 97개 확인(채팅방 시트·rooms.list/create/update·1:1 중복 방지·멤버 전용 격리·푸시 수신자·task.assign·보관·정렬·안 읽음·근무시간)
 python3 tests/rooms_ui_test.py      # 다중 채팅방·일정·행정도우미 UI 58개 확인(6탭 390px·목록·만들기 시트 프리셋·1:1·방 설정·배정 미리 선택·알림 딥링크·월간 달력·흰색 불투명 시트·데스크톱 1280, 스크린샷 rooms-01~05)
@@ -301,4 +313,4 @@ python3 tests/calendar_test.py      # 일정·행정도우미 백엔드 29개 �
 - 선택된 파일 목록은 `max-height` 스크롤 영역에 **총 N개 · 용량** 요약과 **전체 비우기** 버튼과 함께 표시됩니다. 10MB를 넘는 파일은 칩에 **드라이브 직접** 배지가 붙고, 전송 시 브라우저가 공유드라이브로 직접 청크 업로드합니다.
 - 전송 중에는 진행 바와 `파일 3/12 · 42% · 공유드라이브 직접 업로드 중` 상태가 표시되고, 업로드 중 탭을 닫으려 하면 브라우저가 이탈 경고(`beforeunload`)를 띄웁니다. 중간에 실패하면 「남은 파일 다시 시도」 버튼으로 멈춘 파일부터 이어서 올립니다(이미 만들어진 업무·메시지에 그대로 붙음).
 - 업무 상세 대화방의 댓글 입력 영역(`.composer`)에도 파일을 끌어다 놓을 수 있습니다.
-- v1.5.0 부터 앱 핵심 파일은 **network-first** 라 새 배포가 바로 반영됩니다. 그래도 `index.html` 의 자산 쿼리(`?v=1.7.6`)와 `sw.js` 의 `CACHE_NAME`(`church-task-talk-v14`), `app.js` 의 `APP_VERSION`, `gas-backend/Code.gs` 의 `APP.VERSION` 은 함께 올립니다.
+- v1.5.0 부터 앱 핵심 파일은 **network-first** 라 새 배포가 바로 반영됩니다. 그래도 `index.html` 의 자산 쿼리(`?v=1.7.7`)와 `sw.js` 의 `CACHE_NAME`(`church-task-talk-v15`), `app.js` 의 `APP_VERSION` 은 함께 올립니다. `gas-backend/Code.gs` 의 `APP.VERSION` 은 서버 변경이 있을 때만 올립니다(v1.7.7 은 화면만 배포 — 서버 1.7.6 유지).

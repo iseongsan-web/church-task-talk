@@ -3,9 +3,9 @@
 """v1.7.4 정적·백엔드 검증 — 사진 카톡형 미리보기 · 고속 업로드(자동 최적화) · 사진 썸네일 API(file.thumb)
 
 [정적]
- · index.html: ?v=1.7.6 자산 · 앱 v1.7.6 · 새 라이트박스(1/4 카운터 · 이전/다음 · 원본 저장/열기 · 닫기 · 바깥 클릭 닫기)
- · sw.js: SW_VERSION 1.7.6 · CACHE_NAME church-task-talk-v14 · wt-auth-v1 보존
- · app.js: APP_VERSION 1.7.6 · 사진 최적화(optimizePhotoBlob·PHOTO_MAX_DIM 1600·품질 0.80·350KB/1600px 건너뛰기) ·
+ · index.html: ?v=1.7.7 자산 · 앱 v1.7.7 · 새 라이트박스(1/4 카운터 · 이전/다음 · 원본 저장/열기 · 닫기 · 바깥 클릭 닫기)
+ · sw.js: SW_VERSION 1.7.7 · CACHE_NAME church-task-talk-v15 · wt-auth-v1 보존
+ · app.js: APP_VERSION 1.7.7 · 사진 최적화(optimizePhotoBlob·PHOTO_MAX_DIM 1600·품질 0.80·350KB/1600px 건너뛰기) ·
    카톡형 그리드(attachmentsHtml·photo-grid) · 낙관 사진 말풍선(buildOptimisticPhotoAtts) · 썸네일(file.thumb→file.get 폴백) ·
    사진 묶음 병렬 업로드(동시 3) · 「원본 화질로 올리기」 토글(ls wt_photo_orig_v1)
  · styles.css: 사진 그리드·스켈레톤·업로드 오버레이·실패 배지·라이트박스·최적화 토글 스타일
@@ -56,8 +56,8 @@ def main():
     code_text = (ROOT / 'gas-backend' / 'Code.gs').read_text(encoding='utf-8')
 
     # ---------- 1. 정적 ----------
-    check('index.html: ?v=1.7.6 자산 · 앱 v1.7.6',
-          'app.js?v=1.7.6' in html_text and 'styles.css?v=1.7.6' in html_text and 'manifest.json?v=1.7.6' in html_text and '앱 v1.7.6' in html_text)
+    check('index.html: ?v=1.7.7 자산 · 앱 v1.7.7',
+          'app.js?v=1.7.7' in html_text and 'styles.css?v=1.7.7' in html_text and 'manifest.json?v=1.7.7' in html_text and '앱 v1.7.7' in html_text)
     check('index.html 라이트박스: 카운터 1/1 · 이전/다음 · 원본 저장/열기 · 닫기 · 바깥 클릭 닫기(백드롭)',
           'id="lightboxCounter"' in html_text and 'id="lightboxPrev"' in html_text and 'id="lightboxNext"' in html_text
           and 'id="lightboxSave"' in html_text and 'id="lightboxOpen"' in html_text
@@ -66,12 +66,12 @@ def main():
     check('index.html: 바깥 #lightbox 에 닫기 액션이 남아 있지 않음(사진·버튼 클릭이 닫힘으로 번지지 않게)',
           '<div id="lightbox" class="lightbox hidden" role="dialog"' in html_text
           and '<div id="lightbox" class="lightbox hidden" data-action="close-lightbox">' not in html_text)
-    check('sw.js: SW_VERSION 1.7.6 · CACHE_NAME church-task-talk-v14 · ?v=1.7.6 셸 · wt-auth-v1 보존',
-          "SW_VERSION = '1.7.6'" in sw_text and "CACHE_NAME = 'church-task-talk-v14'" in sw_text
-          and './app.js?v=1.7.6' in sw_text and "AUTH_CACHE_NAME = 'wt-auth-v1'" in sw_text)
+    check('sw.js: SW_VERSION 1.7.7 · CACHE_NAME church-task-talk-v15 · ?v=1.7.7 셸 · wt-auth-v1 보존',
+          "SW_VERSION = '1.7.7'" in sw_text and "CACHE_NAME = 'church-task-talk-v15'" in sw_text
+          and './app.js?v=1.7.7' in sw_text and "AUTH_CACHE_NAME = 'wt-auth-v1'" in sw_text)
 
-    check('app.js: APP_VERSION 1.7.6 · 최적화 상수(1600px·JPEG 0.80·350KB 건너뛰기·병렬 3)',
-          "var APP_VERSION = '1.7.6'" in app_text and "var PHOTO_MAX_DIM = 1600;" in app_text
+    check('app.js: APP_VERSION 1.7.7 · 최적화 상수(1600px·JPEG 0.80·350KB 건너뛰기·병렬 3)',
+          "var APP_VERSION = '1.7.7'" in app_text and "var PHOTO_MAX_DIM = 1600;" in app_text
           and "var PHOTO_JPEG_QUALITY = 0.80;" in app_text and "var PHOTO_SKIP_BYTES = 350 * 1024;" in app_text
           and "var PHOTO_UPLOAD_CONCURRENCY = 3;" in app_text and "var LS_PHOTO_ORIG = 'wt_photo_orig_v1';" in app_text)
     check('app.js: 사진 최적화 함수(optimizePhotoBlob·prepareUploadBlob·EXIF from-image·GIF/SVG 제외)',

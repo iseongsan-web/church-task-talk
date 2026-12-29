@@ -1,0 +1,207 @@
+{
+  "passed": 39,
+  "failed": 0,
+  "total": 39,
+  "checks": [
+    {
+      "name": "index.html: ?v=1.7.7 자산·앱 v1.7.7",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "sw.js: v15 캐시·SW_VERSION 1.7.7·?v=1.7.7 셸·wt-auth-v1·wt-thumb-v1 보존",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "app.js: v1.7.7 isgnas 1클릭·1회 연결 도우미 함수·액션",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "styles.css: v1.7.7 1클릭 버튼 스타일",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 1280: 상단 v1.7.7 · 헤더 NAS ↗ 표시",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC: NAS ↗ 클릭 → PC 내부 접속망 시트 즉시 열림(<100ms)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 시트: 「윈도우 탐색기로 열기 ↗」 앵커(#nasPcOpenBtn) · href=isgnas://open?path=%5C%5C192.168.0.43",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 시트: 1클릭 버튼이 눈에 띄는 큰 노란 버튼(높이 ≥44px · 글자 ≥15px · 굵게 · 시트 폭 꽉 채움 · 노란 배경 #FEE500)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 시트: 1클릭 버튼이 보조 수단(경로 복사 · .bat · Win+R 상자)보다 먼저 — 주 버튼으로 돋보임",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 시트: 경로 표시(\\192.168.0.43 · 공통 기본값) 그대로",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 시트: 2줄 안내 — 「처음 딱 1번만 「1회 연결 도우미」를 실행하면…」 · 「관리자 권한 불필요 · 비밀번호 저장 없음」",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 시트: 「1회 연결 도우미 다운로드」 버튼 · 「연결 해제」 버튼 표시",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 시트: 브라우저 첫 클릭 안내 — 「처음 클릭할 때 뜨는 브라우저 창에서 「항상 허용」을 체크하면…」",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 시트: 기존 보조 수단 유지 — 경로 복사 · .bat 연결 명령 복사 · Win + R 안내 · 루트 안내",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "「윈도우 탐색기로 열기 ↗」 클릭: 토스트 「탐색기로 여는 중…」 · 페이지 이동 없음 · JS 오류 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "「1회 연결 도우미 다운로드」 → SeongsanNAS_Setup.cmd 다운로드 · 토스트 안내",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Setup.cmd 내용: 순수 ASCII · CRLF · @echo off",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Setup.cmd: HKCU\\Software\\Classes\\isgnas · \"URL Protocol\" · URL:Seongsan NAS Explorer Launcher · shell\\open\\command",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Setup.cmd: 관리자 권한(HKLM·runas·UAC) 없음 · 비밀번호 저장(cmdkey·net use·savecred) 없음 · 교회 IP 하드코딩 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Setup.cmd: base64 페이로드 → open_nas.ps1 — isgnas://open?path= 만 허용 · UNC 정규식 · explorer.exe 실행",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "「연결 해제」 → SeongsanNAS_Uninstall.cmd 다운로드 · reg delete HKCU\\Software\\Classes\\isgnas · rmdir %LOCALAPPDATA%\\SeongsanNAS",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "보조: 경로 복사 → 클립보드 \\192.168.0.43",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "보조: .bat 연결 명령 복사 — net use \"\\\\192.168.0.43\" * · start \"\" \"\\\\192.168.0.43\" · 비밀번호 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "스크린샷 저장: v177-pc-nas-oneclick.png",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "한글 공유폴더 \\\\192.168.0.43\\교회자료 → href=isgnas://open?path=%5C%5C192.168.0.43%5C%EA%B5%90%ED%9A%8C%EC%9E%90%EB%A3%8C",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "한글 공유폴더: 경로 표시 그대로 · 개인 지정 배지 · 다운로드 버튼 표시",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "스크린샷 저장: v177-pc-korean-share.png",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "공백 폴더 \\\\192.168.0.43\\공유 폴더 → href=isgnas://open?path=%5C%5C192.168.0.43%5C%EA%B3%B5%EC%9C%A0%20%ED%8F%B4%EB%8D%94",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 주소=http(s) 웹 주소: 기존 「열기 ↗」 버튼(open-nas-pc-url · isgnas 앵커 없음 · 1회 연결 도우미 버튼 없음)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 웹 주소 「열기 ↗」: window.open(http://192.168.0.40:8000/, 새 창) 그대로",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "모바일 390: 상단 v1.7.7 · 헤더 NAS ↗ 표시",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "모바일: NAS ↗ 클릭 → 휴대폰 접속 시트 즉시 열림(<100ms)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "모바일: http://iseongsan7.ipdisk.co.kr · 「열기 ↗」 버튼 · isgnas 앵커 없음(휴대폰 화면 그대로)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "모바일 「열기 ↗」: window.open(http://iseongsan7.ipdisk.co.kr, 새 창) 그대로",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "모바일 PC 탭: 「윈도우 탐색기로 열기 ↗」 앵커(href=isgnas://open?path=%5C%5C192.168.0.43) · 다운로드 버튼 · 가로 넘침 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "스크린샷 저장: v177-mobile-pc-oneclick.png",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "콘솔·페이지 오류 0건",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "모달 열기 지연 <100ms (PC·모바일)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "읽기 전용 UI 시험 — 쓰기 API 호출 0(설정 저장·업무 생성 등 없음)",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "timings_ms": {
+    "pc_modal_open_ms": 1,
+    "setup_download_bytes": 4407,
+    "mobile_modal_open_ms": 1
+  }
+}

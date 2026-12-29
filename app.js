@@ -5,7 +5,7 @@
   /* =====================================================================
    * 0. 상수·상태
    * ===================================================================== */
-  var APP_VERSION = '1.7.6';   // index.html 의 ?v=1.7.6 · sw.js CACHE_NAME v14 · gas-backend APP.VERSION 과 함께 올린다
+  var APP_VERSION = '1.7.7';   // index.html 의 ?v=1.7.7 · sw.js CACHE_NAME v15 · gas-backend APP.VERSION 은 1.7.6 유지(v1.7.7 은 화면만)
   var SW_RELOAD_KEY = 'wt_sw_reloaded_at';
   var DEFAULT_API_URL = 'https://script.google.com/macros/s/AKfycbyX6-iEgmtZHEd11DFt9N85uL4x3GZJ6kAoGBKR3BKiogp_vKVE998UaboAuPJOOhae/exec';
   var LS_TOKEN = 'wt_token_v1';
@@ -624,6 +624,135 @@
     lines.push('start "" "' + win + '"');
     return lines.join('\r\n');
   }
+  /* v1.7.7: isgnas:// 프로토콜 URI — UNC(\\서버 또는 \\서버\공유폴더)만 · path= 는 encodeURIComponent(경로) */
+  function nasIsgnasUri(win) {
+    var w = nasPcWindowsPath(win);
+    if (w.indexOf('\\\\') !== 0 || w.length < 3) return '';
+    return 'isgnas://open?path=' + encodeURIComponent(w);
+  }
+  /* v1.7.7: 1회 연결 도우미가 설치하는 PowerShell 실행기(open_nas.ps1).
+   *  · 순수 ASCII(한글 공유폴더는 %1 의 URL 인코딩을 UnescapeDataString 으로 풀어서 처리)
+   *  · PowerShell 5.1 호환 문법만 사용(?? · && · 삼항연산자 없음)
+   *  · isgnas://open?path= 만 허용 → URL 디코드 → 제어문자 · .. · 비-UNC 거부 → ProcessStartInfo 로 explorer.exe 실행(문자열 보간 없음)
+   *  · 비밀번호·자격증명 저장 없음 · 관리자 권한 불필요 · 서버 주소 하드코딩 없음 */
+  function nasOpenPs1Script() {
+    var L = [
+      '# Seongsan NAS Explorer launcher (isgnas://) - per-user helper.',
+      '# No admin rights are needed and no password or credential is stored here.',
+      'param([Parameter(Position=0)][string]$Uri = \'\')',
+      '$ErrorActionPreference = \'Stop\'',
+      '$prefix = \'isgnas://open?path=\'',
+      '$dir = Join-Path $env:LOCALAPPDATA \'SeongsanNAS\'',
+      '',
+      'function Stop-WithMessage([string]$message) {',
+      '    try {',
+      '        if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }',
+      '        Set-Content -LiteralPath (Join-Path $dir \'last_error.txt\') -Value ((Get-Date -Format \'yyyy-MM-dd HH:mm:ss\') + \' \' + $message) -Encoding UTF8',
+      '    } catch { }',
+      '    try {',
+      '        Add-Type -AssemblyName PresentationFramework',
+      '        [System.Windows.MessageBox]::Show($message, \'Seongsan NAS\', [System.Windows.MessageBoxButton]::OK, [System.Windows.MessageBoxImage]::Warning) | Out-Null',
+      '    } catch { }',
+      '    exit 1',
+      '}',
+      '',
+      'try {',
+      '    $u = [string]$Uri',
+      '    if ($u.Length -le $prefix.Length -or -not $u.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) {',
+      '        Stop-WithMessage \'This is not an isgnas:// link. Open the NAS with the Explorer button in the task app.\'',
+      '    }',
+      '    $enc = $u.Substring($prefix.Length)',
+      '    $path = [System.Uri]::UnescapeDataString($enc)',
+      '    if ($path -match \'[\\x00-\\x1f\\x7f]\') { Stop-WithMessage \'The NAS path contains control characters.\' }',
+      '    $path = $path.TrimEnd([char]92)',
+      '    if ($path.Length -lt 3 -or $path -match \'\\\\\\.\\.(\\\\|$)\') { Stop-WithMessage \'The NAS path contains ".." and was rejected.\' }',
+      '    $rx = \'^\\\\\\\\[A-Za-z0-9._-]+(?:\\\\[^\\\\/:*?"<>|&;$()`\'\'{}\\r\\n]+)*$\'',
+      '    if ($path -notmatch $rx) { Stop-WithMessage \'Only a UNC path (\\\\server or \\\\server\\share) can be opened.\' }',
+      '    $psi = New-Object System.Diagnostics.ProcessStartInfo',
+      '    $psi.FileName = Join-Path $env:SystemRoot \'explorer.exe\'',
+      '    $psi.Arguments = \'"\' + $path + \'"\'',
+      '    $psi.UseShellExecute = $false',
+      '    [System.Diagnostics.Process]::Start($psi) | Out-Null',
+      '    exit 0',
+      '} catch {',
+      '    Stop-WithMessage (\'Could not open Windows Explorer: \' + $_.Exception.Message)',
+      '}'
+    ];
+    return L.join('\r\n') + '\r\n';
+  }
+  /* v1.7.7: 1회 연결 도우미 — SeongsanNAS_Setup.cmd(순수 ASCII · cmd 코드페이지 문제 없음).
+   *  · LOCALAPPDATA\SeongsanNAS\open_nas.ps1 작성(base64 → 바이트 그대로 기록, 인코딩 깨짐 없음)
+   *  · HKCU\Software\Classes\isgnas 등록(사용자 단위 — 관리자 권한·UAC 없음) · 레지스트리에는 확장된 절대 경로 기록
+   *  · shell\open\command = "%SystemRoot%\...\powershell.exe" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "<절대경로>\open_nas.ps1" "%1"
+   *  · 사용자 경로(%LOCALAPPDATA%)는 실행 시점에 cmd 가 확장 — 설치 파일 안에 교회 IP·경로를 넣지 않는다 */
+  function buildNasSetupCmd() {
+    var b64 = btoa(nasOpenPs1Script());
+    var CR = '\r\n';
+    var L = [];
+    L.push('@echo off');
+    L.push('setlocal EnableExtensions');
+    L.push('title Seongsan NAS Explorer Setup');
+    L.push('set "DIR=%LOCALAPPDATA%\\SeongsanNAS"');
+    L.push('mkdir "%DIR%" >nul 2>&1');
+    L.push('if not exist "%DIR%" goto fail');
+    L.push('set "PS=%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"');
+    L.push('if not exist "%PS%" goto fail');
+    L.push('(');
+    for (var i = 0; i < b64.length; i += 512) L.push('echo ' + b64.slice(i, i + 512));
+    L.push(') > "%DIR%\\payload.b64"');
+    L.push('"%PS%" -NoProfile -ExecutionPolicy Bypass -Command "$d=Join-Path $env:LOCALAPPDATA \'SeongsanNAS\'; [IO.File]::WriteAllBytes((Join-Path $d \'open_nas.ps1\'),[Convert]::FromBase64String([IO.File]::ReadAllText((Join-Path $d \'payload.b64\')))); Remove-Item -LiteralPath (Join-Path $d \'payload.b64\') -Force -ErrorAction SilentlyContinue; exit 0" >nul 2>&1');
+    L.push('if errorlevel 1 goto fail');
+    L.push('if not exist "%DIR%\\open_nas.ps1" goto fail');
+    L.push('reg add "HKCU\\Software\\Classes\\isgnas" /ve /t REG_SZ /d "URL:Seongsan NAS Explorer Launcher" /f >nul 2>&1');
+    L.push('if errorlevel 1 goto fail');
+    L.push('reg add "HKCU\\Software\\Classes\\isgnas" /v "URL Protocol" /t REG_SZ /d "" /f >nul 2>&1');
+    L.push('if errorlevel 1 goto fail');
+    L.push('reg add "HKCU\\Software\\Classes\\isgnas\\shell\\open\\command" /ve /t REG_SZ /d "\\"%PS%\\" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \\"%DIR%\\open_nas.ps1\\" \\"%%1\\"" /f >nul 2>&1');
+    L.push('if errorlevel 1 goto fail');
+    L.push('reg query "HKCU\\Software\\Classes\\isgnas\\shell\\open\\command" >nul 2>&1');
+    L.push('if errorlevel 1 goto fail');
+    L.push('echo.');
+    L.push('echo  OK! Setup complete.');
+    L.push('echo  Now go back to the task app and click [Open in Windows Explorer].');
+    L.push('echo  No admin rights needed. No password is stored.');
+    L.push('echo.');
+    L.push('pause');
+    L.push('exit /b 0');
+    L.push(':fail');
+    L.push('echo.');
+    L.push('echo  Setup failed. Please try again, or ask the administrator for help.');
+    L.push('echo.');
+    L.push('pause');
+    L.push('exit /b 1');
+    return L.join(CR) + CR;
+  }
+  function buildNasUninstallCmd() {
+    var L = [];
+    L.push('@echo off');
+    L.push('setlocal EnableExtensions');
+    L.push('title Seongsan NAS Explorer Uninstall');
+    L.push('reg delete "HKCU\\Software\\Classes\\isgnas" /f >nul 2>&1');
+    L.push('if exist "%LOCALAPPDATA%\\SeongsanNAS" rmdir /s /q "%LOCALAPPDATA%\\SeongsanNAS"');
+    L.push('echo.');
+    L.push('echo  Removed the Seongsan NAS Explorer link (isgnas://).');
+    L.push('echo.');
+    L.push('pause');
+    L.push('exit /b 0');
+    return L.join('\r\n') + '\r\n';
+  }
+  /* v1.7.7: 텍스트 파일 내려받기(Blob URL · <a download>) */
+  function downloadTextFile(filename, text, mime) {
+    try {
+      var blob = new Blob([text], { type: mime || 'application/octet-stream' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url; a.download = filename; a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () { try { if (a.parentNode) a.parentNode.removeChild(a); } catch (e1) { } try { URL.revokeObjectURL(url); } catch (e2) { } }, 2000);
+      return true;
+    } catch (e) { return false; }
+  }
   /* FTP URL 파싱 — FTP 주소(스킴+호스트) · 포트 · 폴더 경로로 나눈다. */
   function parseNasFtpUrl(url) {
     url = String(url || '').trim();
@@ -692,17 +821,27 @@
     } else {
       var win = nasPcWindowsPath(pc);
       var rootUnc = nasPcIsRootUnc(pc);
-      html += '<div class="nas-conn-box">' +
-        '<div class="field-label">PC 내부 접속망 경로 <span class="hint">Windows 탐색기 주소창에 붙여넣기</span></div>' +
+      var protoUri = nasIsgnasUri(win);
+      html += '<div class="nas-conn-box nas-oneclick-box" id="nasPcConnBox">' +
+        '<div class="field-label">PC 내부 접속망 경로 <span class="hint">Windows 탐색기에서 열 폴더</span></div>' +
         '<div class="nas-smb-path nas-pc-path" id="nasPcPathText">' + esc(win) + '</div>' +
+        (protoUri ? '<a class="btn btn-yellow btn-block nas-oneclick-btn" id="nasPcOpenBtn" href="' + esc(protoUri) + '" data-action="open-nas-pc-proto" data-uri="' + esc(protoUri) + '" role="button">윈도우 탐색기로 열기 ↗</a>' : '') +
+        '<p class="nas-oneclick-note" id="nasPcOneclickNote">처음 딱 1번만 <b>「1회 연결 도우미」</b>를 실행하면 그 다음부터 이 버튼으로 탐색기가 바로 열려요.<br><span class="nas-sec-tag">관리자 권한 불필요 · 비밀번호 저장 없음</span></p>' +
+        '<div class="row nas-setup-row">' +
+        '<button type="button" class="btn btn-soft btn-sm" id="nasSetupDownloadBtn" data-action="download-nas-setup">⬇ 1회 연결 도우미 다운로드</button>' +
+        '<button type="button" class="btn btn-ghost btn-sm nas-uninstall-link" id="nasUninstallDownloadBtn" data-action="download-nas-uninstall">연결 해제</button>' +
+        '</div>' +
+        '<p class="card-sub nas-allow-note" id="nasProtoAllowNote">처음 클릭할 때 뜨는 브라우저 창에서 <b>「항상 허용」</b>을 체크하면 다음부터 묻지도 않고 바로 열려요.</p>' +
+        '</div>' +
+        '<div class="nas-guide-box nas-guide-compact" id="nasPcFallbackBox">' +
+        '<div class="field-label">연결 도우미 없이 여는 방법</div>' +
         '<div class="row nas-conn-actions">' +
-        '<button type="button" class="btn btn-yellow btn-sm" id="nasPcCopyBtn" data-action="copy-nas-value" data-text="' + esc(win) + '" data-msg="PC 내부 접속망 경로를 복사했어요.">경로 복사</button>' +
+        '<button type="button" class="btn btn-soft btn-sm" id="nasPcCopyBtn" data-action="copy-nas-value" data-text="' + esc(win) + '" data-msg="PC 내부 접속망 경로를 복사했어요.">경로 복사</button>' +
         '<button type="button" class="btn btn-soft btn-sm" id="nasPcBatCopyBtn" data-action="copy-nas-pc-bat" data-msg="Windows 연결 명령을 복사했어요.">.bat 연결 명령 복사</button>' +
-        '</div></div>' +
-        '<div class="nas-guide-box"><div class="field-label">Windows 탐색기에서 여는 방법</div>' +
+        '</div>' +
         '<ol class="nas-guide"><li><b>Win + R</b> 을 누르거나 파일 탐색기 주소창을 클릭해요.</li><li>위 경로를 붙여넣고 <b>Enter</b> 를 누르면 ' + (rootUnc ? 'NAS 서버의 <b>공유 폴더 목록</b>이 열려요.' : '폴더가 열려요.') + '</li></ol></div>' +
         (rootUnc ? '<p class="card-sub nas-net-note" id="nasPcRootNote">서버 주소만 넣은 경우예요. 폴더를 바로 열고 싶으면 <b>\\\\서버\\공유폴더</b> 처럼 공유 폴더까지 적어 주세요.</p>' : '') +
-        '<p class="card-sub nas-net-note">같은 교회 내부망(교회 PC)에서만 열려요. 브라우저 보안상 웹 페이지에서 <b>\\\\서버</b> 경로를 바로 열 수 없어 복사·탐색기 안내로 연결합니다.</p>';
+        '<p class="card-sub nas-net-note">같은 교회 내부망(교회 PC)에서만 열려요. 「1회 연결 도우미」는 처음 1번만 실행하면 되고, 그 다음부터는 위 <b>「윈도우 탐색기로 열기 ↗」</b> 버튼으로 바로 열려요.</p>';
     }
     if (folderHint || userHint) {
       html += '<div class="nas-memo-view nas-sheet-memo">' +
@@ -6803,6 +6942,22 @@
       case 'copy-nas-pc-bat': {
         var bpc = nasPcPathSafe();
         if (bpc) copyWithFallback(nasPcBatSnippet(bpc, myNasInfo().userHint || ''), t.getAttribute('data-msg') || 'Windows 연결 명령을 복사했어요.');
+        break;
+      }
+      case 'open-nas-pc-proto': {
+        // v1.7.7: <a href="isgnas://open?path=..."> 의 기본 이동을 그대로 둔다(브라우저가 연결 도우미 실행 · preventDefault 금지).
+        if (String(t.getAttribute('data-uri') || '').indexOf('isgnas://open?path=') !== 0) break;
+        toast('탐색기로 여는 중… 처음이면 「1회 연결 도우미」를 먼저 실행해 주세요.', 3200);
+        break;
+      }
+      case 'download-nas-setup': {
+        var okSetup = downloadTextFile('SeongsanNAS_Setup.cmd', buildNasSetupCmd(), 'application/octet-stream');
+        toast(okSetup ? 'SeongsanNAS_Setup.cmd 를 내려받았어요. 다운로드 폴더에서 실행(더블클릭)해 주세요.' : '다운로드를 시작하지 못했어요.', 4200);
+        break;
+      }
+      case 'download-nas-uninstall': {
+        var okUn = downloadTextFile('SeongsanNAS_Uninstall.cmd', buildNasUninstallCmd(), 'application/octet-stream');
+        toast(okUn ? '연결 해제 파일(SeongsanNAS_Uninstall.cmd)을 내려받았어요.' : '다운로드를 시작하지 못했어요.', 3600);
         break;
       }
       case 'my-nas-reset-url': resetMyNasUrl(); break;

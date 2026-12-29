@@ -882,3 +882,19 @@ a.att-open-drive { color: #1e4eb5; font-weight: 800; font-size: 11.5px; text-dec
 .form-error[hidden], .form-error.hidden { display: none !important; }
 .nas-form-error { margin-top: 8px; }
 .admin-nas-error { margin-top: 6px; }
+
+/* ---------- v1.7.7: 윈도우 탐색기 1클릭 열기(isgnas://) · 1회 연결 도우미 ---------- */
+.nas-oneclick-box { background: #fffdf2; border-color: #f0dc6a; }
+.nas-oneclick-btn { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 50px; padding: 13px 14px; font-size: 16px; font-weight: 800; text-decoration: none; border-radius: 13px; box-shadow: 0 2px 0 rgba(17, 24, 39, .14); letter-spacing: -.2px; white-space: normal; line-height: 1.3; }
+.nas-oneclick-btn:active { transform: translateY(1px); box-shadow: none; }
+.nas-oneclick-note { margin: 8px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--ink-2); word-break: keep-all; }
+.nas-oneclick-note b { font-weight: 800; color: var(--ink); }
+.nas-sec-tag { display: inline-block; margin-top: 3px; font-size: 11px; font-weight: 700; color: #146c33; background: #dcf2e3; border-radius: 999px; padding: 2px 7px; }
+.nas-setup-row { gap: 6px; margin-top: 8px; flex-wrap: wrap; align-items: center; }
+.nas-setup-row .btn { flex: 0 0 auto; }
+.nas-uninstall-link { font-size: 11.5px; color: var(--sub); padding-left: 8px; padding-right: 8px; text-decoration: underline; }
+.nas-allow-note { margin: 8px 0 0; padding: 7px 9px; border-radius: 10px; background: #fff8e1; border: 1px solid #f0dc6a; color: #6b5200; font-weight: 600; }
+.nas-allow-note b { font-weight: 800; }
+.nas-guide-compact { padding: 9px 11px; }
+.nas-guide-compact .field-label { margin-bottom: 2px; }
+.nas-guide-compact .nas-conn-actions { margin: 4px 0 2px; }

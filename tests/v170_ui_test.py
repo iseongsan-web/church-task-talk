@@ -70,11 +70,11 @@ def main():
     sw_text = (ROOT / 'sw.js').read_text(encoding='utf-8')
     app_text = (ROOT / 'app.js').read_text(encoding='utf-8')
     css_text = (ROOT / 'styles.css').read_text(encoding='utf-8')
-    check('index.html: ?v=1.7.6 자산·앱 v1.7.6',
-          'app.js?v=1.7.6' in html_text and 'styles.css?v=1.7.6' in html_text and 'manifest.json?v=1.7.6' in html_text and '앱 v1.7.6' in html_text)
-    check('sw.js: v9 캐시·SW_VERSION 1.7.1·?v=1.7.6 셸', "CACHE_NAME = 'church-task-talk-v14'" in sw_text and "SW_VERSION = '1.7.6'" in sw_text and './app.js?v=1.7.6' in sw_text)
+    check('index.html: ?v=1.7.7 자산·앱 v1.7.7',
+          'app.js?v=1.7.7' in html_text and 'styles.css?v=1.7.7' in html_text and 'manifest.json?v=1.7.7' in html_text and '앱 v1.7.7' in html_text)
+    check('sw.js: v9 캐시·SW_VERSION 1.7.1·?v=1.7.7 셸', "CACHE_NAME = 'church-task-talk-v15'" in sw_text and "SW_VERSION = '1.7.7'" in sw_text and './app.js?v=1.7.7' in sw_text)
     check('app.js: APP_VERSION 1.7.1·공지 바/이전 공지/낙관 공지·NAS 함수 포함',
-          "var APP_VERSION = '1.7.6'" in app_text and 'function renderNoticeBarHtml' in app_text and 'function renderNoticeHistorySheet' in app_text
+          "var APP_VERSION = '1.7.7'" in app_text and 'function renderNoticeBarHtml' in app_text and 'function renderNoticeHistorySheet' in app_text
           and 'function submitNoticeEditor' in app_text and 'function openNasPortal' in app_text and 'function nasUrlSafe' in app_text)
     check('app.js: 관리자 전용 조건·동기 window.open·esc 렌더', 'state.me && state.me.isAdmin' in app_text and "window.open(url, '_blank', 'noopener,noreferrer')" in app_text and 'esc(n.title)' in app_text)
     check('styles.css: notice-bar·notice-admin·topbar-nas 스타일', '.notice-bar' in css_text and '.notice-admin' in css_text and '.topbar-nas' in css_text)
@@ -180,7 +180,7 @@ def main():
         admin.goto(BASE + '#token=' + ta)
         admin.wait_for_selector('#tabBar button[data-view="group"]')
         admin.wait_for_selector('.rooms-view .room-item[data-room-id="group"]')
-        check('상단 v1.7.1 · NAS 주소 없으면 헤더 NAS 버튼 숨김(v1.7.1 개인별 NAS)', admin.inner_text('#topbarVer').strip() == 'v1.7.6' and admin.locator('#topBarNas').count() == 0, admin.inner_text('#topBar'))
+        check('상단 v1.7.1 · NAS 주소 없으면 헤더 NAS 버튼 숨김(v1.7.1 개인별 NAS)', admin.inner_text('#topbarVer').strip() == 'v1.7.7' and admin.locator('#topBarNas').count() == 0, admin.inner_text('#topBar'))
 
         # v1.7.1: NAS 미설정 → 헤더 버튼 숨김, 설정의 「내 NAS 접속 설정」 카드에서 주소 없음 안내
         t_card0 = admin.evaluate('performance.now()')
