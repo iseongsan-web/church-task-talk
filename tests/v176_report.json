@@ -1,0 +1,621 @@
+{
+  "passed": 122,
+  "failed": 0,
+  "total": 122,
+  "checks": [
+    {
+      "name": "서버 버전 v1.7.6",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "프런트 v1.7.6 · sw v14 · ?v=1.7.6 자산",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "sw.js: wt-auth-v1·wt-thumb-v1 캐시 보존 상수 유지(activate 정리에서 제외)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "하드코딩 사설 IP 없음 (Code.gs)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "NAS 주소 하드코딩 없음 (Code.gs)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "하드코딩 사설 IP 없음 (app.js)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "NAS 주소 하드코딩 없음 (app.js)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "하드코딩 사설 IP 없음 (index.html)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "NAS 주소 하드코딩 없음 (index.html)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "하드코딩 사설 IP 없음 (sw.js)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "NAS 주소 하드코딩 없음 (sw.js)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "하드코딩 사설 IP 없음 (styles.css)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "NAS 주소 하드코딩 없음 (styles.css)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "서버: 루트 UNC 허용 정규식(공유폴더 선택) · normalizeNasMobileFtpUrl_ http(s) 분기",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "프런트: 루트 UNC·모바일 http(s) 헬퍼 · 열기 액션 · 인라인 오류 요소",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "프런트: 모바일 패널 http(s) 분기(주소 복사·열기 ↗·FTP 앱 안내·ftp:/스킴은 기존 4행 유지)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "프런트: PC 패널 루트 UNC 안내(공유 폴더 목록)·.bat·Win+R 안내 유지",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "프런트: 오류 문구에 루트 UNC·http 안내",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "styles.css: v1.7.6 인라인 오류(.form-error) 스타일",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "ping: version 1.7.6",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "루트 UNC \\\\192.168.0.43 저장: pcPathOwn=pcPath=\\\\192.168.0.43 · pcPathSource=own · enabled=true",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "루트 UNC 시트 저장값 그대로",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "루트 UNC 끝 백슬래시(\\\\192.168.0.43\\) → 떼고 \\\\192.168.0.43 로 정리",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 허용: \\\\nas-host → \\\\nas-host",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 허용: \\\\NAS-01 → \\\\NAS-01",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 허용: \\\\192.168.0.43\\ → \\\\192.168.0.43",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 허용: \\\\192.168.0.43\\업무자료 → \\\\192.168.0.43\\업무자료",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 허용: \\\\192.168.0.43\\업무자료\\ → \\\\192.168.0.43\\업무자료\\",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 허용: \\\\192.168.0.43\\share\\sub\\하위 → \\\\192.168.0.43\\share\\sub\\하위",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 허용: \\\\192.168.0.43\\공유 폴더 → \\\\192.168.0.43\\공유 폴더",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 허용: \\\\192.168.0.43 → \\\\192.168.0.43",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 허용: smb://192.168.0.43 → smb://192.168.0.43",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 허용: smb://192.168.0.43/업무자료 → smb://192.168.0.43/업무자료",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 허용: http://192.168.0.43 → http://192.168.0.43",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 허용: https://nas.internal.test/path?x=1 → https://nas.internal.test/path?x=1",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 거부: \\\\",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 거부: \\\\192.168.0.43\\\\",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 거부: \\\\192.168.0.43\\share\\\\",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 거부: \\\\bad host",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 거부: \\\\192.168.0.43\\a/b",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 거부: \\\\user:pass@192.168.0.43",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 거부: \\\\192.168.0.43\\업무:자료",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 거부: \\\\192.168.0.43\\업무*자료",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 거부: javascript:alert(1)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 거부: data:text/html,<b>x</b>",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 거부: vbscript:msgbox(1)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 거부: file:///C:/Windows",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 거부: ftp://192.168.0.43/x",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 거부: http://user:pass@192.168.0.43",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 거부: http://user@192.168.0.43",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 거부: smb://user:pass@192.168.0.43/sha",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 거부: 192.168.0.43",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 거부: 192.168.0.43\\share",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 거부: https://nas example.test/",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 거부: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 거부 오류 문구에 루트 UNC 안내(\\서버 · \\서버\\공유폴더)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 거부 후 저장값은 마지막 허용값 그대로",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 300자 허용(루트 UNC + 긴 하위) · 301자 거부",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "휴대폰 http 주소 저장: mobileFtpUrlOwn=mobileFtpUrl=http://iseongsan7.ipdisk.co.kr · mobileFtpSource=own",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "http 주소 시트 저장값 그대로",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "휴대폰 주소 허용: http://iseongsan7.ipdisk.co.kr → http://iseongsan7.ipdisk.co.kr",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "휴대폰 주소 허용: https://iseongsan7.ipdisk.co.kr → https://iseongsan7.ipdisk.co.kr",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "휴대폰 주소 허용: http://iseongsan7.ipdisk.co.kr/ → http://iseongsan7.ipdisk.co.kr/",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "휴대폰 주소 허용: http://iseongsan7.ipdisk.co.kr/ipdis → http://iseongsan7.ipdisk.co.kr/ipdisk/",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "휴대폰 주소 허용: http://192.168.0.43:8080 → http://192.168.0.43:8080",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "휴대폰 주소 허용: https://nas.example.test/path?x=1 → https://nas.example.test/path?x=1",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "휴대폰 주소 허용: http://iseongsan7.ipdisk.co.kr → http://iseongsan7.ipdisk.co.kr",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "휴대폰 주소 허용: ftp://iseongsan7.ipdisk.co.kr:21/업무자 → ftp://iseongsan7.ipdisk.co.kr:21/업무자료",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "휴대폰 주소 허용: iseongsan7.ipdisk.co.kr → ftp://iseongsan7.ipdisk.co.kr",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "휴대폰 주소 허용: iseongsan7.ipdisk.co.kr:2121/업무자료 → ftp://iseongsan7.ipdisk.co.kr:2121/업무자료",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "휴대폰 주소 거부: javascript:alert(1)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "휴대폰 주소 거부: data:text/html,x",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "휴대폰 주소 거부: vbscript:msgbox(1)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "휴대폰 주소 거부: file:///C:/x",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "휴대폰 주소 거부: gopher://host/x",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "휴대폰 주소 거부: http://user:pass@iseongsan7.ipdi",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "휴대폰 주소 거부: http://user@iseongsan7.ipdisk.co",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "휴대폰 주소 거부: https://u:p@host/x",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "휴대폰 주소 거부: ftp://u:p@host/x",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "휴대폰 주소 거부: http://bad host/x",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "휴대폰 주소 거부: http://",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "휴대폰 주소 거부: https://",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "휴대폰 주소 거부: http://host/a b",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "휴대폰 주소 거부: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "휴대폰 주소 거부: ftp://host:70000/x",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "휴대폰 주소 거부: host:0/x",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "휴대폰 주소 거부: //host/share",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "휴대폰 주소 거부 오류 문구에 http:// · https:// 안내",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "휴대폰 주소 거부 후 저장값은 마지막 허용값 그대로",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "기존 nasUrl 은 그대로 http(s)만: \\\\192.168.0.43 거부",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "비밀번호 필드 거부: password",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "비밀번호 필드 거부: nasPassword",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "비밀번호 필드 거부: ftpPassword",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "비밀번호 필드 거부: nasPcPassword",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "비밀번호 필드 거부: mobilePassword",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "비밀번호 필드 거부: smbPass",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "비밀번호 필드 거부: nas_pw",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "비밀번호 필드 거부: passwd",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "비밀번호 필드 거부: passphrase",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "비밀번호 필드 거부: ftpPw",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "교역자 시트에 비밀번호 문자열 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "빈 비밀번호 키는 조용히 무시(성공·응답에 비밀번호 없음)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "공통 기본값: 비관리자 변경 → FORBIDDEN",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "공통 기본값 저장: nasDefaultPcPath=\\\\192.168.0.43 · nasDefaultMobileFtpUrl=http://iseongsan7.ipdisk.co.kr",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "빈 멤버(김사무): 공통 루트 UNC·http 주소가 기본값으로 적용(default·enabled=true)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "일반 멤버 sync settings 에도 공통 기본값 내려옴",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "관리자 공통 기본값에 루트 UNC 끝 백슬래시 → 정리해 저장",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "본인 덮어쓰기: 개인 루트 UNC·https 가 공통 기본값보다 우선(own)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "본인 덮어쓰기 시트 반영",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "본인 값 비우면 공통 기본값(루트 UNC·http)으로 복귀(default)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "관리자 멤버 지정: 루트 UNC·http 주소 저장·개인 지정(own)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "관리자 멤버 지정: javascript: 거부",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "비관리자 sync: 다른 멤버(김사무) 주소 비노출·본인 것만",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "비관리자 sync: members[] 에 token·nas·nasPcPath 키 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "admin.members.list: 멤버 nas 새 필드 포함(pcPathOwn·mobileFtpUrlOwn)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "차단('N'): disabledByAdmin=true·enabled=false·루트 UNC·http 값 보존",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "차단 상태: 본인 수정 → FORBIDDEN",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "허용 복원('Y'): 루트 UNC·http 그대로 enabled=true",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "저장 시 dataVersion 갱신 · 옛 버전 since sync 는 최신값 반환",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "새 dataVersion sync(since): 경량 unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "CacheService MEMBERS 스냅샷에 새 루트 UNC·http 반영",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "<1,000ms: sync·NAS 저장(모의 백엔드 실행 시간)",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "timings_ms": {
+    "sync_ms": 0.38,
+    "my_nas_update_ms": 0.21
+  }
+}

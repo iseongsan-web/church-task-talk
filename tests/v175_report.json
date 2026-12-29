@@ -1,15 +1,15 @@
 {
-  "passed": 130,
+  "passed": 131,
   "failed": 0,
-  "total": 130,
+  "total": 131,
   "checks": [
     {
-      "name": "서버 버전 v1.7.5",
+      "name": "서버 버전 v1.7.6",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "프런트 v1.7.5 · sw v13 · ?v=1.7.5 자산",
+      "name": "프런트 v1.7.6 · sw v13 · ?v=1.7.6 자산",
       "ok": true,
       "detail": ""
     },
@@ -99,12 +99,12 @@
       "detail": ""
     },
     {
-      "name": "styles.css: v1.7.5 NAS 시트·분리 카드 스타일",
+      "name": "styles.css: v1.7.6 NAS 시트·분리 카드 스타일",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "ping: version 1.7.5",
+      "name": "ping: version 1.7.6",
       "ok": true,
       "detail": ""
     },
@@ -169,7 +169,7 @@
       "detail": ""
     },
     {
-      "name": "공통 PC 기본값 거부: \\\\host",
+      "name": "공통 PC 기본값 거부: \\\\host\\\\",
       "ok": true,
       "detail": ""
     },
@@ -184,7 +184,7 @@
       "detail": ""
     },
     {
-      "name": "공통 FTP 기본값 거부: http://host",
+      "name": "공통 FTP 기본값 거부: gopher://host",
       "ok": true,
       "detail": ""
     },
@@ -294,7 +294,12 @@
       "detail": ""
     },
     {
-      "name": "PC 경로 거부: \\\\hostOnly",
+      "name": "PC 경로 거부: \\\\hostOnly\\\\",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 거부: \\\\bad host",
       "ok": true,
       "detail": ""
     },
@@ -404,7 +409,7 @@
       "detail": ""
     },
     {
-      "name": "FTP 거부: http://host/path",
+      "name": "FTP 거부: gopher://host/path",
       "ok": true,
       "detail": ""
     },

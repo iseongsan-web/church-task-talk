@@ -876,3 +876,9 @@ a.att-open-drive { color: #1e4eb5; font-weight: 800; font-size: 11.5px; text-dec
 }
 .photo-grid.grid .photo-drive-link { aspect-ratio: 1 / 1; width: 100%; }
 .photo-err-text { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 4px; background: #e9eef2; color: #55606c; font-size: 11px; font-weight: 700; line-height: 1.3; border-radius: inherit; }
+
+/* ---------- v1.7.6: NAS 인라인 오류 메시지 · 루트 UNC(\\)192.168.0.x) 안내 ---------- */
+.form-error { margin: 6px 0 0; padding: 8px 10px; border-radius: 10px; background: #fff1f0; border: 1px solid #f3c2bd; color: #b42318; font-size: 12.5px; font-weight: 700; line-height: 1.45; word-break: keep-all; }
+.form-error[hidden], .form-error.hidden { display: none !important; }
+.nas-form-error { margin-top: 8px; }
+.admin-nas-error { margin-top: 6px; }

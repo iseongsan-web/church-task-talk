@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""v1.7.5 백엔드 검증 — PC 내부망·모바일 FTP 분리.
+"""v1.7.6 백엔드 검증 — PC 내부망·모바일 FTP 분리.
  · 「교역자」 시트 끝 2열(nasPcPath·nasMobileFtpUrl) 추가(기존 15열 유지·빈 값 하위 호환·없던 헤더 자동 보충)
  · 설정 시트 선택 기본값 nasDefaultPcPath·nasDefaultMobileFtpUrl(없으면 빈 값 폴백)
  · PC 경로 검증(UNC \\서버\공유폴더 · smb:// · http(s):// 허용 / javascript:·data:·vbscript:·file:·ftp:·계정포함 URL 거부)
@@ -58,10 +58,10 @@ def main():
     html_text = (ROOT / 'index.html').read_text(encoding='utf-8')
     sw_text = (ROOT / 'sw.js').read_text(encoding='utf-8')
     css_text = (ROOT / 'styles.css').read_text(encoding='utf-8')
-    check('서버 버전 v1.7.5', "VERSION: '1.7.5'" in code_text)
-    check('프런트 v1.7.5 · sw v13 · ?v=1.7.5 자산',
-          "var APP_VERSION = '1.7.5'" in app_text and "CACHE_NAME = 'church-task-talk-v13'" in sw_text
-          and "SW_VERSION = '1.7.5'" in sw_text and 'app.js?v=1.7.5' in html_text and '앱 v1.7.5' in html_text)
+    check('서버 버전 v1.7.6', "VERSION: '1.7.6'" in code_text)
+    check('프런트 v1.7.6 · sw v13 · ?v=1.7.6 자산',
+          "var APP_VERSION = '1.7.6'" in app_text and "CACHE_NAME = 'church-task-talk-v14'" in sw_text
+          and "SW_VERSION = '1.7.6'" in sw_text and 'app.js?v=1.7.6' in html_text and '앱 v1.7.6' in html_text)
     check('sw.js: wt-auth-v1·wt-thumb-v1 캐시 보존 상수 유지(activate 정리에서 제외)',
           "AUTH_CACHE_NAME = 'wt-auth-v1'" in sw_text and "THUMB_CACHE_NAME = 'wt-thumb-v1'" in sw_text
           and 'k !== AUTH_CACHE_NAME && k !== THUMB_CACHE_NAME' in sw_text)
@@ -86,7 +86,7 @@ def main():
           and '비밀번호는 보안상 앱에 저장하지 않아요. 브라우저/휴대폰 자동완성을 써 주세요.' in app_text
           and '비밀번호는 보안상 앱에 저장되지 않아요. FTP 앱에서 직접 입력해 주세요.' in app_text)
     check('프런트: 비밀번호 입력칸·type=password 없음', 'type="password"' not in app_text and 'id="nasPassword' not in app_text and 'id="myNasPw' not in app_text)
-    check('styles.css: v1.7.5 NAS 시트·분리 카드 스타일',
+    check('styles.css: v1.7.6 NAS 시트·분리 카드 스타일',
           all(c in css_text for c in ['.nas-device-tabs', '.nas-device-tab', '.nas-panel', '.nas-info-row', '.nas-section-pc', '.nas-section-mobile']))
 
     # ---------------------------------------------------------------
@@ -106,7 +106,7 @@ def main():
     ip1, io1, if1 = p1['id'], o1['id'], f1['id']
 
     ping = env.call_raw('ping')
-    check('ping: version 1.7.5', ping['ok'] and ping['data']['version'] == '1.7.5', ping)
+    check('ping: version 1.7.6', ping['ok'] and ping['data']['version'] == '1.7.6', ping)
 
     # ---------------------------------------------------------------
     # ① 스키마 — 교역자 17열 · 빈 값 하위 호환 · 없던 헤더 자동 보충
@@ -138,10 +138,10 @@ def main():
     # ---------------------------------------------------------------
     non_admin_def = env.call_raw('settings.update', to1, nasDefaultPcPath='\\\\192.168.0.10\\업무자료')
     check('공통 기본값: 비관리자 변경 → FORBIDDEN', non_admin_def['ok'] is False and non_admin_def['code'] == 'FORBIDDEN', non_admin_def)
-    for bad in ['javascript:alert(1)', 'file:///C:/x', 'ftp://host/x', '192.168.0.10', 'http://u:p@192.168.0.10', '\\\\host']:
+    for bad in ['javascript:alert(1)', 'file:///C:/x', 'ftp://host/x', '192.168.0.10', 'http://u:p@192.168.0.10', '\\\\host\\\\']:
         rb = env.call_raw('settings.update', admin_token, nasDefaultPcPath=bad)
         check(f'공통 PC 기본값 거부: {bad[:26]}', rb['ok'] is False and rb['code'] == 'BAD_REQUEST', rb)
-    for bad in ['javascript:alert(1)', 'data:text/html,x', 'http://host', 'ftp://u:p@host/x', 'ftp://host:99999/x', 'host name']:
+    for bad in ['javascript:alert(1)', 'data:text/html,x', 'gopher://host', 'ftp://u:p@host/x', 'ftp://host:99999/x', 'host name']:
         rb = env.call_raw('settings.update', admin_token, nasDefaultMobileFtpUrl=bad)
         check(f'공통 FTP 기본값 거부: {bad[:26]}', rb['ok'] is False and rb['code'] == 'BAD_REQUEST', rb)
     upd_def = env.ok('settings.update', admin_token,
@@ -169,7 +169,7 @@ def main():
         r = env.ok('settings.myNas.update', tp1, nasPcPath=g)
         check(f'PC 경로 허용: {g[:34]}', r['myNas']['pcPathOwn'] == g and r['myNas']['pcPath'] == g and r['myNas']['pcPathSource'] == 'own', r['myNas'])
     bad_pc = ['javascript:alert(1)', 'data:text/html,<b>x</b>', 'vbscript:msgbox(1)', 'file:///C:/Windows', 'ftp://host/share',
-              '192.168.0.10', '\\\\', '\\\\hostOnly', 'http://user:pass@192.168.0.10/share', 'smb://user:pass@nas.local/share',
+              '192.168.0.10', '\\\\', '\\\\hostOnly\\\\', '\\\\bad host', 'http://user:pass@192.168.0.10/share', 'smb://user:pass@nas.local/share',
               'https://nas example.test/', '\\\\host\\share\\..\\x' if False else '\\\\bad host\\share', 'x' * 301]
     for b in bad_pc:
         rb = env.call_raw('settings.myNas.update', tp1, nasPcPath=b)
@@ -199,7 +199,7 @@ def main():
         check(f'FTP 허용·정규화: {inp[:32]} → {exp}', r['myNas']['mobileFtpUrlOwn'] == exp and r['myNas']['mobileFtpUrl'] == exp
               and r['myNas']['mobileFtpSource'] == 'own', r['myNas'])
     bad_ftp = ['ftp://user:pass@host/path', 'ftp://user@host/path', 'javascript:alert(1)', 'data:text/html,x', 'vbscript:msgbox(1)',
-               'http://host/path', 'file:///C:/x', 'ftp://host:70000/x', 'host:0/x', 'ftp://host/a b', '//host/share', 'x' * 301, 'ftps://u:p@host']
+               'gopher://host/path', 'file:///C:/x', 'ftp://host:70000/x', 'host:0/x', 'ftp://host/a b', '//host/share', 'x' * 301, 'ftps://u:p@host']
     for b in bad_ftp:
         rb = env.call_raw('settings.myNas.update', tp1, nasMobileFtpUrl=b)
         check(f'FTP 거부: {b[:32]}', rb['ok'] is False and rb['code'] == 'BAD_REQUEST', rb)
@@ -350,7 +350,7 @@ def main():
     report = {'passed': passed, 'failed': failed, 'total': len(CHECKS), 'checks': CHECKS,
               'timings_ms': {'sync_ms': round(sync_ms, 1), 'my_nas_update_ms': round(upd_ms, 1)}}
     (ROOT / 'tests' / 'v175_report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
-    print(f'\n=== v1.7.5 백엔드 검증: {passed}/{len(CHECKS)} 통과, 실패 {failed} ===')
+    print(f'\n=== v1.7.6 백엔드 검증: {passed}/{len(CHECKS)} 통과, 실패 {failed} ===')
     return 0 if failed == 0 else 1
 
 

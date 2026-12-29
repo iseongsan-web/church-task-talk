@@ -4,27 +4,27 @@
   "total": 46,
   "checks": [
     {
-      "name": "index.html: ?v=1.7.5 자산·앱 v1.7.5",
+      "name": "index.html: ?v=1.7.6 자산·앱 v1.7.6",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "sw.js: v13 캐시·SW_VERSION 1.7.5·?v=1.7.5 셸·wt-auth-v1·wt-thumb-v1 보존",
+      "name": "sw.js: v13 캐시·SW_VERSION 1.7.6·?v=1.7.6 셸·wt-auth-v1·wt-thumb-v1 보존",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "app.js: v1.7.5 분리 NAS 함수·기기 판별·PC/FTP 패널",
+      "name": "app.js: v1.7.6 분리 NAS 함수·기기 판별·PC/FTP 패널",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "styles.css: v1.7.5 NAS 탭·패널·행 스타일",
+      "name": "styles.css: v1.7.6 NAS 탭·패널·행 스타일",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "PC 1280: 상단 v1.7.5 · 헤더 NAS ↗ 버튼 표시",
+      "name": "PC 1280: 상단 v1.7.6 · 헤더 NAS ↗ 버튼 표시",
       "ok": true,
       "detail": ""
     },
@@ -84,7 +84,7 @@
       "detail": ""
     },
     {
-      "name": "모바일 390: 상단 v1.7.5 · 헤더 NAS ↗ 표시",
+      "name": "모바일 390: 상단 v1.7.6 · 헤더 NAS ↗ 표시",
       "ok": true,
       "detail": ""
     },
@@ -169,7 +169,7 @@
       "detail": ""
     },
     {
-      "name": "설정 클라이언트 검증: #myNasMobileFtpUrl = http://host/x → 거부 토스트·서버 요청 없음",
+      "name": "설정 클라이언트 검증: #myNasMobileFtpUrl = javascript:alert(1) → 거부 토스트·서버 요청 없음",
       "ok": true,
       "detail": ""
     },
@@ -235,8 +235,8 @@
     }
   ],
   "timings_ms": {
-    "pc_modal_open_ms": 2.2,
-    "mobile_modal_open_ms": 1,
-    "my_nas_save_ms": 142.6
+    "pc_modal_open_ms": 1,
+    "mobile_modal_open_ms": 1.2,
+    "my_nas_save_ms": 141.6
   }
 }

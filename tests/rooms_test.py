@@ -97,7 +97,7 @@ def main():
     check('firstSetup: 전체 채팅방 행(id=group·type=all·name=전체 채팅방·active=Y·archived=N)',
           len(rooms0) == 1 and rooms0[0]['id'] == 'group' and rooms0[0]['type'] == 'all'
           and rooms0[0]['name'] == '전체 채팅방' and rooms0[0]['active'] == 'Y' and rooms0[0]['archived'] == 'N', rooms0)
-    check('기존 시트 스키마 불변: 메시지·첨부파일·읽음·업무·대상자 열 수 그대로 · 교역자 17열(v1.7.5 NAS 6열 추가)',
+    check('기존 시트 스키마 불변: 메시지·첨부파일·읽음·업무·대상자 열 수 그대로 · 교역자 17열(v1.7.6 NAS 6열 추가)',
           sheet_headers(env, '메시지') == ['id', 'taskId', 'seq', 'senderId', 'kind', 'body', 'createdAt', 'clientMsgId']
           and len(sheet_headers(env, '첨부파일')) == 10 and sheet_headers(env, '읽음') == ['taskId', 'memberId', 'lastReadSeq', 'updatedAt']
           and len(sheet_headers(env, '업무')) == 11 and len(sheet_headers(env, '대상자')) == 8 and len(sheet_headers(env, '교역자')) == 17,

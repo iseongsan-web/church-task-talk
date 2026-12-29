@@ -34,6 +34,8 @@
  *  · v1.7.5: PC 내부망·모바일 FTP 분리 — 시트 「교역자」 끝에 nasPcPath(UNC·smb://·http(s)://) · nasMobileFtpUrl(ftp·ftps·sftp 또는 호스트[:포트][/경로] → ftp://)
  *    2열 추가(빈 값 하위 호환) · 설정 시트 선택 기본값 nasDefaultPcPath · nasDefaultMobileFtpUrl(없으면 빈 값 폴백) ·
  *    URL 자격증명(user:pass@)·javascript:/data:/vbscript:/file: 거부 · 비밀번호 필드는 어떤 이름이든 거부
+ *  · v1.7.6: NAS 루트 UNC(\\192.168.0.x — 공유폴더 없이 서버만, 끝 \\ 선택) 허용 · 휴대폰 접속 주소에 http:// · https:// 허용(ipDISK 웹 등)
+ *    (루트 UNC \\서버 도 \\서버\공유폴더 와 같은 UNC 규칙으로 저장·표시, http(s) 는 nasUrl 과 같은 자격증명 거부 규칙)
  *
  * 공개 저장소에 비밀값(토큰·시트 ID)을 두지 않습니다. 모든 설정은 ScriptProperties 에 저장됩니다.
  */
@@ -41,7 +43,7 @@
 var APP = {
   NAME: '인천성산교회 업무지시',
   CODE: 'church-task-talk',
-  VERSION: '1.7.5',
+  VERSION: '1.7.6',
   TIME_ZONE: 'Asia/Seoul',
   PUBLIC_URL: 'https://iseongsan-web.github.io/church-task-talk/',
   PUBLIC_ORIGIN: 'https://iseongsan-web.github.io',
@@ -86,7 +88,8 @@ function normalizeNasUrl_(value) {
   if (hasUrlCredentials_(s)) return null;
   return s;
 }
-/* v1.7.5: PC 내부 접속망 주소 — UNC(\\서버\공유폴더) · smb:// · http:// · https:// 만 허용. 자격증명 포함 주소·file:// 등 거부. */
+/* v1.7.5: PC 내부 접속망 주소 — UNC(\\서버 또는 \\서버\공유폴더[\하위]) · smb:// · http:// · https:// 만 허용. 자격증명 포함 주소·file:// 등 거부.
+ * v1.7.6: 공유폴더 없는 루트 UNC(\\192.168.0.x · \\nas-host\)도 허용 — 끝 백슬래시만 있으면 떼고 \\서버 로 저장. */
 function normalizeNasPcPath_(value) {
   var s = String(value == null ? '' : value).trim();
   if (!s) return '';
@@ -94,7 +97,9 @@ function normalizeNasPcPath_(value) {
   if (/[\u0000-\u001f\u007f]/.test(s)) return null;
   if (hasUrlCredentials_(s)) return null;
   if (s.indexOf('\\\\') === 0) {
-    if (!/^\\\\[A-Za-z0-9._-]+\\[^\\/:*?"<>|\r\n]+(\\[^\\/:*?"<>|\r\n]+)*\\?$/.test(s)) return null;
+    // v1.7.6: \\서버 (루트 UNC) · \\서버\공유폴더 · \\서버\공유폴더\하위[\] 모두 허용
+    if (!/^\\\\[A-Za-z0-9._-]+(?:\\[^\\/:*?"<>|\r\n]+)*\\?$/.test(s)) return null;
+    if (/^\\\\[A-Za-z0-9._-]+\\$/.test(s)) s = s.slice(0, -1);   // \\서버\ → \\서버
     return s;
   }
   if (/^https?:\/\//i.test(s)) {
@@ -109,7 +114,8 @@ function normalizeNasPcPath_(value) {
   }
   return null;
 }
-/* v1.7.5: 휴대폰 FTP 주소 — ftp:// · ftps:// · sftp:// 또는 호스트[:포트][/경로] → ftp:// 로 정규화. 자격증명 포함 주소·타 스킴 거부. */
+/* v1.7.5: 휴대폰 FTP 주소 — ftp:// · ftps:// · sftp:// 또는 호스트[:포트][/경로] → ftp:// 로 정규화. 자격증명 포함 주소·타 스킴 거부.
+ * v1.7.6: http:// · https:// 도 허용(ipDISK 웹 주소 등 — normalizeNasUrl_ 과 같은 규칙, 그대로 저장). */
 function normalizeNasMobileFtpUrl_(value) {
   var s = String(value == null ? '' : value).trim();
   if (!s) return '';
@@ -118,6 +124,7 @@ function normalizeNasMobileFtpUrl_(value) {
   if (hasUrlCredentials_(s)) return null;
   var hasScheme = /^[a-z][a-z0-9+.\-]*:\/\//i.test(s) || (/^[a-z][a-z0-9+.\-]*:/i.test(s) && !/^[^\s\/:]+:\d{1,5}(?:\/|$)/.test(s));
   if (hasScheme) {
+    if (/^https?:\/\//i.test(s)) return normalizeNasUrl_(s);   // v1.7.6: http(s) 휴대폰 접속 주소(자격증명·공백 있으면 null)
     if (!/^(?:ftp|ftps|sftp):\/\/[^\/@\s]+(?:\/[^\s]*)?$/i.test(s)) return null;
     var auth = /^(?:ftp|ftps|sftp):\/\/([^\/]+)/i.exec(s);
     var pm = auth ? /:(\d{1,5})$/.exec(auth[1]) : null;
@@ -262,12 +269,12 @@ function nasPatchFromRequest_(req) {
   }
   if (req.nasPcPath !== undefined) {
     var pcp = normalizeNasPcPath_(req.nasPcPath);
-    if (pcp === null) throw appError_('PC 내부 접속망 주소는 \\\\서버\\공유폴더(UNC) · smb:// · http:// · https:// 형식만 쓸 수 있습니다. (계정·비밀번호가 들어간 주소는 저장할 수 없어요)', 'BAD_REQUEST');
+    if (pcp === null) throw appError_('PC 내부 접속망 주소는 \\\\서버 · \\\\서버\\공유폴더(UNC) · smb:// · http:// · https:// 형식만 쓸 수 있습니다. (계정·비밀번호가 들어간 주소는 저장할 수 없어요)', 'BAD_REQUEST');
     patch.nasPcPath = pcp;
   }
   if (req.nasMobileFtpUrl !== undefined) {
     var mftp = normalizeNasMobileFtpUrl_(req.nasMobileFtpUrl);
-    if (mftp === null) throw appError_('휴대폰 FTP 주소는 ftp:// · ftps:// · sftp:// 또는 서버주소[:포트][/경로] 형식만 쓸 수 있습니다. (계정·비밀번호가 들어간 주소는 저장할 수 없어요)', 'BAD_REQUEST');
+    if (mftp === null) throw appError_('휴대폰 접속 주소는 http:// · https:// · ftp:// · ftps:// · sftp:// 또는 서버주소[:포트][/경로] 형식만 쓸 수 있습니다. (계정·비밀번호가 들어간 주소는 저장할 수 없어요)', 'BAD_REQUEST');
     patch.nasMobileFtpUrl = mftp;
   }
   if (req.nasFolderHint !== undefined) patch.nasFolderHint = cleanText_(req.nasFolderHint, NAS_LIMITS.FOLDER_HINT);

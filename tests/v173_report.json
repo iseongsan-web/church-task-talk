@@ -4,7 +4,7 @@
   "total": 32,
   "checks": [
     {
-      "name": "index.html: ?v=1.7.5 자산 · 앱 v1.7.5",
+      "name": "index.html: ?v=1.7.6 자산 · 앱 v1.7.6",
       "ok": true,
       "detail": ""
     },
@@ -19,12 +19,12 @@
       "detail": ""
     },
     {
-      "name": "sw.js: SW_VERSION 1.7.5 · CACHE_NAME church-task-talk-v13 · ?v=1.7.5 셸 · wt-auth-v1 보존",
+      "name": "sw.js: SW_VERSION 1.7.6 · CACHE_NAME church-task-talk-v14 · ?v=1.7.6 셸 · wt-auth-v1 보존",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "app.js: APP_VERSION 1.7.5 · 최적화 상수(1600px·JPEG 0.80·350KB 건너뛰기·병렬 3)",
+      "name": "app.js: APP_VERSION 1.7.6 · 최적화 상수(1600px·JPEG 0.80·350KB 건너뛰기·병렬 3)",
       "ok": true,
       "detail": ""
     },
@@ -69,7 +69,7 @@
       "detail": ""
     },
     {
-      "name": "Code.gs: 서버 버전 1.7.5 · file.thumb 읽기 전용 · apiFileThumb_ · driveThumbMeta_ · thumbLinkWithSize_ · WT_TH_ 캐시",
+      "name": "Code.gs: 서버 버전 1.7.6 · file.thumb 읽기 전용 · apiFileThumb_ · driveThumbMeta_ · thumbLinkWithSize_ · WT_TH_ 캐시",
       "ok": true,
       "detail": ""
     },

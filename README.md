@@ -45,6 +45,16 @@
 | **알림함** | 앱 안 알림 목록(읽음 처리), 앱을 열고 있을 때도 새 알림을 로컬 알림으로 표시(웹 푸시 미지원 브라우저의 대체) |
 | **관리자** | 교역자·직원 추가(이름·직군·직분·관리자 권한)·초대 링크 복사·카톡용 문구·링크 재발급·정보(이름/직군/직분) 수정·비활성화·완전 삭제, 예배 시간 억제 구간 편집, 자료 폴더 이름 변경, VAPID/릴레이 상태 보기 |
 
+## v1.7.6 변경 사항
+
+| 기능 | 내용 |
+| --- | --- |
+| **NAS 루트 UNC 허용 (v1.7.6)** | PC 내부 접속망 주소에 공유폴더 없이 **서버만 적은 루트 UNC `\\192.168.0.43`**(끝 `\` 선택 — 떼고 `\\192.168.0.43` 로 정리)을 바로 입력·저장할 수 있습니다(`\\서버\공유폴더[\하위]` 도 그대로). 예전에는 `\\서버\공유폴더` 2단계만 통과해서 루트 UNC 가 「PC 내부 접속망 주소는 … 형식만 쓸 수 있습니다」로 조용히 거부되던 문제를 고쳤습니다(프런트 `safePcPath` · 서버 `normalizeNasPcPath_` 둘 다). `NAS ↗` PC 시트는 루트 UNC 도 경로 복사·`.bat` 연결 명령(`net use "\\192.168.0.43" *`)·Win+R → Enter(서버의 **공유 폴더 목록**이 열림) 안내를 그대로 보여 줍니다 |
+| **휴대폰 http(s) 주소 허용 (v1.7.6)** | 휴대폰 접속 주소에 **`http://` · `https://`**(예: `http://iseongsan7.ipdisk.co.kr` — ipDISK 웹)를 입력·저장할 수 있습니다(그대로 저장, `nasUrl` 과 같은 자격증명 거부 규칙). 모바일 `NAS ↗` 시트는 http(s) 값이면 주소를 깔끔히 보여 주고 **`주소 복사`** + **`열기 ↗`**(`window.open(url, '_blank', 'noopener,noreferrer')` — 휴대폰 브라우저·ipDISK 웹) 버튼을 띄워요. 같은 호스트의 **`ftp://<호스트>` (포트 21)** FTP 앱 참고 안내도 함께 보여 줍니다. `ftp://`·`ftps://`·`sftp://` 값은 기존 4행 복사 + `FTP 앱으로 열기` 그대로입니다 |
+| **인라인 오류 메시지 (v1.7.6)** | `설정 → 내 NAS 접속 설정`·`관리자 → 멤버별 NAS 권한·기본값 관리`·`자료 폴더 · 시스템 정보` 에서 잘못된 주소를 넣으면 저장 버튼 위에 **빨간 오류 상자**(`.form-error` · `#myNasError` · `.admin-nas-error` · `#systemFormError`)로 이유를 보여 줍니다(토스트만 보이고 끝나지 않음). 입력칸은 모두 그대로 편집 가능하고 각 폼에 `저장` 버튼이 있습니다 |
+| **보안 (v1.7.6)** | `javascript:` · `data:` · `vbscript:` · `file:` · `gopher:` · `user:pass@` 자격증명 URL · `http://user@host` · 공백 포함 주소 · 비밀번호 필드(어떤 이름이든)는 계속 거부합니다. 앱 코드에 교회 IP·NAS 주소를 하드코딩하지 않으며, 기본값은 `설정` 시트(`nasDefaultPcPath` · `nasDefaultMobileFtpUrl`)에만 저장됩니다 |
+| **백엔드 변경 있음 (v1.7.6)** | `gas-backend/Code.gs`: 서버 버전 `1.7.6`, `normalizeNasPcPath_` 루트 UNC 허용·`normalizeNasMobileFtpUrl_` http(s) 허용·오류 문구 갱신 → **Apps Script 새 버전(14) 재배포 필요**. `app.js` `APP_VERSION 1.7.6` · `index.html` `?v=1.7.6` · `sw.js` `SW_VERSION 1.7.6` · `CACHE_NAME church-task-talk-v14`(`wt-auth-v1` · `wt-thumb-v1` 보존). 시트 스키마 변경 없음(17열 그대로). 전체 시험 **1,729/1,729 통과** |
+
 ## v1.7.5 변경 사항
 
 | 기능 | 내용 |
@@ -272,8 +282,10 @@ python3 tests/v170_test.py          # v1.7.0 백엔드 93개 확인(공지 RBAC�
 python3 tests/v170_ui_test.py       # v1.7.0 UI 52개 확인(공지 바 접기/펼치기·이전 공지·관리자 낙관 CRUD·비관리자 읽기 전용·공통 NAS 열기·<1,000ms 타이밍)
 python3 tests/v171_test.py          # v1.7.1 백엔드 80개 확인(개인별 NAS 4열 스키마·본인 수정·관리자 지정·비노출·스킴/비밀번호 거부·차단·캐시 무효화)
 python3 tests/v171_ui_test.py       # v1.7.1 UI 44개 확인(내 NAS 카드 낙관 저장/롤백/되돌리기·관리자 멤버 목록 9명 390px·차단 숨김·XSS·<1,000ms)
-python3 tests/v175_test.py          # v1.7.5 백엔드 130개 확인(PC/FTP 2열 스키마·검증·자격증명/비밀번호 거부·기본값 폴백·격리·캐시 무효화)
+python3 tests/v175_test.py          # v1.7.5 백엔드 131개 확인(PC/FTP 2열 스키마·검증·자격증명/비밀번호 거부·기본값 폴백·격리·캐시 무효화)
 python3 tests/v175_ui_test.py       # v1.7.5 UI 46개 확인(PC·모바일 기기별 NAS 시트·4행 복사·토글·설정 두 칸·관리자 편집·<100ms)
+python3 tests/v176_test.py          # v1.7.6 백엔드 122개 확인(루트 UNC \\192.168.0.43 · 휴대폰 http(s) 주소 · 거부 규칙 · 비밀번호 거부 · 기본값 · 덮어쓰기 · 격리 · 캐시)
+python3 tests/v176_ui_test.py       # v1.7.6 UI 40개 확인(PC 루트 UNC 시트 · 모바일 http 시트 「열기 ↗」 · 설정 덮어쓰기 · 인라인 오류 · 관리자 편집 · <100ms)
 python3 tests/backup_test.py        # NAS 백업 스크립트 38개 확인(정적 검사 + 규칙 미러 시뮬레이션)
 python3 tests/rooms_test.py         # 다중 채팅방 백엔드 97개 확인(채팅방 시트·rooms.list/create/update·1:1 중복 방지·멤버 전용 격리·푸시 수신자·task.assign·보관·정렬·안 읽음·근무시간)
 python3 tests/rooms_ui_test.py      # 다중 채팅방·일정·행정도우미 UI 58개 확인(6탭 390px·목록·만들기 시트 프리셋·1:1·방 설정·배정 미리 선택·알림 딥링크·월간 달력·흰색 불투명 시트·데스크톱 1280, 스크린샷 rooms-01~05)
@@ -289,4 +301,4 @@ python3 tests/calendar_test.py      # 일정·행정도우미 백엔드 29개 �
 - 선택된 파일 목록은 `max-height` 스크롤 영역에 **총 N개 · 용량** 요약과 **전체 비우기** 버튼과 함께 표시됩니다. 10MB를 넘는 파일은 칩에 **드라이브 직접** 배지가 붙고, 전송 시 브라우저가 공유드라이브로 직접 청크 업로드합니다.
 - 전송 중에는 진행 바와 `파일 3/12 · 42% · 공유드라이브 직접 업로드 중` 상태가 표시되고, 업로드 중 탭을 닫으려 하면 브라우저가 이탈 경고(`beforeunload`)를 띄웁니다. 중간에 실패하면 「남은 파일 다시 시도」 버튼으로 멈춘 파일부터 이어서 올립니다(이미 만들어진 업무·메시지에 그대로 붙음).
 - 업무 상세 대화방의 댓글 입력 영역(`.composer`)에도 파일을 끌어다 놓을 수 있습니다.
-- v1.5.0 부터 앱 핵심 파일은 **network-first** 라 새 배포가 바로 반영됩니다. 그래도 `index.html` 의 자산 쿼리(`?v=1.7.5`)와 `sw.js` 의 `CACHE_NAME`(`church-task-talk-v13`), `app.js` 의 `APP_VERSION`, `gas-backend/Code.gs` 의 `APP.VERSION` 은 함께 올립니다.
+- v1.5.0 부터 앱 핵심 파일은 **network-first** 라 새 배포가 바로 반영됩니다. 그래도 `index.html` 의 자산 쿼리(`?v=1.7.6`)와 `sw.js` 의 `CACHE_NAME`(`church-task-talk-v14`), `app.js` 의 `APP_VERSION`, `gas-backend/Code.gs` 의 `APP.VERSION` 은 함께 올립니다.
