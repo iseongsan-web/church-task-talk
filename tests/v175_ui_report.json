@@ -1,0 +1,242 @@
+{
+  "passed": 46,
+  "failed": 0,
+  "total": 46,
+  "checks": [
+    {
+      "name": "index.html: ?v=1.7.5 자산·앱 v1.7.5",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "sw.js: v13 캐시·SW_VERSION 1.7.5·?v=1.7.5 셸·wt-auth-v1·wt-thumb-v1 보존",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "app.js: v1.7.5 분리 NAS 함수·기기 판별·PC/FTP 패널",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "styles.css: v1.7.5 NAS 탭·패널·행 스타일",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 1280: 상단 v1.7.5 · 헤더 NAS ↗ 버튼 표시",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC: NAS ↗ 클릭 → PC 내부 접속망 시트 즉시 열림(<100ms·서버 호출 없음)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 시트: UNC 경로 그대로 표시·개인 지정 배지·경로 복사 버튼·.bat 명령 버튼",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 시트: Windows 탐색기 2줄 안내(Win + R · 주소창 붙여넣기 → Enter)·폴더/아이디 힌트",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 시트: 탭 2개(PC·휴대폰)와 토글 버튼 「휴대폰 FTP 보기」",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 복사: 클립보드에 UNC 경로·토스트",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": ".bat 연결 명령: net use + /user:lee01 * (비밀번호 하드코딩 없음) + 시작 경로",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "스크린샷 저장: v175-nas-pc-modal.png",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 시트에서 토글 → 휴대폰 FTP 뷰: FTP 주소·포트·폴더·아이디 4행·토글 문구 「PC 내부 접속망 보기」",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC HTTP 경로: 「열기 ↗」 버튼 표시·경로 복사 버튼",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC HTTP 경로 「열기 ↗」: window.open(http://… , 새 창)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC smb:// 경로: Windows UNC(\\\\192.168.0.40\\업무자료)로 변환해 복사·안내",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "모바일 390: 상단 v1.7.5 · 헤더 NAS ↗ 표시",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "모바일: NAS ↗ 클릭 → 휴대폰 FTP 시트 즉시 열림(<100ms·기기 판별)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "모바일 FTP 시트: FTP 주소·포트·폴더 경로·아이디 4행 각각 복사 버튼(1탭 복사)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "모바일 FTP 시트: 「FTP 앱으로 열기」 링크 = ftp://host:21/path · 앱 안내(Cx 파일 탐색기·Solid Explorer·ipDISK) · 비밀번호 저장 안내",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "모바일 FTP 복사: nasFtpHost → ftp://iseongsan7.ipdisk.co.kr",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "모바일 FTP 복사: nasFtpPort → 21",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "모바일 FTP 복사: nasFtpPath → /업무자료",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "모바일 FTP 복사: nasFtpUser → lee01",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "모바일 390: NAS 시트 가로 넘침 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "스크린샷 저장: v175-nas-mobile-ftp-modal.png",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "모바일 시트 토글 → PC 내부 접속망 뷰(UNC 경로·Windows 안내)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "설정 카드: 🖥️ PC (내부 접속망) · 📱 휴대폰 (FTP) 두 칸 + 기존 웹 주소(하위 호환) + 비밀번호 저장 안내",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "설정 카드: 현재 저장된 PC 경로·FTP 주소·힌트 문구 표시",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "스크린샷 저장: v175-nas-settings.png",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "설정 클라이언트 검증: #myNasPcPath = javascript:alert(1) → 거부 토스트·서버 요청 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "설정 클라이언트 검증: #myNasPcPath = http://lee:pass@192.168.0. → 거부 토스트·서버 요청 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "설정 클라이언트 검증: #myNasMobileFtpUrl = ftp://lee:pass@host/x → 거부 토스트·서버 요청 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "설정 클라이언트 검증: #myNasMobileFtpUrl = http://host/x → 거부 토스트·서버 요청 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "설정 저장: 서버 시트에 nasPcPath·nasMobileFtpUrl(ftp:// 정규화)·메모 반영",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "설정 저장 후 카드: 정규화된 FTP 주소 입력칸·지금 적용값 표시",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "저장 뒤 NAS 시트: 새 FTP 주소·포트 2121·폴더 /청년부 반영",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "관리자 멤버 편집 폼: PC 경로(.admin-nas-pc)·휴대폰 FTP(.admin-nas-mobile) 입력칸",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "관리자 저장: 시트 nasPcPath·nasMobileFtpUrl·메모 반영·행에 개인 지정·미니 주소 표시",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "시스템 정보: 공통 PC 내부 접속망·공통 휴대폰 FTP 기본값 입력칸",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "시스템 저장: 설정 시트 nasDefaultPcPath·nasDefaultMobileFtpUrl 반영",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "공통 기본값 멤버(모바일): 공통 기본값 배지·공통 FTP 주소/포트/폴더 분해 표시",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "공통 기본값 멤버 토글 → PC 공통 UNC 표시·공통 기본값 배지",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "NAS 미설정 멤버: 헤더 NAS ↗ 버튼 숨김",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "콘솔·페이지 오류 0건",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "모달 열기 지연 <100ms (모두)",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "timings_ms": {
+    "pc_modal_open_ms": 2.2,
+    "mobile_modal_open_ms": 1,
+    "my_nas_save_ms": 142.6
+  }
+}

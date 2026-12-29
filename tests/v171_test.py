@@ -55,16 +55,16 @@ def main():
     html_text = (ROOT / 'index.html').read_text(encoding='utf-8')
     sw_text = (ROOT / 'sw.js').read_text(encoding='utf-8')
     css_text = (ROOT / 'styles.css').read_text(encoding='utf-8')
-    check('서버 버전 v1.7.4', "VERSION: '1.7.4'" in code_text)
-    check('프런트 v1.7.1 · sw v9 · ?v=1.7.4 자산',
-          "var APP_VERSION = '1.7.4'" in app_text and "CACHE_NAME = 'church-task-talk-v12'" in sw_text
-          and "SW_VERSION = '1.7.4'" in sw_text and 'app.js?v=1.7.4' in html_text and '앱 v1.7.4' in html_text)
+    check('서버 버전 v1.7.4', "VERSION: '1.7.5'" in code_text)
+    check('프런트 v1.7.1 · sw v9 · ?v=1.7.5 자산',
+          "var APP_VERSION = '1.7.5'" in app_text and "CACHE_NAME = 'church-task-talk-v13'" in sw_text
+          and "SW_VERSION = '1.7.5'" in sw_text and 'app.js?v=1.7.5' in html_text and '앱 v1.7.5' in html_text)
     ip_re = re.compile(r'\b(?:192\.168|10\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}\b')
     for label, txt in (('Code.gs', code_text), ('app.js', app_text), ('index.html', html_text), ('sw.js', sw_text), ('styles.css', css_text)):
         check(f'하드코딩 사설 IP 없음 ({label})', not ip_re.search(txt), ip_re.findall(txt)[:3])
         check(f'NAS 주소 하드코딩 없음 ({label})', "nasPortalUrl: 'http" not in txt and "nasUrl: 'http" not in txt)
-    check('스키마: 비밀번호 열 없음(교역자 4개 열은 nasEnabled·nasUrl·nasFolderHint·nasUserHint)',
-          "'nasEnabled', 'nasUrl', 'nasFolderHint', 'nasUserHint']" in code_text and 'nasPassword' not in code_text.split('SHEETS = {', 1)[1].split('};', 1)[0])
+    check('스키마: 비밀번호 열 없음(교역자 NAS 6열: nasEnabled·nasUrl·nasFolderHint·nasUserHint·nasPcPath·nasMobileFtpUrl)',
+          "'nasEnabled', 'nasUrl', 'nasFolderHint', 'nasUserHint', 'nasPcPath', 'nasMobileFtpUrl']" in code_text and 'nasPassword' not in code_text.split('SHEETS = {', 1)[1].split('};', 1)[0])
     check('서버: URL http/https 외 스킴 거부(normalizeNasUrl_)', 'function normalizeNasUrl_' in code_text and '!/^https?:\\/\\/[^\\s]+$/i.test(s)' in code_text)
     check('서버: 비밀번호 거부 함수 assertNoNasPassword_ · 응답은 본인 myNas 만',
           'function assertNoNasPassword_' in code_text and 'function resolveMyNas_' in code_text
@@ -109,15 +109,15 @@ def main():
     ip1, io1, if1 = p1['id'], o1['id'], f1['id']
 
     ping = env.call_raw('ping')
-    check('ping: version 1.7.4', ping['ok'] and ping['data']['version'] == '1.7.4', ping)
+    check('ping: version 1.7.5', ping['ok'] and ping['data']['version'] == '1.7.5', ping)
 
     # ---------------------------------------------------------------
     # ① 스키마 — 「교역자」 끝에 NAS 4열 추가 · 기존 11열 유지 · 하위 호환
     # ---------------------------------------------------------------
     hdr = sheet_headers(env, '교역자')
-    check('교역자 시트 헤더 15열(기존 11열 + nasEnabled·nasUrl·nasFolderHint·nasUserHint)',
+    check('교역자 시트 헤더 17열(기존 11열 + nasEnabled·nasUrl·nasFolderHint·nasUserHint·nasPcPath·nasMobileFtpUrl)',
           hdr == ['id', 'token', 'name', 'role', 'isAdmin', 'active', 'createdAt', 'lastAccessAt', 'notifyJson', 'group', 'flexHours',
-                  'nasEnabled', 'nasUrl', 'nasFolderHint', 'nasUserHint'], hdr)
+                  'nasEnabled', 'nasUrl', 'nasFolderHint', 'nasUserHint', 'nasPcPath', 'nasMobileFtpUrl'], hdr)
     # 기존 행(빈 값) 호환 — 새 컬럼이 비어 있어도 정상
     s_p1_0 = env.ok('sync', tp1)
     my0 = s_p1_0.get('myNas') or s_p1_0['me'].get('myNas')

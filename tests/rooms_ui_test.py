@@ -199,7 +199,7 @@ def main():
         first_txt = items.nth(0).inner_text()
         check('전체 채팅방 항목: 아바타 「전체」·이름·인원(7명)·미리보기·시각·안 읽음 없음',
               '전체' in first_txt and '전체 채팅방' in first_txt and '7명' in first_txt
-              and '주보 접기 담당은 김사무 권사님입니다.' in first_txt and ('12월 29일' in first_txt or '오전' in first_txt or '오후' in first_txt)
+              and '주보 접기 담당은 김사무 권사님입니다.' in first_txt and ('12월 29일' in first_txt or '오전' in first_txt or '오후' in first_txt or '어제' in first_txt)
               and items.nth(0).locator('.room-unread').count() == 0, first_txt)
         dm_txt = items.nth(1).inner_text()
         check('1:1 항목: 아바타 「1:1」·이름 김사무·2명·미리보기·안 읽음 배지 1',

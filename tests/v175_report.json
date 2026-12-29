@@ -1,0 +1,661 @@
+{
+  "passed": 130,
+  "failed": 0,
+  "total": 130,
+  "checks": [
+    {
+      "name": "서버 버전 v1.7.5",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "프런트 v1.7.5 · sw v13 · ?v=1.7.5 자산",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "sw.js: wt-auth-v1·wt-thumb-v1 캐시 보존 상수 유지(activate 정리에서 제외)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "하드코딩 사설 IP 없음 (Code.gs)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "NAS 주소 하드코딩 없음 (Code.gs)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "하드코딩 사설 IP 없음 (app.js)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "NAS 주소 하드코딩 없음 (app.js)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "하드코딩 사설 IP 없음 (index.html)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "NAS 주소 하드코딩 없음 (index.html)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "하드코딩 사설 IP 없음 (sw.js)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "NAS 주소 하드코딩 없음 (sw.js)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "하드코딩 사설 IP 없음 (styles.css)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "NAS 주소 하드코딩 없음 (styles.css)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "스키마: 교역자 17열(기존 15열 + nasPcPath·nasMobileFtpUrl), 비밀번호 열 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "서버: normalizeNasPcPath_·normalizeNasMobileFtpUrl_·hasUrlCredentials_·기본값 설정 함수",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "서버: nasPatchFromRequest_ 가 nasPcPath·nasMobileFtpUrl 패치",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "프런트: safePcPath·safeMobileFtpUrl·기기 판별·PC/FTP 패널·토글 함수 포함",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "프런트: 설정 카드 PC·모바일 두 칸(myNasPcPath·myNasMobileFtpUrl) · 토글 문구 · 비밀번호 저장 안내",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "프런트: 비밀번호 입력칸·type=password 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "styles.css: v1.7.5 NAS 시트·분리 카드 스타일",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "ping: version 1.7.5",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "교역자 시트 헤더 17열(기존 11 + NAS 6열)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "하위 호환: 새 열 비어 있고 공통 기본값도 없음 → enabled=false·pcPath·mobileFtpUrl 빈 값",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "myNas 새 필드(pcPath·pcPathOwn·pcPathSource·mobileFtpUrl·mobileFtpUrlOwn·mobileFtpSource·globalPcPath·globalMobileFtpUrl)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "설정 기본값(설정 시트에 없음): nasDefaultPcPath·nasDefaultMobileFtpUrl 빈 값 폴백",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "기존 15열 시트에 없던 새 열 2개는 머리글만 자동 보충(ensureSheetColumns_ — 기존 값 유지)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "ensureSheetColumns_ 가 헤더 이름이 이미 맞는 열은 건드리지 않음(15열 전체 일치)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "공통 기본값: 비관리자 변경 → FORBIDDEN",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "공통 PC 기본값 거부: javascript:alert(1)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "공통 PC 기본값 거부: file:///C:/x",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "공통 PC 기본값 거부: ftp://host/x",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "공통 PC 기본값 거부: 192.168.0.10",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "공통 PC 기본값 거부: http://u:p@192.168.0.10",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "공통 PC 기본값 거부: \\\\host",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "공통 FTP 기본값 거부: javascript:alert(1)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "공통 FTP 기본값 거부: data:text/html,x",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "공통 FTP 기본값 거부: http://host",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "공통 FTP 기본값 거부: ftp://u:p@host/x",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "공통 FTP 기본값 거부: ftp://host:99999/x",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "공통 FTP 기본값 거부: host name",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "공통 기본값 저장: PC UNC 그대로 · 모바일은 ftp:// 로 정규화",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "공통 기본값 적용(빈 멤버): pcPath=공통 UNC·pcPathSource=default·mobileFtpUrl=공통 FTP·enabled=true",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "공통 기본값은 일반 멤버 sync settings 에도 내려옴",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "me.myNas 와 최상위 myNas 동일",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 허용: \\\\192.168.0.10\\업무자료",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 허용: \\\\NAS-TEST\\backup\\업무지시_자료",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 허용: \\\\nas.local\\공유 폴더\\하위",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 허용: smb://192.168.0.10/업무자료",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 허용: smb://nas.local/share",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 허용: http://192.168.0.10",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 허용: https://nas.internal.test/path?x=1",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 거부: javascript:alert(1)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 거부: data:text/html,<b>x</b>",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 거부: vbscript:msgbox(1)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 거부: file:///C:/Windows",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 거부: ftp://host/share",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 거부: 192.168.0.10",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 거부: \\\\",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 거부: \\\\hostOnly",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 거부: http://user:pass@192.168.0.10/",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 거부: smb://user:pass@nas.local/shar",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 거부: https://nas example.test/",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 거부: \\\\bad host\\share",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 거부: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 거부 후 저장값 그대로(마지막 허용값)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 앞뒤 공백 제거 저장",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 300자 허용 · 301자 거부",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC 경로 비우기 → 공통 PC 기본값으로 폴백(pcPathSource=default)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "FTP 허용·정규화: ftp://iseongsan7.ipdisk.co.kr:21 → ftp://iseongsan7.ipdisk.co.kr:21/업무자료",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "FTP 허용·정규화: ftp://host → ftp://host",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "FTP 허용·정규화: ftps://host:990/path → ftps://host:990/path",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "FTP 허용·정규화: sftp://host:22/share → sftp://host:22/share",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "FTP 허용·정규화: iseongsan7.ipdisk.co.kr:21/업무자료 → ftp://iseongsan7.ipdisk.co.kr:21/업무자료",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "FTP 허용·정규화: 192.168.0.5 → ftp://192.168.0.5",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "FTP 허용·정규화: nas.local:2121/share → ftp://nas.local:2121/share",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "FTP 거부: ftp://user:pass@host/path",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "FTP 거부: ftp://user@host/path",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "FTP 거부: javascript:alert(1)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "FTP 거부: data:text/html,x",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "FTP 거부: vbscript:msgbox(1)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "FTP 거부: http://host/path",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "FTP 거부: file:///C:/x",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "FTP 거부: ftp://host:70000/x",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "FTP 거부: host:0/x",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "FTP 거부: ftp://host/a b",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "FTP 거부: //host/share",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "FTP 거부: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "FTP 거부: ftps://u:p@host",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "FTP 거부 후 저장값 그대로",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "FTP 비우기 → 공통 FTP 기본값 폴백(mobileFtpSource=default)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "기존 웹 주소(nasUrl)도 계정·비밀번호 포함 URL 거부",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "웹주소만 있을 때 PC 폴백: pcPath=공통 nasPortalUrl·pcPathSource=portal·mobileFtpUrl 빈 값",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "개인 nasUrl 있으면 PC 폴백: pcPath=개인 웹주소·pcPathSource=ownUrl",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "개인 PC 경로가 최우선(pcPathSource=own)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "FTP 만 있어도 enabled=true·pcPath 빈 값",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PC·FTP·웹주소 모두 없으면 enabled=false",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "비밀번호 필드 거부: password",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "비밀번호 필드 거부: nasPassword",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "비밀번호 필드 거부: nas_password",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "비밀번호 필드 거부: ftpPassword",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "비밀번호 필드 거부: nasPcPassword",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "비밀번호 필드 거부: mobilePassword",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "비밀번호 필드 거부: smbPass",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "비밀번호 필드 거부: nas_pw",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "비밀번호 필드 거부: passwd",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "비밀번호 필드 거부: passphrase",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "관리자 지정에서도 비밀번호 필드 거부",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "교역자 시트 어디에도 비밀번호 문자열 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "빈 비밀번호 키는 조용히 무시(성공·응답에 비밀번호 없음)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "비관리자: admin.member.nas.update → FORBIDDEN",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "비관리자: admin.members.list → FORBIDDEN",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "관리자 지정: 멤버 nas 새 필드 반영(pcPath·mobileFtpUrl·folderHint·userHint·enabled)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "관리자 지정 직후 해당 멤버 sync 에 즉시 반영",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "관리자 지정 검증: 잘못된 PC 경로·FTP 거부",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "관리자 지정: 잘못된 nasEnabled → BAD_REQUEST · 없는 멤버 → NOT_FOUND",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "admin.members.list: 전체 멤버·각 nas 새 필드 포함",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "admin.members.list: 비밀번호 필드 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "비관리자 sync: 다른 멤버 새 PC/FTP 주소·아이디 비노출",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "비관리자 sync: 본인 새 필드 포함",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "비관리자 sync: members[] 에 token·nas·nasPcPath 키 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "비관리자 sync: 다른 멤버 문자열이 관리자 목록 포함 응답 외에 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "관리자 N: enabled=false·disabledByAdmin=true·새 필드 데이터 보존",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "차단 상태: 본인 수정 시도 → FORBIDDEN·값 변경 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "관리자 Y 복원: 새 필드 그대로 enabled=true",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "본인 수정 응답 dataVersion 갱신",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "옛 dataVersion sync(since): unchanged 아님·새 FTP 주소 즉시 반영",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "새 dataVersion sync(since): 경량 unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "CacheService MEMBERS 스냅샷 최신 값",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "비업무 시간 sync: 본인 myNas 새 필드 포함·다른 멤버 비노출",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "<1,000ms: sync·NAS 저장(모의 백엔드 실행 시간)",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "timings_ms": {
+    "sync_ms": 0.5,
+    "my_nas_update_ms": 0.2
+  }
+}

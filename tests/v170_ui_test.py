@@ -70,11 +70,11 @@ def main():
     sw_text = (ROOT / 'sw.js').read_text(encoding='utf-8')
     app_text = (ROOT / 'app.js').read_text(encoding='utf-8')
     css_text = (ROOT / 'styles.css').read_text(encoding='utf-8')
-    check('index.html: ?v=1.7.4 자산·앱 v1.7.4',
-          'app.js?v=1.7.4' in html_text and 'styles.css?v=1.7.4' in html_text and 'manifest.json?v=1.7.4' in html_text and '앱 v1.7.4' in html_text)
-    check('sw.js: v9 캐시·SW_VERSION 1.7.1·?v=1.7.4 셸', "CACHE_NAME = 'church-task-talk-v12'" in sw_text and "SW_VERSION = '1.7.4'" in sw_text and './app.js?v=1.7.4' in sw_text)
+    check('index.html: ?v=1.7.5 자산·앱 v1.7.5',
+          'app.js?v=1.7.5' in html_text and 'styles.css?v=1.7.5' in html_text and 'manifest.json?v=1.7.5' in html_text and '앱 v1.7.5' in html_text)
+    check('sw.js: v9 캐시·SW_VERSION 1.7.1·?v=1.7.5 셸', "CACHE_NAME = 'church-task-talk-v13'" in sw_text and "SW_VERSION = '1.7.5'" in sw_text and './app.js?v=1.7.5' in sw_text)
     check('app.js: APP_VERSION 1.7.1·공지 바/이전 공지/낙관 공지·NAS 함수 포함',
-          "var APP_VERSION = '1.7.4'" in app_text and 'function renderNoticeBarHtml' in app_text and 'function renderNoticeHistorySheet' in app_text
+          "var APP_VERSION = '1.7.5'" in app_text and 'function renderNoticeBarHtml' in app_text and 'function renderNoticeHistorySheet' in app_text
           and 'function submitNoticeEditor' in app_text and 'function openNasPortal' in app_text and 'function nasUrlSafe' in app_text)
     check('app.js: 관리자 전용 조건·동기 window.open·esc 렌더', 'state.me && state.me.isAdmin' in app_text and "window.open(url, '_blank', 'noopener,noreferrer')" in app_text and 'esc(n.title)' in app_text)
     check('styles.css: notice-bar·notice-admin·topbar-nas 스타일', '.notice-bar' in css_text and '.notice-admin' in css_text and '.topbar-nas' in css_text)
@@ -180,7 +180,7 @@ def main():
         admin.goto(BASE + '#token=' + ta)
         admin.wait_for_selector('#tabBar button[data-view="group"]')
         admin.wait_for_selector('.rooms-view .room-item[data-room-id="group"]')
-        check('상단 v1.7.1 · NAS 주소 없으면 헤더 NAS 버튼 숨김(v1.7.1 개인별 NAS)', admin.inner_text('#topbarVer').strip() == 'v1.7.4' and admin.locator('#topBarNas').count() == 0, admin.inner_text('#topBar'))
+        check('상단 v1.7.1 · NAS 주소 없으면 헤더 NAS 버튼 숨김(v1.7.1 개인별 NAS)', admin.inner_text('#topbarVer').strip() == 'v1.7.5' and admin.locator('#topBarNas').count() == 0, admin.inner_text('#topBar'))
 
         # v1.7.1: NAS 미설정 → 헤더 버튼 숨김, 설정의 「내 NAS 접속 설정」 카드에서 주소 없음 안내
         t_card0 = admin.evaluate('performance.now()')
@@ -333,15 +333,24 @@ def main():
         admin.wait_for_selector('#topBarNas')
         check('공통 주소 저장 후: 헤더 NAS 버튼·설정 NAS 바로가기 표시', admin.is_visible('#topBarNas') and admin.is_visible('#settingsNasLink'))
 
-        # NAS 설정됨 → 클릭 즉시 동기 window.open (await 없음)
+        # v1.7.5: NAS 설정됨 → 클릭 즉시 기기별 NAS 시트(모바일 390 → 휴대폰 FTP 뷰 · 서버 호출 없음)
         admin.evaluate('window.__opened = []; window.__t0 = performance.now()')
         admin.locator('#topBarNas').click()
-        admin.wait_for_function('window.__opened.length === 1', timeout=3000)
-        opened = admin.evaluate('({u: window.__opened[0].u, delta: window.__opened[0].t - window.__t0})')
-        TIMINGS['nas_open_popup_ms'] = round(opened['delta'], 1)
-        check('NAS 설정됨: 클릭 핸들러 안에서 동기 window.open(주소 정확·await 없음) < 1,000ms',
+        admin.wait_for_selector('#nasMobilePanel')
+        opened0 = admin.evaluate('({sheet: !document.getElementById("sheetWrap").classList.contains("hidden"), delta: performance.now() - window.__t0, txt: document.getElementById("nasMobilePanel").innerText})')
+        TIMINGS['nas_open_popup_ms'] = round(opened0['delta'], 1)
+        check('NAS 설정됨: 클릭 즉시 기기별 NAS 시트(모바일→휴대폰 FTP 뷰·FTP 미설정 안내·<1,000ms)',
+              opened0['sheet'] and '아직 휴대폰 FTP 주소가 설정되지 않았어요' in opened0['txt'] and opened0['delta'] < 1000, opened0)
+        # 토글 → PC 내부 접속망 보기: 공통 웹 주소 폴백 + 「열기 ↗」
+        admin.locator('#nasViewToggle').click()
+        admin.wait_for_selector('#nasPcPanel')
+        check('PC 내부 접속망 보기: 공통 기본 웹 주소 폴백 표시·「열기 ↗」 버튼',
+              'https://nas.example.test/portal' in admin.inner_text('#nasPcPathText') and admin.locator('#nasPcOpenBtn').count() == 1, admin.inner_text('#nasPcPanel'))
+        opened = admin.evaluate('(function(){ window.__opened = []; var el = document.getElementById("nasPcOpenBtn"); var t0 = performance.now(); el.click(); var t1 = performance.now(); return {u: window.__opened.length ? window.__opened[0].u : "", delta: window.__opened.length ? window.__opened[0].t - t0 : 9999, sync: t1 - t0}; })()')
+        check('PC 「열기 ↗」: 클릭 핸들러 안에서 동기 window.open(주소 정확·await 없음) < 1,000ms',
               opened['u'] == 'https://nas.example.test/portal' and opened['delta'] < 1000, opened)
-        check('NAS 설정됨: 안내 시트가 뜨지 않음', admin.locator('#sheetWrap.hidden').count() == 1)
+        admin.locator('#sheetWrap .sheet-title [data-action="close-sheet"]').click()
+        admin.wait_for_function("document.getElementById('sheetWrap').classList.contains('hidden')", timeout=3000)
         admin.screenshot(path=str(SHOTS / 'v170-03-nas-button-header.png'))
 
         # 데스크톱 스크린샷용 상태로 복귀: 다시 전체 채팅방 화면(방 안 유지)

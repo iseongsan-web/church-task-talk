@@ -5,7 +5,7 @@
   /* =====================================================================
    * 0. 상수·상태
    * ===================================================================== */
-  var APP_VERSION = '1.7.4';   // index.html 의 ?v=1.7.4 · sw.js CACHE_NAME v12 · gas-backend APP.VERSION 과 함께 올린다
+  var APP_VERSION = '1.7.5';   // index.html 의 ?v=1.7.5 · sw.js CACHE_NAME v13 · gas-backend APP.VERSION 과 함께 올린다
   var SW_RELOAD_KEY = 'wt_sw_reloaded_at';
   var DEFAULT_API_URL = 'https://script.google.com/macros/s/AKfycbyX6-iEgmtZHEd11DFt9N85uL4x3GZJ6kAoGBKR3BKiogp_vKVE998UaboAuPJOOhae/exec';
   var LS_TOKEN = 'wt_token_v1';
@@ -83,7 +83,7 @@
     notices: {}, noticeUi: { editor: null, historyRoomId: '', busy: false },
     outbox: [],
     swReg: null, swHadController: false,
-    adminView: null, sheetOpen: false, sheetKind: '',
+    adminView: null, sheetOpen: false, sheetKind: '', nasSheetView: '',
     syncing: false, loggedIn: false, sendingMsg: false, sendingTask: false, statusBusy: false,
     dataVersion: '', lastSyncAt: 0, swPendingReload: false, manualCopyText: '', authChecking: false, notifyPrefs: null,
     uploadOriginalQuality: false, lightbox: null,
@@ -457,18 +457,70 @@
       return d && Array.isArray(d.rooms) ? d.rooms : null;
     } catch (e) { return null; }
   }
-  /* ---------- v1.7.0 NAS 바로가기 · v1.7.1 개인별 NAS 설정 (로컬 캐시 우선 + 서버 무효화) ---------- */
+  /* ---------- v1.7.0 NAS 바로가기 · v1.7.1 개인별 NAS 설정 · v1.7.5 PC 내부망·모바일 FTP 분리 (로컬 캐시 우선 + 서버 무효화) ---------- */
+  function hasUrlCredsJs(u) {
+    var m = /^[a-z][a-z0-9+.\-]*:\/\/([^\/?#]*)/i.exec(String(u || '').trim());
+    return !!(m && m[1].indexOf('@') >= 0);
+  }
   function safeHttpUrl(u, max) {
     u = String(u == null ? '' : u).trim();
     if (!u || u.length > (max || 500)) return '';
     if (/[\u0000-\u001f\u007f\s]/.test(u)) return '';
     if (!/^https?:\/\/[^\s]+$/i.test(u)) return '';
+    if (hasUrlCredsJs(u)) return '';
     return u;
+  }
+  /* v1.7.5: PC 내부 접속망 주소 — UNC(\\서버\공유폴더) · smb:// · http:// · https:// 만 허용(서버 normalizeNasPcPath_ 와 같은 규칙). */
+  function safePcPath(u, max) {
+    u = String(u == null ? '' : u).trim();
+    if (!u || u.length > (max || 300)) return '';
+    if (/[\u0000-\u001f\u007f]/.test(u)) return '';
+    if (hasUrlCredsJs(u)) return '';
+    if (u.indexOf('\\\\') === 0) {
+      if (!/^\\\\[A-Za-z0-9._-]+\\[^\\/:*?"<>|\r\n]+(\\[^\\/:*?"<>|\r\n]+)*\\?$/.test(u)) return '';
+      return u;
+    }
+    if (/^https?:\/\//i.test(u)) {
+      if (/\s/.test(u)) return '';
+      if (!/^https?:\/\/[^\s\/?#@]+(\/[^\s]*)?$/i.test(u)) return '';
+      return u;
+    }
+    if (/^smb:\/\//i.test(u)) {
+      if (/\s/.test(u)) return '';
+      if (!/^smb:\/\/[A-Za-z0-9._-]+(?:\/[^\s]*)?$/i.test(u)) return '';
+      return u;
+    }
+    return '';
+  }
+  /* v1.7.5: 휴대폰 FTP 주소 — ftp:// · ftps:// · sftp:// 또는 호스트[:포트][/경로] → ftp:// 정규화(서버 규칙과 동일). */
+  function safeMobileFtpUrl(u, max) {
+    u = String(u == null ? '' : u).trim();
+    if (!u || u.length > (max || 300)) return '';
+    if (/[\u0000-\u001f\u007f\s]/.test(u)) return '';
+    if (hasUrlCredsJs(u)) return '';
+    var hasScheme = /^[a-z][a-z0-9+.\-]*:\/\//i.test(u) || (/^[a-z][a-z0-9+.\-]*:/i.test(u) && !/^[^\s\/:]+:\d{1,5}(?:\/|$)/.test(u));
+    if (hasScheme) {
+      if (!/^(?:ftp|ftps|sftp):\/\/[^\/@\s]+(?:\/[^\s]*)?$/i.test(u)) return '';
+      var auth = /^(?:ftp|ftps|sftp):\/\/([^\/]+)/i.exec(u);
+      var pm = auth ? /:(\d{1,5})$/.exec(auth[1]) : null;
+      if (pm) { var pnum = Number(pm[1]); if (!(pnum >= 1 && pnum <= 65535)) return ''; }
+      return u;
+    }
+    if (u.indexOf('//') === 0) return '';
+    if (!/^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::\d{1,5})?(?:\/[^\s]*)?$/.test(u)) return '';
+    var hp = /^([^\/:]+)(?::(\d{1,5}))?/.exec(u);
+    if (hp && hp[2]) { var bport = Number(hp[2]); if (!(bport >= 1 && bport <= 65535)) return ''; }
+    return 'ftp://' + u;
+  }
+  function emptyNasInfo() {
+    var s = state.settings || {};
+    return { enabled: false, disabledByAdmin: false, enabledRaw: '', url: '', effectiveUrl: '', isCustomUrl: false, folderHint: '', userHint: '',
+      pcPath: '', pcPathOwn: '', pcPathSource: '', mobileFtpUrl: '', mobileFtpUrlOwn: '', mobileFtpSource: '',
+      globalPortalUrl: s.nasPortalUrl || '', globalPcPath: s.nasDefaultPcPath || '', globalMobileFtpUrl: s.nasDefaultMobileFtpUrl || '' };
   }
   function myNasInfo() {
     var n = state.myNas || (state.me && state.me.myNas) || null;
-    if (!n) return { enabled: false, disabledByAdmin: false, enabledRaw: '', url: '', effectiveUrl: '', isCustomUrl: false, folderHint: '', userHint: '', globalPortalUrl: (state.settings && state.settings.nasPortalUrl) || '' };
-    return n;
+    return n || emptyNasInfo();
   }
   function cloneNas(n) { return JSON.parse(JSON.stringify(n || {})); }
   /* 해석된 내 NAS 주소 — 관리자가 꺼 둔 경우(enabled=false)는 빈 값. */
@@ -477,22 +529,57 @@
     if (!n.enabled) return '';
     return safeHttpUrl(n.effectiveUrl, 500);
   }
-  function nasEnabledNow() { return !!nasUrlSafe(); }
+  /* v1.7.5: PC 내부 접속망 경로(PC 뷰) — 관리자가 꺼 둔 경우(enabled=false)는 빈 값. */
+  function nasPcPathSafe() {
+    var n = myNasInfo();
+    if (!n.enabled) return '';
+    return safePcPath(n.pcPath, 300) || '';
+  }
+  /* v1.7.5: 휴대폰 FTP 주소(모바일 뷰) — 관리자가 꺼 둔 경우는 빈 값. */
+  function nasMobileFtpSafe() {
+    var n = myNasInfo();
+    if (!n.enabled) return '';
+    return safeMobileFtpUrl(n.mobileFtpUrl, 300) || '';
+  }
+  function nasEnabledNow() { return !!(nasPcPathSafe() || nasMobileFtpSafe() || nasUrlSafe()); }
+  /* v1.7.5: 기기 판별 — 좁은 화면(≤820px) 또는 모바일 UA 면 휴대폰(FTP) 뷰, 아니면 PC(내부 접속망) 뷰. 시트 안에서 수동 전환 가능. */
+  function isMobileNasDevice() {
+    try { if (window.matchMedia && window.matchMedia('(max-width: 820px)').matches) return true; } catch (e) { /* ignore */ }
+    try { if (/Android|iPhone|iPad|iPod|Mobile|Windows Phone/i.test(navigator.userAgent || '')) return true; } catch (e2) { /* ignore */ }
+    return false;
+  }
+  function nasSheetDeviceMode() {
+    if (state.nasSheetView === 'pc' || state.nasSheetView === 'mobile') return state.nasSheetView;
+    return isMobileNasDevice() ? 'mobile' : 'pc';
+  }
   /* v1.7.1: 입력값으로 낙관적 myNas 객체를 조립한다(enabled 는 관리자 값·빈 값 규칙 유지). */
   function composeNas(nextValues) {
     var base = cloneNas(myNasInfo());
     var prevGlobal = base.globalPortalUrl || (state.settings && state.settings.nasPortalUrl) || '';
     base.globalPortalUrl = prevGlobal;
+    base.globalPcPath = base.globalPcPath || (state.settings && state.settings.nasDefaultPcPath) || '';
+    base.globalMobileFtpUrl = base.globalMobileFtpUrl || (state.settings && state.settings.nasDefaultMobileFtpUrl) || '';
     if (nextValues.url !== undefined) base.url = nextValues.url;
+    if (nextValues.pcPath !== undefined) base.pcPathOwn = nextValues.pcPath;
+    if (nextValues.mobileFtpUrl !== undefined) base.mobileFtpUrlOwn = nextValues.mobileFtpUrl;
     if (nextValues.folderHint !== undefined) base.folderHint = nextValues.folderHint;
     if (nextValues.userHint !== undefined) base.userHint = nextValues.userHint;
     base.url = safeHttpUrl(base.url, 500);
     base.isCustomUrl = !!base.url;
     var g = safeHttpUrl(prevGlobal, 500);
     base.effectiveUrl = base.url || g;
+    base.pcPathOwn = safePcPath(base.pcPathOwn, 300);
+    base.mobileFtpUrlOwn = safeMobileFtpUrl(base.mobileFtpUrlOwn, 300);
+    var gpc = safePcPath(base.globalPcPath, 300);
+    var gmf = safeMobileFtpUrl(base.globalMobileFtpUrl, 300);
+    base.pcPath = base.pcPathOwn || gpc || base.effectiveUrl || '';
+    base.pcPathSource = base.pcPathOwn ? 'own' : (gpc ? 'default' : (base.effectiveUrl ? (base.url ? 'ownUrl' : 'portal') : ''));
+    base.mobileFtpUrl = base.mobileFtpUrlOwn || gmf || '';
+    base.mobileFtpSource = base.mobileFtpUrlOwn ? 'own' : (gmf ? 'default' : '');
+    var anyAddr = !!(base.pcPath || base.mobileFtpUrl || base.effectiveUrl);
     if (base.enabledRaw === 'Y') base.enabled = true;
     else if (base.enabledRaw === 'N' || base.disabledByAdmin) base.enabled = false;
-    else base.enabled = !!base.effectiveUrl;
+    else base.enabled = anyAddr;
     return base;
   }
   function applyMyNasOptimistic(next) {
@@ -505,29 +592,157 @@
     var h = String((state.settings && state.settings.nasSmbHint) || '').trim();
     return h || '\\\\NAS주소\\backup\\업무지시_자료';
   }
-  /* NAS ↗ 탭: 캐시된 myNas.effectiveUrl 로 클릭 핸들러 안에서 동기적으로 창을 연다(await 없음 → 팝업 차단·지연 없음).
-   * 꺼져 있거나 주소가 없으면 안내 시트를 보여준다. */
-  function openNasPortal() {
-    var url = nasUrlSafe();
-    if (url) {
-      try { window.open(url, '_blank', 'noopener,noreferrer'); } catch (e) { /* ignore */ }
-      return;
+  /* smb://host/share → UNC \\host\share (Windows 탐색기 주소창용) */
+  function nasPcWindowsPath(pc) {
+    pc = String(pc || '').trim();
+    if (/^smb:\/\//i.test(pc)) {
+      return '\\\\' + pc.replace(/^smb:\/\//i, '').replace(/\//g, '\\');
     }
+    return pc;
+  }
+  function nasPcIsWebUrl(pc) { return /^https?:\/\//i.test(String(pc || '').trim()); }
+  /* Windows .bat 연결 조각 — 비밀번호는 절대 넣지 않는다(net use 뒤 * 는 입력 프롬프트). */
+  function nasPcBatSnippet(pc, userHint) {
+    var win = nasPcWindowsPath(pc);
+    var lines = ['@echo off', 'chcp 65001>nul'];
+    if (win.indexOf('\\\\') === 0) {
+      var uh = String(userHint || '').trim();
+      lines.push('net use "' + win + '"' + (uh ? ' /user:' + uh + ' *' : ' *'));
+    }
+    lines.push('start "" "' + win + '"');
+    return lines.join('\r\n');
+  }
+  /* FTP URL 파싱 — FTP 주소(스킴+호스트) · 포트 · 폴더 경로로 나눈다. */
+  function parseNasFtpUrl(url) {
+    url = String(url || '').trim();
+    var m = /^([a-z][a-z0-9+.\-]*):\/\/([^\/]+)(\/.*)?$/i.exec(url);
+    if (!m) return null;
+    var scheme = m[1].toLowerCase();
+    var authority = m[2];
+    var path = m[3] || '/';
+    var host = authority;
+    var port = '';
+    var pm = /^(.*):(\d{1,5})$/.exec(authority);
+    if (pm) { host = pm[1]; port = pm[2]; }
+    var defPort = scheme === 'ftp' ? '21' : (scheme === 'ftps' ? '990' : '22');
+    if (!port) port = defPort;
+    var hostLower = host.toLowerCase();
+    var baseHost = scheme + '://' + hostLower + (port !== defPort ? ':' + port : '');
+    return { url: url, scheme: scheme, host: hostLower, port: port, path: path, baseHost: baseHost };
+  }
+  /* NAS ↗ 탭: 서버 호출 없이 캐시된 myNas 로 바로 기기별 NAS 시트를 연다(동기 렌더 · <50ms). */
+  function openNasPortal() {
+    state.nasSheetView = '';
     openSheet('nas');
   }
-  function renderNasSheet(sheet) {
-    var smb = nasSmbHintText();
-    var n = myNasInfo();
+  function nasCopyRowHtml(label, value, copyTextValue, rowId, msg) {
+    var val = String(value || '');
+    var has = !!val;
+    return '<div class="nas-info-row" id="' + esc(rowId || '') + '">' +
+      '<div class="nas-info-k">' + esc(label) + '</div>' +
+      '<div class="nas-info-v">' + (has ? '<span class="nas-info-text">' + esc(val) + '</span>' : '<span class="nas-info-empty">미설정</span>') + '</div>' +
+      (has ? '<button type="button" class="btn btn-soft btn-sm nas-copy-btn" data-action="copy-nas-value" data-text="' + esc(copyTextValue != null ? copyTextValue : val) + '" data-msg="' + esc(msg || '복사했어요.') + '" aria-label="' + esc(label) + ' 복사">복사</button>' : '') +
+      '</div>';
+  }
+  function renderNasEmptySheet(n) {
     var disabledMsg = n.disabledByAdmin ? '관리자가 이 계정의 NAS 접근을 꺼 두었어요.' : '';
-    sheet.innerHTML = '<div class="sheet-grip"></div>' +
+    var smb = nasSmbHintText();
+    return '<div class="sheet-grip"></div>' +
       '<div class="sheet-title">NAS 바로가기 <button type="button" class="btn btn-ghost btn-sm" data-action="close-sheet">닫기</button></div>' +
       '<div class="nas-empty-box">' +
         '<div class="nas-empty-icon" aria-hidden="true">🗂</div>' +
         '<div class="nas-empty-title">' + (disabledMsg || '아직 NAS 외부접속 주소가 설정되지 않았어요') + '</div>' +
-        '<p class="card-sub">설정 → <b>내 NAS 접속 설정</b>에서 내 NAS 주소를 넣거나, 관리자에게 <b>공통 기본 주소</b>(<b>자료 폴더 · 시스템 정보</b>)를 요청하세요.<br>주소는 서버 설정에만 저장되고 앱 코드에는 들어가지 않습니다.</p>' +
+        '<p class="card-sub">설정 → <b>내 NAS 접속 설정</b>에서 PC 내부 접속망 주소와 휴대폰 FTP 주소를 넣거나, 관리자에게 <b>공통 기본 주소</b>(<b>자료 폴더 · 시스템 정보</b>)를 요청하세요.<br>주소는 서버 설정에만 저장되고 앱 코드에는 들어가지 않습니다.</p>' +
         '<div class="nas-smb-box"><div class="field-label">PC 탐색기에서 열기 (같은 교회 네트워크)</div><div class="nas-smb-path" id="nasSmbPath">' + esc(smb) + '</div>' +
         '<button type="button" class="btn btn-soft btn-sm" data-action="copy-nas-smb" data-text="' + esc(smb) + '">주소 복사</button></div>' +
       '</div>';
+  }
+  function renderNasPcPanel(n, pc) {
+    var folderHint = String(n.folderHint || '').trim();
+    var userHint = String(n.userHint || '').trim();
+    var srcPill = n.pcPathSource === 'own' && n.pcPathOwn ? '<span class="pill b">개인 지정</span>'
+      : (n.pcPathSource === 'default' ? '<span class="pill g">공통 기본값</span>'
+        : (n.pcPathSource ? '<span class="pill">기본값</span>' : ''));
+    var html = '<div class="nas-panel" id="nasPcPanel" data-nas-view="pc">' +
+      '<div class="nas-panel-head"><div class="nas-panel-title">🖥️ PC (내부 접속망)</div>' + srcPill + '</div>';
+    if (!pc) {
+      html += '<div class="nas-empty-box"><div class="nas-empty-title">아직 PC 내부 접속망 주소가 설정되지 않았어요</div>' +
+        '<p class="card-sub">설정 → <b>내 NAS 접속 설정 → 🖥️ PC (내부 접속망)</b>에 <b>\\\\서버\\공유폴더</b> 또는 <b>http://내부주소</b>를 넣어 주세요.</p></div>';
+    } else if (nasPcIsWebUrl(pc)) {
+      html += '<div class="nas-conn-box">' +
+        '<div class="field-label">PC 내부 접속망 주소</div>' +
+        '<div class="nas-smb-path nas-pc-path" id="nasPcPathText">' + esc(pc) + '</div>' +
+        '<div class="row nas-conn-actions">' +
+        '<button type="button" class="btn btn-soft btn-sm" id="nasPcCopyBtn" data-action="copy-nas-value" data-text="' + esc(pc) + '" data-msg="PC 내부 접속망 주소를 복사했어요.">주소 복사</button>' +
+        '<button type="button" class="btn btn-yellow btn-sm" id="nasPcOpenBtn" data-action="open-nas-pc-url" data-url="' + esc(pc) + '">열기 ↗</button>' +
+        '</div></div>' +
+        '<p class="card-sub nas-net-note">같은 교회 내부망(교회 PC)에서만 열려요. 외부에서는 열리지 않아요.</p>';
+    } else {
+      var win = nasPcWindowsPath(pc);
+      html += '<div class="nas-conn-box">' +
+        '<div class="field-label">PC 내부 접속망 경로 <span class="hint">Windows 탐색기 주소창에 붙여넣기</span></div>' +
+        '<div class="nas-smb-path nas-pc-path" id="nasPcPathText">' + esc(win) + '</div>' +
+        '<div class="row nas-conn-actions">' +
+        '<button type="button" class="btn btn-yellow btn-sm" id="nasPcCopyBtn" data-action="copy-nas-value" data-text="' + esc(win) + '" data-msg="PC 내부 접속망 경로를 복사했어요.">경로 복사</button>' +
+        '<button type="button" class="btn btn-soft btn-sm" id="nasPcBatCopyBtn" data-action="copy-nas-pc-bat" data-msg="Windows 연결 명령을 복사했어요.">.bat 연결 명령 복사</button>' +
+        '</div></div>' +
+        '<div class="nas-guide-box"><div class="field-label">Windows 탐색기에서 여는 방법</div>' +
+        '<ol class="nas-guide"><li><b>Win + R</b> 을 누르거나 파일 탐색기 주소창을 클릭해요.</li><li>위 경로를 붙여넣고 <b>Enter</b> 를 누르면 폴더가 열려요.</li></ol></div>' +
+        '<p class="card-sub nas-net-note">같은 교회 내부망(교회 PC)에서만 열려요. 브라우저 보안상 웹 페이지에서 <b>\\\\서버</b> 경로를 바로 열 수 없어 복사·탐색기 안내로 연결합니다.</p>';
+    }
+    if (folderHint || userHint) {
+      html += '<div class="nas-memo-view nas-sheet-memo">' +
+        (folderHint ? '<div class="nas-memo-row"><span class="nas-memo-k">폴더/권한 메모</span><span class="nas-memo-v">' + esc(folderHint) + '</span></div>' : '') +
+        (userHint ? '<div class="nas-memo-row"><span class="nas-memo-k">아이디 메모</span><span class="nas-memo-v">' + esc(userHint) + '</span></div>' : '') +
+        '</div>';
+    }
+    html += '<button type="button" class="btn btn-ghost btn-block nas-view-toggle" id="nasViewToggle" data-action="nas-switch-view" data-view="mobile">📱 휴대폰 FTP 보기</button>' +
+      '</div>';
+    return html;
+  }
+  function renderNasMobilePanel(n, ftpUrl) {
+    var folderHint = String(n.folderHint || '').trim();
+    var userHint = String(n.userHint || '').trim();
+    var srcPill = n.mobileFtpSource === 'own' && n.mobileFtpUrlOwn ? '<span class="pill b">개인 지정</span>'
+      : (n.mobileFtpSource === 'default' ? '<span class="pill g">공통 기본값</span>'
+        : (n.mobileFtpSource ? '<span class="pill">기본값</span>' : ''));
+    var html = '<div class="nas-panel" id="nasMobilePanel" data-nas-view="mobile">' +
+      '<div class="nas-panel-head"><div class="nas-panel-title">📱 휴대폰 (FTP)</div>' + srcPill + '</div>';
+    if (!ftpUrl) {
+      html += '<div class="nas-empty-box"><div class="nas-empty-title">아직 휴대폰 FTP 주소가 설정되지 않았어요</div>' +
+        '<p class="card-sub">설정 → <b>내 NAS 접속 설정 → 📱 휴대폰 (FTP)</b>에 <b>ftp://주소:포트/폴더</b>를 넣어 주세요.<br>같은 NAS라도 휴대폰은 FTP로 연결해요.</p></div>';
+    } else {
+      var info = parseNasFtpUrl(ftpUrl) || { url: ftpUrl, baseHost: ftpUrl, host: '', port: '', path: '/' };
+      var pathCopy = info.path || '/';
+      html += '<div class="nas-ftp-card">' +
+        nasCopyRowHtml('FTP 주소', info.baseHost, info.baseHost, 'nasFtpHost', 'FTP 주소를 복사했어요.') +
+        nasCopyRowHtml('포트', info.port, info.port, 'nasFtpPort', '포트를 복사했어요.') +
+        nasCopyRowHtml('폴더 경로', pathCopy, pathCopy, 'nasFtpPath', '폴더 경로를 복사했어요.') +
+        nasCopyRowHtml('아이디', userHint, userHint, 'nasFtpUser', '아이디를 복사했어요.') +
+        '</div>' +
+        '<a class="btn btn-yellow btn-block nas-ftp-open" id="nasFtpOpenBtn" href="' + esc(ftpUrl) + '" target="_blank" rel="noopener noreferrer">FTP 앱으로 열기</a>' +
+        '<ol class="nas-guide nas-ftp-guide"><li>「FTP 앱으로 열기」를 누르면 FTP·파일 관리 앱(<b>Cx 파일 탐색기</b> · <b>Solid Explorer</b> · <b>ipDISK</b> 등)으로 연결돼요.</li><li>브라우저가 <b>ftp://</b> 를 무시하면 위 주소·포트·폴더 경로·아이디를 복사해 FTP 앱에 새 연결로 넣어 주세요.</li></ol>' +
+        '<p class="card-sub nas-pw-note" id="nasFtpPasswordNote">비밀번호는 보안상 앱에 저장되지 않아요. FTP 앱에서 직접 입력해 주세요.</p>';
+      if (folderHint) html += '<div class="nas-memo-view nas-sheet-memo"><div class="nas-memo-row"><span class="nas-memo-k">폴더/권한 메모</span><span class="nas-memo-v">' + esc(folderHint) + '</span></div></div>';
+    }
+    html += '<button type="button" class="btn btn-ghost btn-block nas-view-toggle" id="nasViewToggle" data-action="nas-switch-view" data-view="pc">🖥️ PC 내부 접속망 보기</button>' +
+      '</div>';
+    return html;
+  }
+  function renderNasSheet(sheet) {
+    var n = myNasInfo();
+    if (!n.enabled || !nasEnabledNow()) { sheet.innerHTML = renderNasEmptySheet(n); return; }
+    var mode = nasSheetDeviceMode();
+    var pc = nasPcPathSafe();
+    var ftpUrl = nasMobileFtpSafe();
+    var tabPc = mode === 'pc', tabMobile = mode === 'mobile';
+    sheet.innerHTML = '<div class="sheet-grip"></div>' +
+      '<div class="sheet-title">NAS 바로가기 <button type="button" class="btn btn-ghost btn-sm" data-action="close-sheet">닫기</button></div>' +
+      '<div class="nas-device-tabs" role="tablist">' +
+        '<button type="button" class="nas-device-tab' + (tabPc ? ' active' : '') + '" id="nasTabPc" role="tab" aria-selected="' + (tabPc ? 'true' : 'false') + '" data-action="nas-switch-view" data-view="pc">🖥️ PC (내부 접속망)</button>' +
+        '<button type="button" class="nas-device-tab' + (tabMobile ? ' active' : '') + '" id="nasTabMobile" role="tab" aria-selected="' + (tabMobile ? 'true' : 'false') + '" data-action="nas-switch-view" data-view="mobile">📱 휴대폰 (FTP)</button>' +
+      '</div>' +
+      (mode === 'mobile' ? renderNasMobilePanel(n, ftpUrl) : renderNasPcPanel(n, pc));
   }
   function noticeCacheKey(token, roomId) { return 'wt_notice_v1_' + hashStr(token) + '_' + hashStr(roomId || GROUP_ID); }
   function noticeState(roomId) {
@@ -2045,12 +2260,20 @@
     var body = $('pushCardBody'); if (body) body.innerHTML = renderPushCardBody();
   }
 
-  /* ---------- v1.7.1: 내 NAS 접속 설정 카드(모든 멤버) ---------- */
+  /* ---------- v1.7.1: 내 NAS 접속 설정 카드(모든 멤버) · v1.7.5 PC 내부망·모바일 FTP 분리 ---------- */
   function renderMyNasCard() {
     var n = myNasInfo();
-    var hasGlobal = safeHttpUrl(n.globalPortalUrl, 500);
+    var hasGlobalUrl = safeHttpUrl(n.globalPortalUrl, 500);
+    var hasGlobalPc = safePcPath(n.globalPcPath, 300);
+    var hasGlobalFtp = safeMobileFtpUrl(n.globalMobileFtpUrl, 300);
+    var hasGlobal = hasGlobalUrl || hasGlobalPc || hasGlobalFtp;
     var eff = safeHttpUrl(n.effectiveUrl, 500);
-    var badge = n.isCustomUrl ? '<span class="pill b" id="myNasBadge">개인 지정</span>'
+    var ownPc = safePcPath(n.pcPathOwn, 300);
+    var ownFtp = safeMobileFtpUrl(n.mobileFtpUrlOwn, 300);
+    var isCustom = !!n.isCustomUrl || !!ownPc || !!ownFtp;
+    var effPc = safePcPath(n.pcPath, 300);
+    var effFtp = safeMobileFtpUrl(n.mobileFtpUrl, 300);
+    var badge = isCustom ? '<span class="pill b" id="myNasBadge">개인 지정</span>'
       : (hasGlobal ? '<span class="pill g" id="myNasBadge">공통 기본값</span>' : '<span class="pill" id="myNasBadge">주소 없음</span>');
     var html = '<div class="card nas-settings-card" id="myNasCard"><div class="card-title"><span>내 NAS 접속 설정</span>' + badge + '</div>';
     if (n.disabledByAdmin) {
@@ -2064,10 +2287,11 @@
       html += '</div>';
       return html;
     }
-    html += '<div class="nas-effective"><div class="field-label">지금 연결되는 NAS 주소</div>' +
-      (eff ? '<div class="nas-effective-url" id="myNasEffectiveUrl">' + esc(eff) + '</div>'
+    var effShow = eff || effPc || effFtp;
+    html += '<div class="nas-effective"><div class="field-label">지금 연결되는 NAS 주소 <span class="hint">기존 웹 주소 우선 · 하위 호환</span></div>' +
+      (effShow ? '<div class="nas-effective-url" id="myNasEffectiveUrl">' + esc(effShow) + '</div>'
         : '<div class="card-sub" id="myNasEffectiveUrl" style="margin:0">아직 NAS 주소가 없어요. 아래에 개인 NAS 주소를 넣거나 관리자에게 공통 주소를 요청하세요.</div>') +
-      (n.isCustomUrl && hasGlobal ? '<div class="card-sub" style="margin:6px 0 0">공통 기본값은 <span class="nas-default-url">' + esc(hasGlobal) + '</span> 이에요.</div>' : '') +
+      (n.isCustomUrl && hasGlobalUrl ? '<div class="card-sub" style="margin:6px 0 0">공통 기본값은 <span class="nas-default-url">' + esc(hasGlobalUrl) + '</span> 이에요.</div>' : '') +
       '</div>';
     if (n.folderHint || n.userHint) {
       html += '<div class="nas-memo-view">' +
@@ -2076,7 +2300,17 @@
         '</div>';
     }
     html += '<form id="myNasForm" class="form nas-form" autocomplete="off">' +
-      '<div><div class="field-label">개인 NAS 주소 <span class="hint">비우면 공통 기본값</span></div>' +
+      '<div class="nas-section nas-section-pc" id="myNasPcSection"><div class="nas-section-title">🖥️ PC (내부 접속망)</div>' +
+      '<div><div class="field-label">PC 내부 접속망 주소 <span class="hint">비우면 공통 기본값</span></div>' +
+      '<input class="input" id="myNasPcPath" value="' + esc(ownPc) + '" maxlength="300" placeholder="\\\\192.168.0.x\\업무자료 또는 http://192.168.0.x" inputmode="url" spellcheck="false" autocomplete="off" aria-label="PC 내부 접속망 주소">' +
+      '<p class="card-sub nas-field-hint">같은 교회 내부망 PC에서만 열려요. 예: <b>\\\\192.168.0.x\\업무자료</b> · <b>smb://192.168.0.x/업무자료</b> · <b>http://192.168.0.x</b></p>' +
+      '<p class="card-sub nas-field-now">지금 적용되는 PC 경로: <b id="myNasPcEffective">' + esc(effPc || '없음') + '</b></p></div></div>' +
+      '<div class="nas-section nas-section-mobile" id="myNasMobileSection"><div class="nas-section-title">📱 휴대폰 (FTP)</div>' +
+      '<div><div class="field-label">휴대폰 FTP 주소 <span class="hint">비우면 공통 기본값</span></div>' +
+      '<input class="input" id="myNasMobileFtpUrl" value="' + esc(ownFtp) + '" maxlength="300" placeholder="ftp://iseongsan7.ipdisk.co.kr:21/업무자료" inputmode="url" spellcheck="false" autocomplete="off" aria-label="휴대폰 FTP 주소">' +
+      '<p class="card-sub nas-field-hint">휴대폰은 FTP로 연결해요. 예: <b>ftp://iseongsan7.ipdisk.co.kr:21/업무자료</b> · <b>ftps://</b> · <b>sftp://</b></p>' +
+      '<p class="card-sub nas-field-now">지금 적용되는 FTP 주소: <b id="myNasMobileEffective">' + esc(effFtp || '없음') + '</b></p></div></div>' +
+      '<div class="nas-section nas-section-legacy"><div class="field-label">기존 NAS 웹 주소 <span class="hint">하위 호환 · 비우면 공통 기본값</span></div>' +
       '<div class="row nas-url-row"><input class="input" id="myNasUrl" value="' + esc(n.url || '') + '" maxlength="500" placeholder="https://nas.example.com/" inputmode="url" spellcheck="false" autocomplete="off" aria-label="개인 NAS 주소">' +
       '<button type="button" class="btn btn-ghost btn-sm" id="myNasResetUrl" data-action="my-nas-reset-url">기본값으로 되돌리기</button></div></div>' +
       '<div><div class="field-label">폴더/권한 메모 <span class="hint">선택</span></div>' +
@@ -2093,13 +2327,25 @@
     var n = myNasInfo();
     if (n.disabledByAdmin) { toast('관리자가 이 계정의 NAS 접근을 꺼 두었어요. 관리자에게 허용을 요청하세요.'); return; }
     var urlVal = ($('myNasUrl') ? $('myNasUrl').value : '').trim();
+    var pcVal = ($('myNasPcPath') ? $('myNasPcPath').value : '').trim();
+    var ftpVal = ($('myNasMobileFtpUrl') ? $('myNasMobileFtpUrl').value : '').trim();
     var fhVal = ($('myNasFolderHint') ? $('myNasFolderHint').value : '').trim();
     var uhVal = ($('myNasUserHint') ? $('myNasUserHint').value : '').trim();
     if (urlVal && !safeHttpUrl(urlVal, 500)) { toast('NAS 주소는 http:// 또는 https:// 로 시작하는 웹 주소만 쓸 수 있습니다.'); return; }
+    var pcNorm = '';
+    if (pcVal) {
+      pcNorm = safePcPath(pcVal, 300);
+      if (!pcNorm) { toast('PC 내부 접속망 주소는 \\\\서버\\공유폴더 · smb:// · http:// · https:// 형식만 쓸 수 있습니다. (계정·비밀번호 포함 주소 불가)'); return; }
+    }
+    var ftpNorm = '';
+    if (ftpVal) {
+      ftpNorm = safeMobileFtpUrl(ftpVal, 300);
+      if (!ftpNorm) { toast('휴대폰 FTP 주소는 ftp:// · ftps:// · sftp:// 또는 서버주소[:포트][/경로] 형식만 쓸 수 있습니다. (계정·비밀번호 포함 주소 불가)'); return; }
+    }
     var prev = cloneNas(n);
-    var optimistic = composeNas({ url: urlVal, folderHint: fhVal, userHint: uhVal });
+    var optimistic = composeNas({ url: urlVal, pcPath: pcNorm, mobileFtpUrl: ftpNorm, folderHint: fhVal, userHint: uhVal });
     applyMyNasOptimistic(optimistic);   // 낙관적 반영 — 서버 응답을 기다리지 않고 화면 먼저
-    api('settings.myNas.update', { nasUrl: urlVal, nasFolderHint: fhVal, nasUserHint: uhVal }).then(function (res) {
+    api('settings.myNas.update', { nasUrl: urlVal, nasPcPath: pcNorm, nasMobileFtpUrl: ftpNorm, nasFolderHint: fhVal, nasUserHint: uhVal }).then(function (res) {
       var next = (res && res.myNas) ? res.myNas : optimistic;
       state.myNas = next; if (state.me) state.me.myNas = next;
       renderChrome(); if (state.view === 'settings' && !state.overlayMode) renderMain();
@@ -2121,7 +2367,8 @@
       var next = (res && res.myNas) ? res.myNas : optimistic;
       state.myNas = next; if (state.me) state.me.myNas = next;
       renderChrome(); if (state.view === 'settings' && !state.overlayMode) renderMain();
-      toast(safeHttpUrl(next.globalPortalUrl, 500) ? '공통 기본값으로 되돌렸어요.' : '개인 NAS 주소를 비웠어요.');
+      var hasDefault = !!(safeHttpUrl(next.globalPortalUrl, 500) || safePcPath(next.globalPcPath, 300) || safeMobileFtpUrl(next.globalMobileFtpUrl, 300));
+      toast(hasDefault ? '공통 기본값으로 되돌렸어요.' : '개인 NAS 주소를 비웠어요.');
     }).catch(function (e) {
       state.myNas = prev; if (state.me) state.me.myNas = prev;
       renderChrome(); if (state.view === 'settings' && !state.overlayMode) renderMain();
@@ -5516,7 +5763,10 @@
 
   /* ---------- v1.7.1: 관리자 — 멤버별 NAS 권한·기본값 관리 ---------- */
   function memberNasOf(m) {
-    return (m && m.nas) ? m.nas : { enabled: false, disabledByAdmin: false, enabledRaw: '', url: '', effectiveUrl: '', isCustomUrl: false, folderHint: '', userHint: '', globalPortalUrl: (state.settings && state.settings.nasPortalUrl) || '' };
+    if (m && m.nas) return m.nas;
+    var f = emptyNasInfo();
+    f.enabled = false;
+    return f;
   }
   function updateMemberNasLocal(memberId, nasObj) {
     var m = memberById(memberId);
@@ -5526,7 +5776,11 @@
   function adminNasEditFormHtml(m) {
     var nas = memberNasOf(m);
     return '<form class="admin-nas-form form" data-member="' + esc(m.id) + '" autocomplete="off">' +
-      '<div class="field-label">개인 NAS 주소 <span class="hint">비우면 공통 기본값</span></div>' +
+      '<div class="field-label">🖥️ PC 내부 접속망 주소 <span class="hint">비우면 공통 기본값</span></div>' +
+      '<input class="input admin-nas-pc" value="' + esc(safePcPath(nas.pcPathOwn, 300) || '') + '" maxlength="300" placeholder="\\\\192.168.0.x\\업무자료 또는 http://192.168.0.x" inputmode="url" spellcheck="false" autocomplete="off" aria-label="PC 내부 접속망 주소">' +
+      '<div class="field-label" style="margin-top:8px">📱 휴대폰 FTP 주소 <span class="hint">비우면 공통 기본값</span></div>' +
+      '<input class="input admin-nas-mobile" value="' + esc(safeMobileFtpUrl(nas.mobileFtpUrlOwn, 300) || '') + '" maxlength="300" placeholder="ftp://iseongsan7.ipdisk.co.kr:21/업무자료" inputmode="url" spellcheck="false" autocomplete="off" aria-label="휴대폰 FTP 주소">' +
+      '<div class="field-label" style="margin-top:8px">기존 NAS 웹 주소 <span class="hint">하위 호환 · 비우면 공통 기본값</span></div>' +
       '<input class="input admin-nas-url" value="' + esc(nas.url || '') + '" maxlength="500" placeholder="https://nas.example.com/" inputmode="url" spellcheck="false" autocomplete="off" aria-label="개인 NAS 주소">' +
       '<div class="field-label" style="margin-top:8px">폴더/권한 메모</div>' +
       '<input class="input admin-nas-folder" value="' + esc(nas.folderHint || '') + '" maxlength="200" placeholder="예: 교육부 사진 폴더" spellcheck="false" autocomplete="off" aria-label="폴더/권한 메모">' +
@@ -5539,10 +5793,15 @@
   function renderAdminNas() {
     var members = state.members.slice().sort(function (a, b) { return (b.active ? 1 : 0) - (a.active ? 1 : 0) || String(a.createdAt).localeCompare(String(b.createdAt)); });
     var globalUrl = safeHttpUrl(state.settings && state.settings.nasPortalUrl, 500);
+    var globalPc = safePcPath(state.settings && state.settings.nasDefaultPcPath, 300);
+    var globalFtp = safeMobileFtpUrl(state.settings && state.settings.nasDefaultMobileFtpUrl, 300);
     var html = '<div class="overlay-head"><button type="button" class="icon-btn" data-action="admin-back" aria-label="뒤로">←</button>' +
       '<div class="overlay-title">멤버별 NAS 권한·기본값 관리<span class="overlay-sub">관리자가 기본값을 정하고, 각자 설정에서 주소를 바꿀 수 있어요</span></div></div>' +
       '<div class="overlay-body"><div class="section" style="padding-bottom:0"><div class="card nas-admin-help"><div class="card-title">공통 기본 NAS 주소</div>' +
-      (globalUrl ? '<div class="nas-effective-url">' + esc(globalUrl) + '</div>' : '<p class="card-sub" style="margin:0">아직 공통 기본 주소가 없어요. <b>자료 폴더 · 시스템 정보</b>에서 넣거나, 아래에서 멤버별 주소를 지정하세요.</p>') +
+      (globalPc ? '<div class="nas-memo-row" style="margin:4px 0"><span class="nas-memo-k">🖥️ PC</span><span class="nas-memo-v nas-effective-url" style="padding:0;border:0;background:none">' + esc(globalPc) + '</span></div>' : '') +
+      (globalFtp ? '<div class="nas-memo-row" style="margin:4px 0"><span class="nas-memo-k">📱 FTP</span><span class="nas-memo-v nas-effective-url" style="padding:0;border:0;background:none">' + esc(globalFtp) + '</span></div>' : '') +
+      (globalUrl ? '<div class="nas-memo-row" style="margin:4px 0"><span class="nas-memo-k">웹 주소</span><span class="nas-memo-v nas-effective-url" style="padding:0;border:0;background:none">' + esc(globalUrl) + '</span></div>' : '') +
+      ((!globalPc && !globalFtp && !globalUrl) ? '<p class="card-sub" style="margin:0">아직 공통 기본 주소가 없어요. <b>자료 폴더 · 시스템 정보</b>에서 넣거나, 아래에서 멤버별 주소를 지정하세요.</p>' : '') +
       '<p class="card-sub">멤버의 개인 주소가 비어 있으면 이 공통 주소로 연결돼요. 비밀번호는 저장하지 않으며 아이디·폴더 메모만 남깁니다.</p></div></div>' +
       '<div class="section"><div class="card"><div class="card-title">교역자·직원 ' + members.length + '명</div>';
     members.forEach(function (m) {
@@ -5551,14 +5810,20 @@
       var disabled = !!nas.disabledByAdmin;
       var enabledNow = !!nas.enabled;
       var eff = safeHttpUrl(nas.effectiveUrl, 500);
+      var miniPc = safePcPath(nas.pcPath, 300);
+      var miniFtp = safeMobileFtpUrl(nas.mobileFtpUrl, 300);
+      var isCustomNas = !!nas.isCustomUrl || !!safePcPath(nas.pcPathOwn, 300) || !!safeMobileFtpUrl(nas.mobileFtpUrlOwn, 300);
       var statusPill = disabled ? '<span class="pill r">차단</span>'
-        : (nas.isCustomUrl ? '<span class="pill b">개인 지정</span>'
-          : (enabledNow && eff ? '<span class="pill g">공통 기본값</span>' : '<span class="pill">주소 없음</span>'));
+        : (isCustomNas ? '<span class="pill b">개인 지정</span>'
+          : (enabledNow && (eff || miniPc || miniFtp) ? '<span class="pill g">공통 기본값</span>' : '<span class="pill">주소 없음</span>'));
       html += '<div class="admin-nas-member" data-member="' + esc(m.id) + '">' +
         '<div class="admin-nas-head">' + avatarHtml(m.name, m.id) +
         '<div class="grow"><div class="admin-member-name">' + esc(m.name) + (m.role ? '<span class="member-role">' + esc(m.role) + '</span>' : '') + ' ' + groupPillHtml(memberGroup(m)) +
         (self ? ' <span class="pill b">나</span>' : '') + (!m.active ? ' <span class="pill r">비활성</span>' : '') + '</div>' +
-        '<div class="admin-member-sub">' + statusPill + (eff ? '<span class="nas-mini-url">' + esc(eff) + '</span>' : '') + '</div></div></div>' +
+        '<div class="admin-member-sub">' + statusPill +
+        (miniPc ? '<span class="nas-mini-url">🖥️ ' + esc(miniPc) + '</span>' : '') +
+        (miniFtp ? '<span class="nas-mini-url">📱 ' + esc(miniFtp) + '</span>' : '') +
+        (eff && !miniPc ? '<span class="nas-mini-url">' + esc(eff) + '</span>' : '') + '</div></div></div>' +
         '<div class="admin-nas-controls">' +
         '<label class="switch-row nas-allow-row"><span class="switch-label" style="font-size:13px">NAS 허용</span><span class="switch"><input type="checkbox" class="admin-nas-enabled" data-member="' + esc(m.id) + '"' + (enabledNow ? ' checked' : '') + ' aria-label="' + esc(m.name) + ' NAS 허용"><span class="slider"></span></span></label>' +
         '<button type="button" class="btn btn-ghost btn-sm" data-action="admin-nas-edit" data-member="' + esc(m.id) + '">' + (state.nasEditId === m.id ? '닫기' : '주소·메모 수정') + '</button>' +
@@ -5599,26 +5864,45 @@
   function saveAdminMemberNas(memberId, form) {
     var m = memberById(memberId); if (!m || !form) return;
     var urlInput = form.querySelector('.admin-nas-url');
+    var pcInput = form.querySelector('.admin-nas-pc');
+    var mobileInput = form.querySelector('.admin-nas-mobile');
     var folderInput = form.querySelector('.admin-nas-folder');
     var userInput = form.querySelector('.admin-nas-user');
     var urlVal = urlInput ? String(urlInput.value || '').trim() : '';
+    var pcVal = pcInput ? String(pcInput.value || '').trim() : '';
+    var mobileVal = mobileInput ? String(mobileInput.value || '').trim() : '';
     var fhVal = folderInput ? String(folderInput.value || '').trim() : '';
     var uhVal = userInput ? String(userInput.value || '').trim() : '';
     if (urlVal && !safeHttpUrl(urlVal, 500)) { toast('NAS 주소는 http:// 또는 https:// 로 시작하는 웹 주소만 쓸 수 있습니다.'); return; }
+    var pcNorm = '';
+    if (pcVal) {
+      pcNorm = safePcPath(pcVal, 300);
+      if (!pcNorm) { toast('PC 내부 접속망 주소는 \\\\서버\\공유폴더 · smb:// · http:// · https:// 형식만 쓸 수 있습니다. (계정·비밀번호 포함 주소 불가)'); return; }
+    }
+    var mobileNorm = '';
+    if (mobileVal) {
+      mobileNorm = safeMobileFtpUrl(mobileVal, 300);
+      if (!mobileNorm) { toast('휴대폰 FTP 주소는 ftp:// · ftps:// · sftp:// 또는 서버주소[:포트][/경로] 형식만 쓸 수 있습니다. (계정·비밀번호 포함 주소 불가)'); return; }
+    }
     var prev = m.nas ? cloneNas(m.nas) : null;
     var optimistic = cloneNas(memberNasOf(m));
     optimistic.url = safeHttpUrl(urlVal, 500);
     optimistic.isCustomUrl = !!optimistic.url;
     optimistic.effectiveUrl = optimistic.url || safeHttpUrl(optimistic.globalPortalUrl || (state.settings && state.settings.nasPortalUrl) || '', 500);
+    optimistic.pcPathOwn = pcNorm;
+    optimistic.mobileFtpUrlOwn = mobileNorm;
+    optimistic.pcPath = pcNorm || safePcPath(optimistic.globalPcPath, 300) || optimistic.effectiveUrl || '';
+    optimistic.mobileFtpUrl = mobileNorm || safeMobileFtpUrl(optimistic.globalMobileFtpUrl, 300) || '';
     optimistic.folderHint = fhVal;
     optimistic.userHint = uhVal;
+    var anyAddr = !!(optimistic.pcPath || optimistic.mobileFtpUrl || optimistic.effectiveUrl);
     if (optimistic.enabledRaw === 'Y') optimistic.enabled = true;
     else if (optimistic.enabledRaw === 'N' || optimistic.disabledByAdmin) optimistic.enabled = false;
-    else optimistic.enabled = !!optimistic.effectiveUrl;
+    else optimistic.enabled = anyAddr;
     updateMemberNasLocal(memberId, optimistic);
     renderChrome();
     if (state.overlayMode === 'admin') renderOverlay();
-    api('admin.member.nas.update', { memberId: memberId, nasUrl: urlVal, nasFolderHint: fhVal, nasUserHint: uhVal }).then(function (res) {
+    api('admin.member.nas.update', { memberId: memberId, nasUrl: urlVal, nasPcPath: pcNorm, nasMobileFtpUrl: mobileNorm, nasFolderHint: fhVal, nasUserHint: uhVal }).then(function (res) {
       if (res && res.member && res.member.nas) updateMemberNasLocal(memberId, res.member.nas);
       if (res && res.myNas && state.me && String(state.me.id) === String(memberId)) { state.myNas = res.myNas; state.me.myNas = res.myNas; }
       state.nasEditId = null;
@@ -5694,9 +5978,13 @@
       '<div class="card"><div class="card-title">NAS 바로가기 · 주 1회 백업</div>' +
       '<div class="field-label">공통 기본 NAS 주소 <span class="hint">개인 주소가 없는 멤버에게 적용</span></div>' +
       '<input class="input" id="nasPortalUrl" value="' + esc(s.nasPortalUrl || '') + '" maxlength="500" placeholder="https://nas.example.com/" inputmode="url" spellcheck="false">' +
+      '<div class="field-label" style="margin-top:10px">공통 PC 내부 접속망 주소 <span class="hint">개인 PC 경로가 없으면 적용</span></div>' +
+      '<input class="input" id="nasDefaultPcPath" value="' + esc(s.nasDefaultPcPath || '') + '" maxlength="300" placeholder="\\\\192.168.0.x\\업무자료 또는 http://192.168.0.x" inputmode="url" spellcheck="false">' +
+      '<div class="field-label" style="margin-top:10px">공통 휴대폰 FTP 주소 <span class="hint">개인 FTP 가 없으면 적용</span></div>' +
+      '<input class="input" id="nasDefaultMobileFtpUrl" value="' + esc(s.nasDefaultMobileFtpUrl || '') + '" maxlength="300" placeholder="ftp://iseongsan7.ipdisk.co.kr:21/업무자료" inputmode="url" spellcheck="false">' +
       '<div class="field-label" style="margin-top:10px">PC 탐색기 주소 안내 <span class="hint">선택</span></div>' +
       '<input class="input" id="nasSmbHint" value="' + esc(s.nasSmbHint || '') + '" maxlength="200" placeholder="\\\\NAS이름\\backup\\업무지시_자료" spellcheck="false">' +
-      '<p class="card-sub">주소는 <b>http:// 또는 https://</b> 로 시작해야 하며 서버 설정에만 저장됩니다. 앱 코드에는 주소·IP·계정을 넣지 않아요. 멤버별 개인 주소·허용 여부는 <b>멤버별 NAS 권한·기본값 관리</b>에서 정하고, 각자 <b>설정 → 내 NAS 접속 설정</b>에서 주소를 바꿀 수 있어요. 주 1회 NAS 백업은 저장소의 <b>ops/nas-weekly-backup/</b> 스크립트로 실행합니다.</p></div>' +
+      '<p class="card-sub">PC 주소는 <b>\\\\서버\\공유폴더 · smb:// · http:// · https://</b>, 휴대폰 주소는 <b>ftp:// · ftps:// · sftp://</b>(또는 서버주소[:포트][/경로])만 쓸 수 있고 서버 설정에만 저장됩니다. 계정·비밀번호가 들어간 주소는 저장되지 않으며 앱 코드에는 주소·IP·계정을 넣지 않아요. 멤버별 개인 주소·허용 여부는 <b>멤버별 NAS 권한·기본값 관리</b>에서 정하고, 각자 <b>설정 → 내 NAS 접속 설정</b>에서 주소를 바꿀 수 있어요. 주 1회 NAS 백업은 저장소의 <b>ops/nas-weekly-backup/</b> 스크립트로 실행합니다.</p></div>' +
       '<div class="card"><div class="card-title">근무 시간 · 채팅방 알림</div>' +
       '<label class="switch-row"><span class="switch-label" style="font-size:13px">관리직원(관리권사) 근무시간 유동</span><span class="switch"><input type="checkbox" id="facilityFlexHours"' + (s.facilityFlexHours !== 'N' ? ' checked' : '') + '><span class="slider"></span></span></label>' +
       '<p class="card-sub">켜면 관리직원은 업무 시간(화~토 09:30~17:30 · 주일 08:00~20:00) 밖에도 언제든 사용할 수 있어요. 기본 켜짐 — 개인별로는 직원 정보 수정에서 따로 정할 수 있습니다.</p>' +
@@ -6431,6 +6719,20 @@
       case 'leave-room': leaveRoom(); break;
       case 'open-nas': openNasPortal(); break;
       case 'copy-nas-smb': copyWithFallback(t.getAttribute('data-text') || nasSmbHintText(), 'NAS 주소를 복사했어요.'); break;
+      case 'nas-switch-view': state.nasSheetView = t.getAttribute('data-view') === 'mobile' ? 'mobile' : 'pc'; if (state.sheetOpen && state.sheetKind === 'nas') renderSheet(); break;
+      case 'copy-nas-value': copyWithFallback(t.getAttribute('data-text') || '', t.getAttribute('data-msg') || '주소를 복사했어요.'); break;
+      case 'open-nas-pc-url': {
+        var url = safePcPath(t.getAttribute('data-url') || nasPcPathSafe(), 300);
+        if (url && /^https?:\/\//i.test(url)) {
+          try { window.open(url, '_blank', 'noopener,noreferrer'); } catch (eOpen) { /* ignore */ }
+        }
+        break;
+      }
+      case 'copy-nas-pc-bat': {
+        var bpc = nasPcPathSafe();
+        if (bpc) copyWithFallback(nasPcBatSnippet(bpc, myNasInfo().userHint || ''), t.getAttribute('data-msg') || 'Windows 연결 명령을 복사했어요.');
+        break;
+      }
       case 'my-nas-reset-url': resetMyNasUrl(); break;
       case 'admin-nas-edit': { var neId = t.getAttribute('data-member') || ''; state.nasEditId = (state.nasEditId === neId) ? null : neId; if (state.overlayMode === 'admin') renderOverlay(); break; }
       case 'admin-nas-edit-cancel': state.nasEditId = null; if (state.overlayMode === 'admin') renderOverlay(); break;
@@ -6723,6 +7025,16 @@
       payload.nasPortalUrl = nurl;
     }
     if ($('nasSmbHint')) payload.nasSmbHint = $('nasSmbHint').value;
+    if ($('nasDefaultPcPath')) {
+      var dpcVal = ($('nasDefaultPcPath').value || '').trim();
+      if (dpcVal && !safePcPath(dpcVal, 300)) { toast('PC 내부 접속망 주소는 \\\\서버\\공유폴더 · smb:// · http:// · https:// 형식만 쓸 수 있습니다. (계정·비밀번호 포함 주소 불가)'); return; }
+      payload.nasDefaultPcPath = dpcVal;
+    }
+    if ($('nasDefaultMobileFtpUrl')) {
+      var dmfVal = ($('nasDefaultMobileFtpUrl').value || '').trim();
+      if (dmfVal && !safeMobileFtpUrl(dmfVal, 300)) { toast('휴대폰 FTP 주소는 ftp:// · ftps:// · sftp:// 또는 서버주소[:포트][/경로] 형식만 쓸 수 있습니다. (계정·비밀번호 포함 주소 불가)'); return; }
+      payload.nasDefaultMobileFtpUrl = dmfVal;
+    }
     api('settings.update', payload).then(function (res) {
       state.settings = res.settings;
       toast('설정을 저장했어요.');

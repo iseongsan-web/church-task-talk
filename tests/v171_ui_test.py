@@ -72,12 +72,12 @@ def main():
     sw_text = (ROOT / 'sw.js').read_text(encoding='utf-8')
     app_text = (ROOT / 'app.js').read_text(encoding='utf-8')
     css_text = (ROOT / 'styles.css').read_text(encoding='utf-8')
-    check('index.html: ?v=1.7.4 자산·앱 v1.7.4',
-          'app.js?v=1.7.4' in html_text and 'styles.css?v=1.7.4' in html_text and 'manifest.json?v=1.7.4' in html_text and '앱 v1.7.4' in html_text)
-    check('sw.js: v9 캐시·SW_VERSION 1.7.1·?v=1.7.4 셸',
-          "CACHE_NAME = 'church-task-talk-v12'" in sw_text and "SW_VERSION = '1.7.4'" in sw_text and './app.js?v=1.7.4' in sw_text)
+    check('index.html: ?v=1.7.5 자산·앱 v1.7.5',
+          'app.js?v=1.7.5' in html_text and 'styles.css?v=1.7.5' in html_text and 'manifest.json?v=1.7.5' in html_text and '앱 v1.7.5' in html_text)
+    check('sw.js: v9 캐시·SW_VERSION 1.7.1·?v=1.7.5 셸',
+          "CACHE_NAME = 'church-task-talk-v13'" in sw_text and "SW_VERSION = '1.7.5'" in sw_text and './app.js?v=1.7.5' in sw_text)
     check('app.js: v1.7.1 개인별 NAS 함수·관리자 목록·비밀번호 저장 안내',
-          "var APP_VERSION = '1.7.4'" in app_text and 'function renderMyNasCard' in app_text and 'function saveMyNas' in app_text
+          "var APP_VERSION = '1.7.5'" in app_text and 'function renderMyNasCard' in app_text and 'function saveMyNas' in app_text
           and 'function resetMyNasUrl' in app_text and 'function renderAdminNas' in app_text and 'function saveAdminMemberNas' in app_text
           and '비밀번호는 보안상 앱에 저장하지 않아요. 브라우저/휴대폰 자동완성을 써 주세요.' in app_text)
     check('styles.css: v1.7.1 NAS 카드·관리자 NAS 스타일', '.nas-settings-card' in css_text and '.admin-nas-member' in css_text and '.nas-disabled-note' in css_text)
@@ -188,7 +188,7 @@ def main():
         admin.set_default_timeout(30000)
         admin.goto(BASE + '#token=' + ta)
         admin.wait_for_selector('.rooms-view .room-item[data-room-id="group"]')
-        check('상단 v1.7.1 · NAS 주소 없음 → 헤더 NAS ↗ 버튼 숨김', admin.inner_text('#topbarVer').strip() == 'v1.7.4' and admin.locator('#topBarNas').count() == 0, admin.inner_text('#topBar'))
+        check('상단 v1.7.1 · NAS 주소 없음 → 헤더 NAS ↗ 버튼 숨김', admin.inner_text('#topbarVer').strip() == 'v1.7.5' and admin.locator('#topBarNas').count() == 0, admin.inner_text('#topBar'))
 
         admin.locator('#tabBar button[data-view="settings"]').click()
         admin.wait_for_selector('#myNasCard')
@@ -329,13 +329,18 @@ def main():
               and mem.locator('#myNasUrl').count() == 1 and mem.locator('#myNasFolderHint').count() == 1 and mem.locator('#myNasUserHint').count() == 1
               and '비밀번호는 보안상 앱에 저장하지 않아요. 브라우저/휴대폰 자동완성을 써 주세요.' in card1, card1)
 
-        # 공통 URL 열기(동기 window.open)
-        mem.evaluate('window.__opened = []; window.__t0 = performance.now()')
+        # v1.7.5: 공통 URL 열기 — 기기별 NAS 시트(모바일→FTP 뷰) → PC 내부 접속망 보기 → 「열기 ↗」
         mem.locator('#topBarNas').click()
-        mem.wait_for_function('window.__opened.length === 1', timeout=3000)
-        op0 = mem.evaluate('({u: window.__opened[0].u, delta: window.__opened[0].t - window.__t0})')
+        mem.wait_for_selector('#nasMobilePanel')
+        check('공통 기본값: 헤더 클릭 → 모바일 FTP 시트 즉시 열림·FTP 미설정 안내·PC 보기 토글',
+              '아직 휴대폰 FTP 주소가 설정되지 않았어요' in mem.inner_text('#nasMobilePanel') and 'PC 내부 접속망 보기' in mem.inner_text('#nasViewToggle'))
+        mem.locator('#nasViewToggle').click()
+        mem.wait_for_selector('#nasPcPanel')
+        op0 = mem.evaluate('(function(){ window.__opened = []; var el = document.getElementById("nasPcOpenBtn"); var t0 = performance.now(); el.click(); return {u: window.__opened.length ? window.__opened[0].u : "", delta: window.__opened.length ? window.__opened[0].t - t0 : 9999}; })()')
         TIMINGS['nas_open_global_ms'] = round(op0['delta'], 1)
-        check('공통 기본값: 클릭 핸들러 안에서 동기 window.open(공통 주소) < 1,000ms', op0['u'] == 'https://global-nas.example.test/nas' and op0['delta'] < 1000, op0)
+        check('공통 기본값: PC 보기에 공통 주소 폴백·「열기 ↗」 window.open(공통 주소) < 1,000ms', op0['u'] == 'https://global-nas.example.test/nas' and op0['delta'] < 1000, op0)
+        mem.locator('#sheetWrap .sheet-title [data-action="close-sheet"]').click()
+        mem.wait_for_function("document.getElementById('sheetWrap').classList.contains('hidden')", timeout=3000)
 
         # 멤버 본인 개인 주소·메모 저장 — 낙관적
         mem.fill('#myNasUrl', 'https://nas.example.test/lee')
@@ -355,14 +360,18 @@ def main():
               member_row(ip1))
         check('저장 후 카드: 개인 지정 배지·공통 기본값 안내 유지', '개인 지정' in mem.inner_text('#myNasBadge') and 'https://global-nas.example.test/nas' in mem.inner_text('#myNasCard'))
 
-        # 멤버 개인 URL 로 헤더 열기
-        mem.evaluate('window.__opened = []; window.__t0 = performance.now();')
+        # 멤버 개인 URL 로 헤더 열기 — 모바일 FTP 뷰 → PC 보기(개인 웹주소 폴백) → 「열기 ↗」
         mem.locator('#topBarNas').click()
-        mem.wait_for_function('window.__opened.length === 1', timeout=3000)
-        op1 = mem.evaluate('({u: window.__opened[0].u, delta: window.__opened[0].t - window.__t0})')
+        mem.wait_for_selector('#nasMobilePanel')
+        mem.locator('#nasViewToggle').click()
+        mem.wait_for_selector('#nasPcPanel')
+        check('개인 주소 지정 멤버: PC 보기 PC 경로 = 개인 웹주소 폴백·시트 열림', 'https://nas.example.test/lee' in mem.inner_text('#nasPcPathText') and mem.locator('#sheetWrap.hidden').count() == 0, mem.inner_text('#nasPcPanel'))
+        op1 = mem.evaluate('(function(){ window.__opened = []; var el = document.getElementById("nasPcOpenBtn"); var t0 = performance.now(); el.click(); return {u: window.__opened.length ? window.__opened[0].u : "", delta: window.__opened.length ? window.__opened[0].t - t0 : 9999}; })()')
         TIMINGS['nas_open_personal_ms'] = round(op1['delta'], 1)
-        check('개인 주소 지정 멤버: 헤더 클릭 → 개인 URL 동기 window.open < 1,000ms·안내 시트 안 뜸',
-              op1['u'] == 'https://nas.example.test/lee' and op1['delta'] < 1000 and mem.locator('#sheetWrap.hidden').count() == 1, op1)
+        check('개인 주소 지정 멤버: 헤더 클릭 → NAS 시트 → 「열기 ↗」 개인 URL 동기 window.open < 1,000ms',
+              op1['u'] == 'https://nas.example.test/lee' and op1['delta'] < 1000, op1)
+        mem.locator('#sheetWrap .sheet-title [data-action="close-sheet"]').click()
+        mem.wait_for_function("document.getElementById('sheetWrap').classList.contains('hidden')", timeout=3000)
 
         # 스크린샷: 멤버의 내 NAS 접속 설정 카드 (390px) — 토스트 지우고 카드 상단 정렬
         mem.evaluate("var t=document.getElementById('toast'); if(t){t.classList.add('hidden'); t.textContent='';} var c=document.getElementById('myNasCard'); if(c && c.scrollIntoView) c.scrollIntoView({block:'start'});")
@@ -415,12 +424,15 @@ def main():
         check('기본값으로 되돌리기: 개인 주소 비움·공통 기본값 배지·폴더/아이디 메모 유지 < 1,000ms',
               TIMINGS['my_nas_reset_ms'] < 1000 and member_row(ip1).get('nasUrl') == '' and member_row(ip1).get('nasFolderHint') == xss
               and member_row(ip1).get('nasUserHint') == 'lee01' and mem.input_value('#myNasUrl') == '', (TIMINGS['my_nas_reset_ms'], member_row(ip1)))
-        mem.evaluate('window.__opened = []; window.__t0 = performance.now();')
         mem.locator('#topBarNas').click()
-        mem.wait_for_function('window.__opened.length === 1', timeout=3000)
-        op2 = mem.evaluate('({u: window.__opened[0].u, delta: window.__opened[0].t - window.__t0})')
+        mem.wait_for_selector('#nasMobilePanel')
+        mem.locator('#nasViewToggle').click()
+        mem.wait_for_selector('#nasPcPanel')
+        op2 = mem.evaluate('(function(){ window.__opened = []; var el = document.getElementById("nasPcOpenBtn"); var t0 = performance.now(); el.click(); return {u: window.__opened.length ? window.__opened[0].u : "", delta: window.__opened.length ? window.__opened[0].t - t0 : 9999}; })()')
         TIMINGS['nas_open_after_reset_ms'] = round(op2['delta'], 1)
-        check('되돌린 뒤 헤더 클릭: 공통 기본 URL 열림 < 1,000ms', op2['u'] == 'https://global-nas.example.test/nas' and op2['delta'] < 1000, op2)
+        check('되돌린 뒤 헤더 클릭 → NAS 시트 → PC 보기 「열기 ↗」 공통 기본 URL 열림 < 1,000ms', op2['u'] == 'https://global-nas.example.test/nas' and op2['delta'] < 1000, op2)
+        mem.locator('#sheetWrap .sheet-title [data-action="close-sheet"]').click()
+        mem.wait_for_function("document.getElementById('sheetWrap').classList.contains('hidden')", timeout=3000)
         c2.close()
 
         # =========================================================

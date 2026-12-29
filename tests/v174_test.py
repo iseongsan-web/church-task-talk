@@ -3,9 +3,9 @@
 """v1.7.4 정적·백엔드 검증 — ⚡ 초고속 배정(낙관 UI) · 사진 썸네일 영구 캐시(wt-thumb-v1) · 묶음 썸네일 API(file.thumbs)
 
 [정적]
- · index.html: ?v=1.7.4 자산 · 앱 v1.7.4
- · sw.js: SW_VERSION 1.7.4 · CACHE_NAME church-task-talk-v12 · THUMB_CACHE_NAME wt-thumb-v1 · activate 가 wt-auth-v1·wt-thumb-v1 보존
- · app.js: APP_VERSION 1.7.4 · 영구 썸네일 캐시(wt-thumb-v1·150장·25MB·hydrate/persist)·묶음 로딩(file.thumbs·최대 10) ·
+ · index.html: ?v=1.7.5 자산 · 앱 v1.7.5
+ · sw.js: SW_VERSION 1.7.5 · CACHE_NAME church-task-talk-v13 · THUMB_CACHE_NAME wt-thumb-v1 · activate 가 wt-auth-v1·wt-thumb-v1 보존
+ · app.js: APP_VERSION 1.7.5 · 영구 썸네일 캐시(wt-thumb-v1·150장·25MB·hydrate/persist)·묶음 로딩(file.thumbs·최대 10) ·
    내 사진 즉시 캐시(rememberOwnUploadedThumb) · 낙관 배정(performOptimisticAssign·finalize…Success/Failure·toastAction·다시 시도·업무 배정됨)
  · styles.css: .assign-box.optimistic · .assign-saving · .toast-action
  · Code.gs: 서버 1.7.4 · file.thumbs 읽기 전용 · apiFileThumbs_ · buildFileThumbResult_ · normalizeThumbSize_ · THUMB_BATCH_MAX 10 ·
@@ -60,16 +60,16 @@ def main():
     code_text = (ROOT / 'gas-backend' / 'Code.gs').read_text(encoding='utf-8')
 
     # ---------- 1. 정적 ----------
-    check('index.html: ?v=1.7.4 자산 · 앱 v1.7.4',
-          'app.js?v=1.7.4' in html_text and 'styles.css?v=1.7.4' in html_text and 'manifest.json?v=1.7.4' in html_text and '앱 v1.7.4' in html_text)
-    check('sw.js: SW_VERSION 1.7.4 · CACHE_NAME church-task-talk-v12 · ?v=1.7.4 셸 · wt-auth-v1·wt-thumb-v1 보존 상수',
-          "SW_VERSION = '1.7.4'" in sw_text and "CACHE_NAME = 'church-task-talk-v12'" in sw_text
-          and './app.js?v=1.7.4' in sw_text and "AUTH_CACHE_NAME = 'wt-auth-v1'" in sw_text
+    check('index.html: ?v=1.7.5 자산 · 앱 v1.7.5',
+          'app.js?v=1.7.5' in html_text and 'styles.css?v=1.7.5' in html_text and 'manifest.json?v=1.7.5' in html_text and '앱 v1.7.5' in html_text)
+    check('sw.js: SW_VERSION 1.7.5 · CACHE_NAME church-task-talk-v13 · ?v=1.7.5 셸 · wt-auth-v1·wt-thumb-v1 보존 상수',
+          "SW_VERSION = '1.7.5'" in sw_text and "CACHE_NAME = 'church-task-talk-v13'" in sw_text
+          and './app.js?v=1.7.5' in sw_text and "AUTH_CACHE_NAME = 'wt-auth-v1'" in sw_text
           and "THUMB_CACHE_NAME = 'wt-thumb-v1'" in sw_text)
     check('sw.js activate: 옛 캐시만 삭제 — CACHE_NAME·wt-auth-v1·wt-thumb-v1 보존',
           "k !== CACHE_NAME && k !== AUTH_CACHE_NAME && k !== THUMB_CACHE_NAME" in sw_text)
-    check('app.js: APP_VERSION 1.7.4 · 상수(wt-thumb-v1·150장·25MB·묶음 10장)',
-          "var APP_VERSION = '1.7.4'" in app_text and "var THUMB_CACHE_NAME = 'wt-thumb-v1'" in app_text
+    check('app.js: APP_VERSION 1.7.5 · 상수(wt-thumb-v1·150장·25MB·묶음 10장)',
+          "var APP_VERSION = '1.7.5'" in app_text and "var THUMB_CACHE_NAME = 'wt-thumb-v1'" in app_text
           and 'var THUMB_CACHE_MAX_COUNT = 150' in app_text and 'var THUMB_CACHE_MAX_BYTES = 25 * 1024 * 1024' in app_text
           and 'var THUMB_BATCH_MAX = 10' in app_text)
     check('app.js: 영구 썸네일 캐시 함수(hydrate·persist·prune·cacheThumbResult·thumbCacheUrl __wt_thumb__)',
@@ -97,7 +97,7 @@ def main():
     check('styles.css: 낙관 배지(.assign-box.optimistic·.assign-saving) · 재시도 토스트(.toast-action)',
           '.assign-box.optimistic' in css_text and '.assign-saving' in css_text and '.toast-action' in css_text)
     check('Code.gs: 서버 1.7.4 · THUMB_BATCH_MAX 10 · file.thumbs 읽기 전용 · apiFileThumbs_ · buildFileThumbResult_ · normalizeThumbSize_',
-          "VERSION: '1.7.4'" in code_text and 'THUMB_BATCH_MAX: 10' in code_text
+          "VERSION: '1.7.5'" in code_text and 'THUMB_BATCH_MAX: 10' in code_text
           and "'file.thumbs': { write: false, fn: apiFileThumbs_ }" in code_text
           and 'function apiFileThumbs_(' in code_text and 'function buildFileThumbResult_(' in code_text
           and 'function normalizeThumbSize_(' in code_text)
