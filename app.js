@@ -5,10 +5,19 @@
   /* =====================================================================
    * 0. 상수·상태
    * ===================================================================== */
-  var APP_VERSION = '1.7.1';   // index.html 의 ?v=1.7.1 · sw.js CACHE_NAME v9 · gas-backend APP.VERSION 과 함께 올린다
+  var APP_VERSION = '1.7.2';   // index.html 의 ?v=1.7.2 · sw.js CACHE_NAME v10 · gas-backend APP.VERSION 과 함께 올린다
   var SW_RELOAD_KEY = 'wt_sw_reloaded_at';
   var DEFAULT_API_URL = 'https://script.google.com/macros/s/AKfycbyX6-iEgmtZHEd11DFt9N85uL4x3GZJ6kAoGBKR3BKiogp_vKVE998UaboAuPJOOhae/exec';
   var LS_TOKEN = 'wt_token_v1';
+  /* v1.7.2: 로그인 토큰 영구 보관(삼중 미러) + 알림 소리·진동 설정 */
+  var LS_PENDING_TOKEN = 'wt_pending_token_v1';   // 검증 전 초대 링크 토큰(새로고침·SW 갱신으로 로그인이 끊기지 않게 24시간 보관)
+  var LS_NOTIFY_PREFS = 'wt_notify_prefs_v1';
+  var APP_DB_NAME = 'wt_app_v1';                 // IndexedDB — auth(토큰) · prefs(알림 설정) 공용
+  var APP_DB_VERSION = 1;
+  var DB_AUTH_STORE = 'auth';
+  var DB_PREFS_STORE = 'prefs';
+  var AUTH_CACHE_NAME = 'wt-auth-v1';            // Cache Storage 비공개 미러 — sw.js activate 정리에서 보존
+  var PENDING_TOKEN_TTL_MS = 24 * 3600 * 1000;
   var LS_API = 'wt_api_v1';
   var LS_CACHE_PREFIX = 'wt_cache_v1_';
   var LS_GROUP_CACHE_PREFIX = 'wt_group_v1_';
@@ -62,7 +71,7 @@
     swReg: null, swHadController: false,
     adminView: null, sheetOpen: false, sheetKind: '',
     syncing: false, loggedIn: false, sendingMsg: false, sendingTask: false, statusBusy: false,
-    dataVersion: '', lastSyncAt: 0, swPendingReload: false, manualCopyText: '',
+    dataVersion: '', lastSyncAt: 0, swPendingReload: false, manualCopyText: '', authChecking: false, notifyPrefs: null,
     installPrompt: null, pushStatus: null, pushBusy: false,
     taskTimer: null, syncTimer: null, toastTimer: null, groupReadTimer: null,
     pendingTaskFromUrl: '', pendingGroupFromUrl: false, pendingRoomFromUrl: ''
@@ -286,6 +295,7 @@
       return response.text();
     }, function (error) {
       if (timer) clearTimeout(timer);
+      if (state.loggedIn) showConnBanner();
       if (error && error.name === 'AbortError') throw makeErr('서버 응답이 늦어 시간이 초과되었습니다. 잠시 후 다시 시도하세요.', 'TIMEOUT');
       throw makeErr('서버에 연결하지 못했습니다. 인터넷 연결을 확인하세요.', 'NETWORK');
     }).then(function (text) {
@@ -302,6 +312,7 @@
       if (!readOnly) {
         state.dataVersion = (parsed.data && parsed.data.dataVersion) ? String(parsed.data.dataVersion) : '';
       }
+      hideConnBanner();
       return parsed.data;
     });
   }
@@ -601,6 +612,346 @@
   }
 
   /* =====================================================================
+   * 3.5 v1.7.2: 로그인 토큰 영구 저장소(삼중 미러) · 알림 소리·진동 설정
+   * =====================================================================
+   *  · 토큰은 localStorage · IndexedDB(wt_app_v1/auth) · Cache Storage(wt-auth-v1, 비공개 합성 주소)에
+   *    모두 미러링한다. 부팅 때 localStorage → IndexedDB → Cache 순으로 찾아 살아 있는 저장소에 다시 채운다.
+   *  · 일시적 오류(네트워크·시간초과·5xx·HTML 오류 페이지)로는 절대 토큰을 지우지 않는다.
+   *    지우는 것은 (1) 사용자가 직접 로그아웃/계정 전환을 누를 때, (2) 서버가 AUTH 를 두 번 확인해 줄 때뿐이다.
+   */
+  function openAppDb() {
+    return new Promise(function (resolve, reject) {
+      if (typeof indexedDB === 'undefined') { reject(new Error('no indexedDB')); return; }
+      var req;
+      try { req = indexedDB.open(APP_DB_NAME, APP_DB_VERSION); } catch (e) { reject(e); return; }
+      req.onupgradeneeded = function () {
+        try {
+          var db = req.result;
+          if (!db.objectStoreNames.contains(DB_AUTH_STORE)) db.createObjectStore(DB_AUTH_STORE, { keyPath: 'k' });
+          if (!db.objectStoreNames.contains(DB_PREFS_STORE)) db.createObjectStore(DB_PREFS_STORE, { keyPath: 'k' });
+        } catch (e) { /* ignore */ }
+      };
+      req.onerror = function () { reject(req.error || new Error('idb open error')); };
+      req.onsuccess = function () { resolve(req.result); };
+    });
+  }
+  function dbGet(store, key) {
+    return openAppDb().then(function (db) {
+      return new Promise(function (resolve) {
+        function done(v) { try { db.close(); } catch (e) { /* ignore */ } resolve(v); }
+        try {
+          var tx = db.transaction(store, 'readonly');
+          var rq = tx.objectStore(store).get(key);
+          rq.onerror = function () { done(null); };
+          rq.onsuccess = function () { done(rq.result || null); };
+        } catch (e) { done(null); }
+      });
+    });
+  }
+  function dbPut(store, rec) {
+    return openAppDb().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        function done(ok, err) { try { db.close(); } catch (e) { /* ignore */ } if (ok) resolve(true); else reject(err); }
+        try {
+          var tx = db.transaction(store, 'readwrite');
+          tx.objectStore(store).put(rec);
+          tx.oncomplete = function () { done(true); };
+          tx.onerror = function () { done(false, tx.error || new Error('idb put error')); };
+          tx.onabort = function () { done(false, tx.error || new Error('idb put abort')); };
+        } catch (e) { done(false, e); }
+      });
+    });
+  }
+  function dbDelete(store, key) {
+    return openAppDb().then(function (db) {
+      return new Promise(function (resolve) {
+        function done(v) { try { db.close(); } catch (e) { /* ignore */ } resolve(v); }
+        try {
+          var tx = db.transaction(store, 'readwrite');
+          tx.objectStore(store).delete(key);
+          tx.oncomplete = function () { done(true); };
+          tx.onerror = function () { done(false); };
+        } catch (e) { done(false); }
+      });
+    });
+  }
+
+  /* 합성 주소 — 실제로 요청하지 않는다. SW 의 오프라인 navigate 매칭(ignoreSearch)과 겹치지 않게 경로가 '__wt_auth__' 로 끝난다. */
+  function authCacheUrl() { return location.origin + location.pathname + '__wt_auth__'; }
+
+  function readTokenLocal() { try { return localStorage.getItem(LS_TOKEN) || ''; } catch (e) { return ''; } }
+  function readTokenIdb() { return dbGet(DB_AUTH_STORE, 'token').then(function (r) { return (r && r.value) ? String(r.value) : ''; }).catch(function () { return ''; }); }
+  function readTokenCache() {
+    try {
+      if (typeof caches === 'undefined') return Promise.resolve('');
+      return caches.open(AUTH_CACHE_NAME).then(function (c) { return c.match(authCacheUrl()); })
+        .then(function (res) { return res ? res.json() : null; })
+        .then(function (o) { return (o && o.token) ? String(o.token) : ''; })
+        .catch(function () { return ''; });
+    } catch (e) { return Promise.resolve(''); }
+  }
+
+  /* 검증된 토큰을 모든 저장소에 미러링한다. 개별 저장소 실패는 조용히 넘어간다(하나만 살아 있어도 로그인이 유지된다). */
+  function persistToken(token) {
+    if (!token) return;
+    try { localStorage.setItem(LS_TOKEN, token); } catch (e) { /* ignore */ }
+    try { dbPut(DB_AUTH_STORE, { k: 'token', value: token, savedAt: Date.now() }).catch(function () { /* ignore */ }); } catch (e2) { /* ignore */ }
+    try {
+      if (typeof caches !== 'undefined' && caches && caches.open) {
+        caches.open(AUTH_CACHE_NAME).then(function (c) {
+          return c.put(new Request(authCacheUrl()), new Response(JSON.stringify({ token: token, savedAt: Date.now() }), { headers: { 'Content-Type': 'application/json' } }));
+        }).catch(function () { /* ignore */ });
+      }
+    } catch (e3) { /* ignore */ }
+  }
+
+  /* 부팅 때 토큰 찾기 — localStorage → IndexedDB → Cache Storage. 찾으면 나머지 저장소에도 다시 미러링한다. */
+  function hydrateToken() {
+    var t = readTokenLocal();
+    if (t) { persistToken(t); return Promise.resolve(t); }
+    return readTokenIdb().then(function (t2) {
+      if (t2) { persistToken(t2); return t2; }
+      return readTokenCache().then(function (t3) { if (t3) persistToken(t3); return t3 || ''; });
+    });
+  }
+
+  /* 검증 전 초대 링크 토큰 보관 — 검증 중 새로고침(SW 갱신의 controllerchange 등)이 일어나도 로그인이 끊기지 않게. 24시간 뒤 만료. */
+  function setPendingToken(token) {
+    try {
+      if (token) localStorage.setItem(LS_PENDING_TOKEN, JSON.stringify({ token: token, at: Date.now() }));
+      else localStorage.removeItem(LS_PENDING_TOKEN);
+    } catch (e) { /* ignore */ }
+  }
+  function getPendingToken() {
+    try {
+      var raw = localStorage.getItem(LS_PENDING_TOKEN);
+      if (!raw) return '';
+      var o = JSON.parse(raw);
+      if (!o || !o.token) return '';
+      if (Date.now() - Number(o.at || 0) > PENDING_TOKEN_TTL_MS) { localStorage.removeItem(LS_PENDING_TOKEN); return ''; }
+      return String(o.token);
+    } catch (e) { return ''; }
+  }
+
+  /* 토큰을 모든 저장소에서 지운다 — 사용자가 직접 로그아웃/계정 전환할 때, 또는 서버가 AUTH 를 두 번 확인해 줬을 때만 호출한다. */
+  function clearTokenEverywhere() {
+    var prev = state.token || readTokenLocal();
+    try { localStorage.removeItem(LS_TOKEN); } catch (e) { /* ignore */ }
+    try { localStorage.removeItem(LS_PENDING_TOKEN); } catch (e2) { /* ignore */ }
+    try { dbDelete(DB_AUTH_STORE, 'token'); } catch (e3) { /* ignore */ }
+    try {
+      if (typeof caches !== 'undefined' && caches && caches.open) {
+        caches.open(AUTH_CACHE_NAME).then(function (c) { return c.delete(authCacheUrl()); }).catch(function () { /* ignore */ });
+      }
+    } catch (e4) { /* ignore */ }
+    if (prev) { try { localStorage.removeItem(cacheKey(prev)); } catch (e5) { /* ignore */ } }
+  }
+
+  function requestPersistentStorage() {
+    try {
+      if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () { /* ignore */ });
+    } catch (e) { /* ignore */ }
+  }
+
+  /* ---------- v1.7.2: 알림 소리·진동 설정 (기기별 · 서버 저장 없음) ---------- */
+  var NOTIFY_SOUND_STYLES = [
+    { id: 'chime', label: '기본 차임' },
+    { id: 'bell', label: '부드러운 종소리' },
+    { id: 'ding', label: '짧은 띵동' },
+    { id: 'silent', label: '무음' }
+  ];
+  var NOTIFY_VIBRATE_STYLES = [
+    { id: 'default', label: '기본', pattern: [180, 80, 180] },
+    { id: 'once', label: '짧게 1번', pattern: [120] },
+    { id: 'long', label: '길게 2번', pattern: [400, 150, 400] }
+  ];
+  var DEFAULT_NOTIFY_PREFS = { soundEnabled: true, soundStyle: 'chime', vibrateEnabled: true, vibrateStyle: 'default' };
+
+  function normalizeNotifyPrefs(raw) {
+    var o = (raw && typeof raw === 'object') ? raw : {};
+    var soundStyle = DEFAULT_NOTIFY_PREFS.soundStyle;
+    var vibrateStyle = DEFAULT_NOTIFY_PREFS.vibrateStyle;
+    for (var i = 0; i < NOTIFY_SOUND_STYLES.length; i++) if (NOTIFY_SOUND_STYLES[i].id === o.soundStyle) soundStyle = o.soundStyle;
+    for (var j = 0; j < NOTIFY_VIBRATE_STYLES.length; j++) if (NOTIFY_VIBRATE_STYLES[j].id === o.vibrateStyle) vibrateStyle = o.vibrateStyle;
+    return { soundEnabled: o.soundEnabled !== false, soundStyle: soundStyle, vibrateEnabled: o.vibrateEnabled !== false, vibrateStyle: vibrateStyle };
+  }
+  function vibratePatternFor(prefs) {
+    var p = prefs || state.notifyPrefs || DEFAULT_NOTIFY_PREFS;
+    for (var i = 0; i < NOTIFY_VIBRATE_STYLES.length; i++) if (NOTIFY_VIBRATE_STYLES[i].id === p.vibrateStyle) return NOTIFY_VIBRATE_STYLES[i].pattern.slice();
+    return NOTIFY_VIBRATE_STYLES[0].pattern.slice();
+  }
+  function readNotifyPrefsLocal() {
+    try { var raw = localStorage.getItem(LS_NOTIFY_PREFS); return raw ? JSON.parse(raw) : null; } catch (e) { return null; }
+  }
+  /* 부팅 때: localStorage(동기) 우선, 없으면 IndexedDB 미러에서 복원. */
+  function loadNotifyPrefs() {
+    var local = readNotifyPrefsLocal();
+    state.notifyPrefs = normalizeNotifyPrefs(local);
+    if (!local) {
+      dbGet(DB_PREFS_STORE, 'notify').then(function (rec) {
+        if (rec && rec.value) {
+          state.notifyPrefs = normalizeNotifyPrefs(rec.value);
+          try { localStorage.setItem(LS_NOTIFY_PREFS, JSON.stringify(state.notifyPrefs)); } catch (e) { /* ignore */ }
+          syncNotifyFeedbackDom();
+        }
+      }).catch(function () { /* ignore */ });
+    }
+    return state.notifyPrefs;
+  }
+  function saveNotifyPrefs(patch) {
+    var base = state.notifyPrefs || DEFAULT_NOTIFY_PREFS;
+    var merged = { soundEnabled: base.soundEnabled, soundStyle: base.soundStyle, vibrateEnabled: base.vibrateEnabled, vibrateStyle: base.vibrateStyle };
+    if (patch) for (var k in patch) if (Object.prototype.hasOwnProperty.call(patch, k)) merged[k] = patch[k];
+    var next = normalizeNotifyPrefs(merged);
+    state.notifyPrefs = next;
+    try { localStorage.setItem(LS_NOTIFY_PREFS, JSON.stringify(next)); } catch (e) { /* ignore */ }
+    /* sw.js(백그라운드 푸시) 가 읽는 IndexedDB 미러 — 해석된 진동 패턴도 함께 넣는다 */
+    var mirror = { soundEnabled: next.soundEnabled, soundStyle: next.soundStyle, vibrateEnabled: next.vibrateEnabled, vibrateStyle: next.vibrateStyle, vibratePattern: vibratePatternFor(next), savedAt: Date.now() };
+    try { dbPut(DB_PREFS_STORE, { k: 'notify', value: mirror, savedAt: Date.now() }).catch(function () { /* ignore */ }); } catch (e2) { /* ignore */ }
+    syncNotifyFeedbackDom();
+    return next;
+  }
+  function notifySoundLabel(id) { for (var i = 0; i < NOTIFY_SOUND_STYLES.length; i++) if (NOTIFY_SOUND_STYLES[i].id === id) return NOTIFY_SOUND_STYLES[i].label; return NOTIFY_SOUND_STYLES[0].label; }
+  function notifyVibrateLabel(id) { for (var i = 0; i < NOTIFY_VIBRATE_STYLES.length; i++) if (NOTIFY_VIBRATE_STYLES[i].id === id) return NOTIFY_VIBRATE_STYLES[i].label; return NOTIFY_VIBRATE_STYLES[0].label; }
+  function notifyFeedbackPillText(p) {
+    var s = (p.soundEnabled && p.soundStyle !== 'silent') ? '소리 켜짐' : '소리 꺼짐';
+    var v = p.vibrateEnabled ? '진동 켜짐' : '진동 꺼짐';
+    return s + ' · ' + v;
+  }
+
+  /* Web Audio 로 그 자리에서 합성하는 알림음(외부 MP3 없음 · 오프라인·즉시 재생) */
+  var audioCtx = null;
+  function getAudioCtx() {
+    try {
+      var Ctor = window.AudioContext || window.webkitAudioContext;
+      if (!Ctor) return null;
+      if (!audioCtx) audioCtx = new Ctor();
+      return audioCtx;
+    } catch (e) { return null; }
+  }
+  function unlockAudio() {
+    try {
+      var ctx = getAudioCtx();
+      if (!ctx) return;
+      if (ctx.state === 'suspended' && ctx.resume) { var pr = ctx.resume(); if (pr && pr.catch) pr.catch(function () { /* ignore */ }); }
+    } catch (e) { /* ignore */ }
+  }
+  function chimeNotes(style) {
+    if (style === 'bell') return [
+      { f: 523.25, t: 0, d: 0.9, type: 'triangle', v: 0.16 },
+      { f: 659.25, t: 0.05, d: 0.9, type: 'triangle', v: 0.13 },
+      { f: 783.99, t: 0.10, d: 1.0, type: 'triangle', v: 0.11 }
+    ];
+    if (style === 'ding') return [
+      { f: 1046.5, t: 0, d: 0.22, type: 'sine', v: 0.2 },
+      { f: 783.99, t: 0.14, d: 0.3, type: 'sine', v: 0.16 }
+    ];
+    if (style === 'silent') return [];
+    return [
+      { f: 880, t: 0, d: 0.18, type: 'sine', v: 0.2 },
+      { f: 1318.51, t: 0.11, d: 0.34, type: 'sine', v: 0.18 }
+    ];
+  }
+  function playChime(style) {
+    var notes = chimeNotes(style || (state.notifyPrefs || DEFAULT_NOTIFY_PREFS).soundStyle);
+    if (!notes.length) return false;
+    var ctx = getAudioCtx();
+    if (!ctx) return false;
+    try { if (ctx.state === 'suspended' && ctx.resume) { var pr = ctx.resume(); if (pr && pr.catch) pr.catch(function () { /* ignore */ }); } } catch (e) { /* ignore */ }
+    try {
+      var t0 = ctx.currentTime + 0.01;
+      notes.forEach(function (n) {
+        var osc = ctx.createOscillator();
+        var g = ctx.createGain();
+        osc.type = n.type || 'sine';
+        osc.frequency.setValueAtTime(n.f, t0 + n.t);
+        g.gain.setValueAtTime(0.0001, t0 + n.t);
+        g.gain.exponentialRampToValueAtTime(n.v || 0.15, t0 + n.t + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + n.t + n.d);
+        osc.connect(g); g.connect(ctx.destination);
+        osc.start(t0 + n.t); osc.stop(t0 + n.t + n.d + 0.03);
+      });
+      return true;
+    } catch (e2) { return false; }
+  }
+  function vibrateDevice(pattern) {
+    try {
+      if (typeof navigator.vibrate !== 'function') return false;
+      return navigator.vibrate(pattern && pattern.length ? pattern : vibratePatternFor());
+    } catch (e) { return false; }
+  }
+  /* 새 알림(포그라운드) — 설정에 따라 소리 + 진동 */
+  function notifyFeedback() {
+    var p = state.notifyPrefs || DEFAULT_NOTIFY_PREFS;
+    if (p.soundEnabled && p.soundStyle !== 'silent') playChime(p.soundStyle);
+    if (p.vibrateEnabled) vibrateDevice(vibratePatternFor(p));
+  }
+  /* 폴링으로 새 메시지가 들어왔을 때 — 내가 보낸 것·시스템·오래된 메시지는 조용히, 진짜 새 메시지만 소리·진동 */
+  function messageFeedbackIfNeeded(msgs) {
+    if (!msgs || !msgs.length) return false;
+    try { if (document.hidden) return false; } catch (e) { /* ignore */ }
+    var meId = state.me ? String(state.me.id) : '';
+    var now = Date.now();
+    for (var i = 0; i < msgs.length; i++) {
+      var m = msgs[i];
+      if (!m || m.kind === 'system') continue;
+      if (meId && String(m.senderId) === meId) continue;
+      var ts = toDate(m.createdAt).getTime();
+      if (now - ts > 3 * 60 * 1000) continue;
+      notifyFeedback();
+      return true;
+    }
+    return false;
+  }
+
+  function renderNotifyFeedbackCard() {
+    var p = state.notifyPrefs || DEFAULT_NOTIFY_PREFS;
+    var canVibrate = (typeof navigator.vibrate === 'function');
+    var soundOpts = NOTIFY_SOUND_STYLES.map(function (s) { return '<option value="' + s.id + '"' + (p.soundStyle === s.id ? ' selected' : '') + '>' + esc(s.label) + '</option>'; }).join('');
+    var vibOpts = NOTIFY_VIBRATE_STYLES.map(function (s) { return '<option value="' + s.id + '"' + (p.vibrateStyle === s.id ? ' selected' : '') + '>' + esc(s.label) + '</option>'; }).join('');
+    return '<div class="card notify-feedback-card" id="notifyFeedbackCard">' +
+      '<div class="card-title"><span>알림 소리 · 진동</span><span class="pill" id="notifyFeedbackPill">' + esc(notifyFeedbackPillText(p)) + '</span></div>' +
+      '<div class="switch-row"><div><div class="switch-label">알림 소리</div><div class="switch-desc">새 메시지·업무가 오면 소리로 알려요.</div></div>' +
+      '<label class="switch"><input type="checkbox" id="soundEnabled" aria-label="알림 소리"' + (p.soundEnabled ? ' checked' : '') + '><span class="slider"></span></label></div>' +
+      '<div class="field-row notify-fb-row"><label class="field-label" for="soundStyle">소리 종류</label>' +
+      '<div class="notify-fb-ctrl"><select id="soundStyle" class="select notify-fb-select" aria-label="소리 종류"' + (p.soundEnabled ? '' : ' disabled') + '>' + soundOpts + '</select>' +
+      '<button type="button" class="btn btn-soft btn-sm" id="soundPreviewBtn" data-action="preview-sound"' + (p.soundEnabled ? '' : ' disabled') + '>미리 듣기</button></div></div>' +
+      '<div class="switch-row" style="margin-top:12px"><div><div class="switch-label">진동</div><div class="switch-desc">알림이 오면 진동으로도 알려요.</div></div>' +
+      '<label class="switch"><input type="checkbox" id="vibrateEnabled" aria-label="진동"' + (p.vibrateEnabled ? ' checked' : '') + '><span class="slider"></span></label></div>' +
+      '<div class="field-row notify-fb-row"><label class="field-label" for="vibrateStyle">진동 패턴</label>' +
+      '<div class="notify-fb-ctrl"><select id="vibrateStyle" class="select notify-fb-select" aria-label="진동 패턴"' + (p.vibrateEnabled ? '' : ' disabled') + '>' + vibOpts + '</select>' +
+      '<button type="button" class="btn btn-soft btn-sm" id="vibrateTestBtn" data-action="test-vibrate"' + (p.vibrateEnabled ? '' : ' disabled') + '>진동 테스트</button></div></div>' +
+      '<p class="card-sub notify-feedback-note" id="notifyFeedbackNote">안드로이드 크롬(홈 화면 앱)은 백그라운드 알림의 소리·진동에 이 설정을 따릅니다. 아이폰은 백그라운드 알림 소리·진동이 아이폰 알림 설정을 따르고, 앱을 열고 있을 때의 소리·진동은 이 설정대로 울려요.' +
+      (canVibrate ? '' : '<br>이 브라우저는 진동(vibrate)을 지원하지 않아요.') + '</p>' +
+      '</div>';
+  }
+  function syncNotifyFeedbackDom() {
+    var p = state.notifyPrefs || DEFAULT_NOTIFY_PREFS;
+    var pill = $('notifyFeedbackPill'); if (pill) pill.textContent = notifyFeedbackPillText(p);
+    var se = $('soundEnabled'); if (se) se.checked = !!p.soundEnabled;
+    var ss = $('soundStyle'); if (ss) { ss.disabled = !p.soundEnabled; ss.value = p.soundStyle; }
+    var sp = $('soundPreviewBtn'); if (sp) sp.disabled = !p.soundEnabled;
+    var ve = $('vibrateEnabled'); if (ve) ve.checked = !!p.vibrateEnabled;
+    var vs = $('vibrateStyle'); if (vs) { vs.disabled = !p.vibrateEnabled; vs.value = p.vibrateStyle; }
+    var vt = $('vibrateTestBtn'); if (vt) vt.disabled = !p.vibrateEnabled;
+  }
+  function previewSound() {
+    var p = state.notifyPrefs || DEFAULT_NOTIFY_PREFS;
+    if (!p.soundEnabled) { toast('알림 소리가 꺼져 있어요. 위의 알림 소리를 먼저 켜 주세요.'); return; }
+    if (p.soundStyle === 'silent') { toast('소리 종류가 「무음」이에요. 다른 소리를 골라 미리 들어 보세요.'); return; }
+    unlockAudio();
+    var ok = playChime(p.soundStyle);
+    toast(ok ? ('미리 듣기 · ' + notifySoundLabel(p.soundStyle)) : '이 브라우저에서는 소리를 재생할 수 없어요.', 2200);
+  }
+  function testVibrate() {
+    var p = state.notifyPrefs || DEFAULT_NOTIFY_PREFS;
+    if (!p.vibrateEnabled) { toast('진동이 꺼져 있어요. 위의 진동을 먼저 켜 주세요.'); return; }
+    if (typeof navigator.vibrate !== 'function') { toast('이 브라우저/기기는 진동을 지원하지 않아요. (아이폰 Safari 는 진동 API 가 없어요)', 3200); return; }
+    var ok = vibrateDevice(vibratePatternFor(p));
+    toast(ok ? ('진동 테스트 · ' + notifyVibrateLabel(p.vibrateStyle)) : '진동을 울리지 못했어요. (휴대폰 진동 설정을 확인해 주세요)', 2400);
+  }
+
+  /* =====================================================================
    * 4. 부팅·로그인
    * ===================================================================== */
   function parseLocation() {
@@ -627,6 +978,7 @@
 
   function showLogin(errorMsg) {
     $('appView').classList.add('hidden');
+    $('bootView').classList.add('hidden');
     $('overlay').classList.add('hidden');
     $('loginView').classList.remove('hidden');
     var err = $('loginError');
@@ -636,33 +988,136 @@
     $('loginBtn').textContent = '접속하기';
   }
 
-  function attemptLogin(token, fromInvite) {
+  /* v1.7.2: 저장된 로그인은 있는데 캐시가 없어 서버 응답을 기다리는 동안 보여 주는 화면 — 초대 코드 로그인 화면이 아니다 */
+  function showBoot(message) {
+    $('loginView').classList.add('hidden');
+    $('appView').classList.add('hidden');
+    $('overlay').classList.add('hidden');
+    $('bootView').classList.remove('hidden');
+    var msg = $('bootMsg');
+    if (msg) msg.textContent = message || '저장된 로그인으로 연결하는 중…';
+    var b = $('bootRetryBtn'); if (b) b.disabled = false;
+  }
+  function hideBoot() { var v = $('bootView'); if (v) v.classList.add('hidden'); }
+  function isBootVisible() { var v = $('bootView'); return !!(v && !v.classList.contains('hidden')); }
+
+  /* v1.7.2: 연결 배너 — 일시적 네트워크/서버 오류를 알리고 '다시 시도'를 제공한다(로그인은 절대 풀지 않는다) */
+  function showConnBanner(msg) {
+    var el = $('connBanner'); if (!el) return;
+    var text = msg || '서버에 연결하지 못했어요. 저장된 화면을 보여 드리는 중이에요.';
+    el.innerHTML = '<span class="conn-banner-text">' + esc(text) + '</span><button type="button" class="conn-banner-retry" data-action="retry-conn">다시 시도</button>';
+    el.classList.remove('hidden');
+  }
+  function hideConnBanner() {
+    var el = $('connBanner'); if (el && !el.classList.contains('hidden')) el.classList.add('hidden');
+  }
+  function retryConnection() {
+    if (isBootVisible()) {
+      if (state.token) { showBoot('저장된 로그인으로 연결하는 중…'); attemptLogin(state.token, 'boot'); }
+      return;
+    }
+    if (!state.loggedIn) return;
+    syncNow({ silent: true, badge: false });
+    if (state.overlayMode === 'task' && state.openTaskId) pollTaskDetail();
+    else if (state.view === 'group' && !state.overlayMode) { if (state.activeRoomId) pollGroup(); else loadRooms({ silent: true }); }
+  }
+
+  /* 서버의 AUTH 응답이 진짜 만료인지 한 번 더 확인한다 — GAS 일시 장애·빈 응답을 '만료'로 오인해 토큰을 지우지 않기 위해서. */
+  function confirmAuthOnce(token) {
+    return new Promise(function (resolve) {
+      setTimeout(function () {
+        api('sync', { token: token }, { timeoutMs: 20000 }).then(function (data) {
+          resolve({ data: data });
+        }).catch(function (e2) {
+          if (e2 && e2.code === 'AUTH') resolve({ definitive: true });
+          else resolve({ transient: true, error: e2 });
+        });
+      }, 400);
+    });
+  }
+
+  /* 로그인 성공 마무리 — 토큰을 모든 저장소에 저장하고 화면을 켠다. 여기서 UI 예외가 나도 토큰은 절대 지우지 않는다. */
+  function finishLogin(token, data) {
+    persistToken(token);
+    setPendingToken('');
     state.token = token;
-    if (!fromInvite) {
-      if (!state.me) { $('loginBtn').disabled = true; $('loginBtn').textContent = '연결 중…'; }
+    try { resetUiForSwitch(); } catch (e0) { /* ignore */ }
+    try { applySnapshot(data); } catch (e1) { /* ignore */ }
+    try { writeCache(token, data); } catch (e2) { /* ignore */ }
+    try { maybeForegroundNotify(data.notifications || [], { baselineOnly: true }); } catch (eNF) { /* ignore */ }   // 콜드 스타트 기준선(소리 없음)
+    state.loggedIn = true;
+    hideConnBanner();
+    hideBoot();
+    showApp();
+    try { afterLogin(); } catch (e3) { try { if (window.console && console.warn) console.warn('로그인 후 준비 오류', e3); } catch (e4) { /* ignore */ } }
+    return true;
+  }
+
+  /* 일시적 오류(네트워크·시간초과·5xx·HTML 오류 페이지·PARSE) — 토큰을 절대 지우지 않는다. */
+  function handleLoginTransient(token, source, e) {
+    var msg = (e && e.message) ? e.message : '서버에 연결하지 못했어요.';
+    if (state.me && state.loggedIn) {
+      showConnBanner('서버에 연결하지 못했어요. 저장된 화면을 보여 드리는 중이에요.');
+      // 캐시 화면으로 부팅했는데 첫 sync 가 실패한 경우 — 자동 재시도(폴링)를 켜 두어 연결이 돌아오면 스스로 복구되게 한다
+      if (!state.syncTimer) { try { startSyncTimer(); } catch (e0) { /* ignore */ } }
+      return;
+    }
+    if (source === 'boot') {
+      state.token = token;
+      showBoot('서버에 연결하지 못했어요.\n' + msg + '\n저장된 로그인은 그대로예요. 잠시 후 「다시 시도」를 눌러 주세요.');
+      return;
+    }
+    showLogin((source === 'invite' ? '초대 링크를 확인하지 못했습니다.\n' : '') + msg + '\n잠시 후 다시 시도해 주세요.');
+  }
+
+  /* v1.7.2: 공통 로그인 진입점. source: 'invite'(초대 링크·코드) | 'manual'(로그인 화면 코드 입력) | 'boot'(저장된 토큰으로 부팅) */
+  function attemptLogin(token, source) {
+    source = source || 'manual';
+    state.token = token;
+    if (source === 'boot') {
+      if (!state.me) showBoot('저장된 로그인으로 연결하는 중…');
+    } else if (!state.me) {
+      $('loginBtn').disabled = true; $('loginBtn').textContent = '연결 중…';
     }
     setSyncBadge('연결 중…');
     return api('sync', { token: token }).then(function (data) {
-      localStorage.setItem(LS_TOKEN, token);
-      resetUiForSwitch();          // 계정 전환 시 이전 화면·단체창 상태를 비운 뒤 스냅샷 적용
-      applySnapshot(data);
-      writeCache(token, data);
-      state.loggedIn = true;
-      showApp();
-      afterLogin();
-      return true;
+      return finishLogin(token, data);
     }).catch(function (e) {
-      if (fromInvite || e.code === 'AUTH') {
-        localStorage.removeItem(LS_TOKEN);
-        state.token = ''; state.loggedIn = false;
-        showLogin(fromInvite ? ('초대 링크를 확인하지 못했습니다.\n' + e.message) : '로그인이 만료되었습니다. 초대 링크로 다시 접속해 주세요.');
-      } else if (state.me) {
-        toast('서버에 연결하지 못했습니다. 저장된 화면을 보여 드립니다.');
-      } else {
-        showLogin(e.message);
+      if (e && e.code === 'AUTH') {
+        return confirmAuthOnce(token).then(function (res) {
+          if (res && res.data) return finishLogin(token, res.data);
+          if (res && res.definitive) {
+            clearTokenEverywhere();   // 서버가 두 번 다 AUTH → 진짜 만료
+            state.token = ''; state.loggedIn = false; state.me = null;
+            showLogin(source === 'invite'
+              ? ('초대 링크를 확인하지 못했습니다.\n' + (e.message || ''))
+              : (source === 'boot' ? '로그인이 만료되었습니다. 초대 링크로 다시 접속해 주세요.' : ('초대 링크를 확인하지 못했습니다.\n' + (e.message || ''))));
+            return false;
+          }
+          handleLoginTransient(token, source, e);
+          return false;
+        });
       }
+      handleLoginTransient(token, source, e);
       return false;
     }).then(function (ok) { setSyncBadge(''); return ok; });
+  }
+
+  /* 백그라운드 요청(sync·poll 등)이 AUTH 를 받았을 때 — 한 번 더 확인하고 진짜일 때만 로그아웃한다. */
+  function handleAuthError(e) {
+    var token = state.token;
+    if (!token) return;
+    if (state.authChecking) return;
+    state.authChecking = true;
+    confirmAuthOnce(token).then(function (res) {
+      state.authChecking = false;
+      if (state.token !== token) return;
+      if (res && res.data) { hideConnBanner(); return; }   // 일시 장애였음 — 그대로 유지
+      if (res && res.definitive) {
+        toast('로그인이 만료되었습니다. 초대 링크로 다시 접속해 주세요.', 3600);
+        logout('로그인이 만료되었습니다. 초대 링크로 다시 접속해 주세요.');
+      }
+    });
   }
 
   /* 계정이 바뀔 때 이전 계정 화면(대화방·작성 중·관리자 화면)이 남지 않게 초기화한다 */
@@ -690,26 +1145,25 @@
   function acceptInviteToken(token) {
     token = String(token || '').trim();
     if (!token) return;
-    var saved = '';
-    try { saved = localStorage.getItem(LS_TOKEN) || ''; } catch (e) { saved = ''; }
-    if (!saved || saved === token) { attemptLogin(token, true); return; }
-    var cur = readCache(saved);
-    var curName = (cur && cur.me && cur.me.name) ? cur.me.name : '';
-    api('sync', { token: token }).then(function (data) {
-      var newName = (data.me && data.me.name) ? data.me.name : '';
-      var msg = '지금 [' + (curName || '현재 로그인된') + '] 계정으로 로그인되어 있습니다.\n\n[' + (newName || '다른') + '] 계정으로 전환할까요?\n\n· 확인: ' + (newName || '그') + ' 계정으로 전환\n· 취소: 지금 계정 그대로 유지';
-      if (window.confirm(msg)) attemptLogin(token, true);
-      else toast('지금 계정을 그대로 유지했어요.');
-    }).catch(function (e) {
-      toast('초대 링크를 확인하지 못해 지금 계정을 유지했어요. (' + e.message + ')', 4000);
+    hydrateToken().then(function (saved) {
+      if (!saved || saved === token) { attemptLogin(token, 'invite'); return; }
+      var cur = readCache(saved);
+      var curName = (cur && cur.me && cur.me.name) ? cur.me.name : '';
+      api('sync', { token: token }).then(function (data) {
+        var newName = (data.me && data.me.name) ? data.me.name : '';
+        var msg = '지금 [' + (curName || '현재 로그인된') + '] 계정으로 로그인되어 있습니다.\n\n[' + (newName || '다른') + '] 계정으로 전환할까요?\n\n· 확인: ' + (newName || '그') + ' 계정으로 전환\n· 취소: 지금 계정 그대로 유지';
+        if (window.confirm(msg)) attemptLogin(token, 'invite');
+        else { setPendingToken(''); toast('지금 계정을 그대로 유지했어요.'); }
+      }).catch(function (e) {
+        setPendingToken('');
+        toast('초대 링크를 확인하지 못해 지금 계정을 유지했어요. (' + e.message + ')', 4000);
+      });
     });
   }
 
-  function logout() {
-    try {
-      if (state.token) localStorage.removeItem(cacheKey(state.token));
-      localStorage.removeItem(LS_TOKEN);
-    } catch (e) { /* ignore */ }
+  /* 로그아웃/계정 전환 — 토큰을 모든 저장소에서 지운다. message 가 있으면(서버가 만료를 확인해 준 경우) 로그인 화면에 안내한다. */
+  function logout(message) {
+    clearTokenEverywhere();
     state.token = ''; state.me = null; state.loggedIn = false; state.tasks = []; state.notifications = [];
     state.overlayMode = null; state.openTaskId = null; state.taskDetail = null; state.memberDetailId = null;
     state.uploadQueue = []; state.uploadJob = null; state.upload = null; state.failedUploadJob = null; state.pendingUploads = [];
@@ -719,12 +1173,14 @@
     state.outbox = [];
     stopRoomPolling();
     if (state.syncTimer) { clearTimeout(state.syncTimer); state.syncTimer = null; }
+    hideConnBanner(); hideBoot();
     closeSheet();
-    showLogin('');
+    showLogin(typeof message === 'string' ? message : '');
   }
 
   function showApp() {
     $('loginView').classList.add('hidden');
+    $('bootView').classList.add('hidden');
     $('appView').classList.remove('hidden');
     renderChrome();
     renderMain();
@@ -847,10 +1303,12 @@
     d.targets = data.targets || d.targets;
     d.me = data.me || d.me;
     var existing = {};
+    var addedMsgs = [];
     (d.messages || []).forEach(function (m) { existing[String(m.id)] = true; });
     (data.messages || []).forEach(function (m) {
-      if (!existing[String(m.id)]) { d.messages.push(m); existing[String(m.id)] = true; added++; }
+      if (!existing[String(m.id)]) { d.messages.push(m); existing[String(m.id)] = true; added++; addedMsgs.push(m); }
     });
+    if (added > 0) messageFeedbackIfNeeded(addedMsgs);   // v1.7.2: 새 메시지 소리·진동(설정에 따름)
     d.messages.sort(function (a, b) { return Number(a.seq) - Number(b.seq); });
     state.taskLastSeq = Math.max(state.taskLastSeq, Number((data.task && data.task.lastSeq) || 0));
     var scroller = $('chatScroll');
@@ -878,7 +1336,7 @@
         state.outsideWorkHours = true; state.workHoursLabel = e.info.workHoursLabel || state.workHoursLabel; state.nextOpenAt = e.info.nextOpenAt || '';
         state.tasks = []; state.notifications = []; state.unreadNotif = 0; state.group = freshGroupState(null); state.rooms = []; state.roomsLoaded = false; state.activeRoomId = null;
         renderChrome(); renderMain();
-      } else if (e && e.code === 'AUTH') { toast('로그인이 만료되었습니다.'); logout(); }
+      } else if (e && e.code === 'AUTH') { handleAuthError(e); }
       else if (e && e.code === 'FORBIDDEN') { toast('이 채팅방에 접근할 수 없어요.'); leaveRoom(); }
     });
   }
@@ -912,6 +1370,7 @@
       });
     }
     var added = mergeGroupMessages(data.messages || []);
+    if (added > 0 && data.messages && data.messages.length) messageFeedbackIfNeeded(data.messages);   // v1.7.2: 새 메시지 소리·진동(설정에 따름)
     if (g.summary) {
       g.summary.lastSeq = Math.max(Number(g.summary.lastSeq || 0), g.lastSeq);
       if (added > 0 && !(state.view === 'group' && state.activeRoomId && !document.hidden)) g.summary.unreadCount = Number(g.summary.unreadCount || 0) + added;
@@ -994,7 +1453,7 @@
       }
     }).catch(function (e) {
       state.lastSyncAt = Date.now();
-      if (e.code === 'AUTH') { toast('로그인이 만료되었습니다.'); logout(); }
+      if (e && e.code === 'AUTH') { handleAuthError(e); }
       else if (e.code === 'OUTSIDE_WORK_HOURS' && e.info) {
         state.outsideWorkHours = true; state.workHoursLabel = e.info.workHoursLabel || state.workHoursLabel; state.nextOpenAt = e.info.nextOpenAt || '';
         state.tasks = []; state.notifications = []; state.unreadNotif = 0; state.dataVersion = ''; state.group = freshGroupState(null); state.rooms = []; state.roomsLoaded = false; state.activeRoomId = null;
@@ -1269,7 +1728,7 @@
         renderChrome(); renderMain();
         return;
       }
-      if (e && e.code === 'AUTH') { toast('로그인이 만료되었습니다.'); logout(); return; }
+      if (e && e.code === 'AUTH') { handleAuthError(e); return; }
       cal.error = (e && e.message) ? e.message : String(e);
       if (state.view === 'calendar' && !state.overlayMode) renderMain();
     });
@@ -1622,6 +2081,8 @@
 
     html += '<div class="card"><div class="card-title">알림 <span id="pushStatusPill">' + pushStatusText() + '</span></div><div id="pushCardBody">' + renderPushCardBody() + '</div></div>';
 
+    html += renderNotifyFeedbackCard();   // v1.7.2: 알림 소리 · 진동 (기기별 설정)
+
     html += '<div class="card"><div class="card-title">방해 금지 시간</div><form id="notifyForm">' +
       '<div class="switch-row"><div><div class="switch-label">야간 알림 억제</div><div class="switch-desc">이 시간에는 알림을 보내지 않고 시간이 지난 뒤 모아서 보내요.</div></div>' +
       '<label class="switch"><input type="checkbox" id="quietEnabled"' + (notify.quietEnabled ? ' checked' : '') + '><span class="slider"></span></label></div>' +
@@ -1753,7 +2214,7 @@
         renderChrome(); renderMain();
         return;
       }
-      if (e && e.code === 'AUTH') { toast('로그인이 만료되었습니다.'); logout(); return; }
+      if (e && e.code === 'AUTH') { handleAuthError(e); return; }
       if (!opts.silent) toast('채팅방 목록을 불러오지 못했습니다: ' + (e && e.message ? e.message : e));
     });
   }
@@ -1795,7 +2256,7 @@
         state.outsideWorkHours = true; state.workHoursLabel = e.info.workHoursLabel || state.workHoursLabel; state.nextOpenAt = e.info.nextOpenAt || '';
         state.rooms = []; state.roomsLoaded = false; state.tasks = []; state.notifications = []; state.unreadNotif = 0;
         renderChrome(); renderMain();
-      } else if (e && e.code === 'AUTH') { toast('로그인이 만료되었습니다.'); logout(); }
+      } else if (e && e.code === 'AUTH') { handleAuthError(e); }
     });
   }
 
@@ -2104,7 +2565,7 @@
         toast('지금은 업무 시간이 아닙니다.');
         return;
       }
-      if (e && e.code === 'AUTH') { toast('로그인이 만료되었습니다.'); logout(); return; }
+      if (e && e.code === 'AUTH') { handleAuthError(e); return; }
       if (e && e.code === 'FORBIDDEN') { toast('이 채팅방에 접근할 수 없어요.'); leaveRoom(); return; }
       toast('채팅방을 불러오지 못했습니다: ' + (e && e.message ? e.message : e));
     });
@@ -2373,7 +2834,8 @@
     }).catch(function (e) {
       st.loading = false;
       if (opts.silent) return;
-      if (e && (e.code === 'OUTSIDE_WORK_HOURS' || e.code === 'AUTH')) return;
+      if (e && e.code === 'AUTH') { handleAuthError(e); return; }
+      if (e && e.code === 'OUTSIDE_WORK_HOURS') return;
       toast('공지를 불러오지 못했습니다: ' + (e && e.message ? e.message : e));
     });
   }
@@ -4626,8 +5088,17 @@
   }
 
   /* ---------- 알림(포그라운드) ---------- */
-  function maybeForegroundNotify(list) {
+  function maybeForegroundNotify(list, opts) {
     list = list || [];
+    opts = opts || {};
+    if (opts.baselineOnly) {
+      // v1.7.2: 콜드 스타트 기준선 — 지금 있는 알림으로 기준 시각만 올려 두고 소리·알림은 내지 않는다
+      notifSeenInitialized = true;
+      var maxB = 0;
+      list.forEach(function (n) { if (n && n.id) shownNotifIds[n.id] = true; var ts = toDate(n.createdAt).getTime(); if (ts > maxB) maxB = ts; });
+      try { localStorage.setItem(LS_NOTIF_SEEN, String(maxB > 0 ? maxB : Date.now())); } catch (eB) { /* ignore */ }
+      return;
+    }
     if (!notifSeenInitialized) {
       notifSeenInitialized = true;
       var seenRaw = Number(localStorage.getItem(LS_NOTIF_SEEN) || 0);
@@ -4638,9 +5109,10 @@
         return;
       }
     }
-    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    var canNotify = !!(('Notification' in window) && Notification.permission === 'granted');
     var seen = Number(localStorage.getItem(LS_NOTIF_SEEN) || 0);
     var maxTs = seen;
+    var anyNew = false;
     list.slice().reverse().forEach(function (n) {
       var ts = toDate(n.createdAt).getTime();
       if (ts > maxTs) maxTs = ts;
@@ -4651,8 +5123,10 @@
       if (n.type === 'group' && state.view === 'group' && state.activeRoomId && !state.overlayMode && !document.hidden && String(state.activeRoomId) === String(n.taskId || GROUP_ID)) return;
       if (state.overlayMode === 'task' && String(n.taskId) === String(state.openTaskId) && !document.hidden) return;
       shownNotifIds[n.id] = true;
-      showLocalNotification(n);
+      anyNew = true;
+      if (canNotify) showLocalNotification(n);
     });
+    if (anyNew) notifyFeedback();   // v1.7.2: 포그라운드 소리·진동 — 설정에 따름(초기 로드는 위에서 걸러진다)
     if (maxTs > seen) { try { localStorage.setItem(LS_NOTIF_SEEN, String(maxTs)); } catch (e) { /* ignore */ } }
   }
 
@@ -4661,8 +5135,11 @@
       var isGroup = n.type === 'group';
       var nRoomId = isGroup ? String(n.taskId || GROUP_ID) : '';
       var notifUrl = location.pathname + (isGroup ? ('?view=group&roomId=' + encodeURIComponent(nRoomId)) : (n.taskId ? '?task=' + encodeURIComponent(n.taskId) : ''));
+      var np = state.notifyPrefs || DEFAULT_NOTIFY_PREFS;
       var opts = {
-        body: n.body || '', icon: './icons/icon-192.png', badge: './icons/badge-72.png', tag: n.id, renotify: true, vibrate: [180, 80, 180],
+        body: n.body || '', icon: './icons/icon-192.png', badge: './icons/badge-72.png', tag: n.id, renotify: true,
+        silent: !np.soundEnabled,                                      // v1.7.2: 사용자 '알림 소리' 설정
+        vibrate: np.vibrateEnabled ? vibratePatternFor(np) : [],      // v1.7.2: 사용자 '진동' 설정
         data: { url: notifUrl, taskId: n.taskId || '', view: isGroup ? 'group' : '', roomId: nRoomId }
       };
       if (navigator.serviceWorker && navigator.serviceWorker.ready) {
@@ -5069,6 +5546,15 @@
       case 'member-edit-cancel': state.memberEditId = null; if (state.overlayMode === 'admin') renderOverlay(); break;
       case 'member-delete': deleteMember(t.getAttribute('data-member')); break;
       case 'logout': if (window.confirm('로그아웃할까요? 다시 들어오려면 초대 링크가 필요합니다.')) logout(); break;
+      case 'boot-retry': if (state.token) { showBoot('저장된 로그인으로 연결하는 중…'); attemptLogin(state.token, 'boot'); } break;
+      case 'boot-switch-account':
+        if (window.confirm('저장된 로그인을 지우고 다른 초대 코드를 입력할까요?')) {
+          clearTokenEverywhere(); state.token = ''; state.me = null; state.loggedIn = false; showLogin('');
+        }
+        break;
+      case 'retry-conn': retryConnection(); break;
+      case 'preview-sound': previewSound(); break;
+      case 'test-vibrate': testVibrate(); break;
       default: break;
     }
   }
@@ -5243,7 +5729,7 @@
         $('loginBtn').disabled = true; $('loginBtn').textContent = '연결 중…';
         var url = ($('loginApiUrl') ? $('loginApiUrl').value : '').trim();
         if (url) localStorage.setItem(LS_API, url);
-        attemptLogin(tok, true);
+        attemptLogin(tok, 'manual');
         return;
       }
       if (form.id === 'composeForm') { ev.preventDefault(); submitCompose(); return; }
@@ -5299,12 +5785,24 @@
       if (ev.target && ev.target.classList && ev.target.classList.contains('admin-nas-enabled')) {
         toggleAdminMemberNas(ev.target.getAttribute('data-member'), !!ev.target.checked);
       }
+      /* v1.7.2: 알림 소리·진동 설정 — 바꾸는 즉시 저장(localStorage + IndexedDB 미러) + 소리/진동 미리 체험 */
+      if (ev.target && ev.target.id === 'soundEnabled') { saveNotifyPrefs({ soundEnabled: !!ev.target.checked }); if (ev.target.checked) unlockAudio(); }
+      else if (ev.target && ev.target.id === 'soundStyle') { saveNotifyPrefs({ soundStyle: ev.target.value }); unlockAudio(); playChime(ev.target.value); }
+      else if (ev.target && ev.target.id === 'vibrateEnabled') { saveNotifyPrefs({ vibrateEnabled: !!ev.target.checked }); if (ev.target.checked) vibrateDevice(vibratePatternFor()); }
+      else if (ev.target && ev.target.id === 'vibrateStyle') { saveNotifyPrefs({ vibrateStyle: ev.target.value }); vibrateDevice(vibratePatternFor()); }
       if (ev.target && ev.target.id === 'fileInput') {
         if (state.fileTarget === 'resume') handleResumeFiles(ev.target.files);
         else addFiles(ev.target.files);
         ev.target.value = '';
       }
     });
+
+    /* v1.7.2: 첫 사용자 제스처 때 Web Audio 잠금 해제(브라우저 자동재생 정책) — 이후 백그라운드 알림 소리가 바로 울린다 */
+    try {
+      ['pointerdown', 'touchstart', 'keydown'].forEach(function (evtName) {
+        window.addEventListener(evtName, function () { unlockAudio(); }, { once: true, passive: true });
+      });
+    } catch (eGesture) { /* ignore */ }
 
     bindFileDrop();
 
@@ -5438,10 +5936,14 @@
   function boot() {
     bindEvents();
     registerSW();
+    requestPersistentStorage();   // v1.7.2: 모바일 OS 의 저장소 압박 정리에서 토큰·설정이 지워지지 않게
+    loadNotifyPrefs();            // v1.7.2: 알림 소리·진동 설정(localStorage 우선 · IndexedDB 미러 보강)
     var parsed = parseLocation();
     if (parsed.api) localStorage.setItem(LS_API, parsed.api);
     if (parsed.token) {
-      // 해시의 토큰은 검증 전에 주소창에서 지운다
+      // 해시의 토큰은 검증 전에 주소창에서 지운다. 검증 도중 새로고침(SW 갱신의 controllerchange 등)이 와도
+      // 로그인이 끊기지 않도록 검증이 끝날 때까지 pending 으로 보관한다.
+      setPendingToken(parsed.token);
       try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* ignore */ }
       state.pendingTaskFromUrl = parsed.task || '';
       state.pendingGroupFromUrl = !!parsed.group;
@@ -5452,21 +5954,22 @@
     if (parsed.task) state.pendingTaskFromUrl = parsed.task;
     if (parsed.group) state.pendingGroupFromUrl = true;
     if (parsed.roomId) state.pendingRoomFromUrl = parsed.roomId;
-    var saved = localStorage.getItem(LS_TOKEN);
-    if (saved) {
-      var cached = readCache(saved);
+    /* v1.7.2: URL 해시 → localStorage → IndexedDB → Cache Storage 순으로 토큰을 찾아 살아 있는 저장소에 다시 채운다 */
+    hydrateToken().then(function (saved) {
+      var token = saved || getPendingToken();
+      if (!token) { showLogin(''); return; }
+      var cached = readCache(token);
       if (cached && cached.me) {
-        state.token = saved;
+        state.token = token;
         applySnapshot(cached);
         state.loggedIn = true;
         showApp();
-        attemptLogin(saved, false);
+        attemptLogin(token, 'boot');      // 조용한 서버 확인 — 실패해도 로그인 화면으로 보내지 않는다
       } else {
-        attemptLogin(saved, false);
+        showBoot('저장된 로그인으로 연결하는 중…');
+        attemptLogin(token, 'boot');
       }
-    } else {
-      showLogin('');
-    }
+    }).catch(function () { showLogin(''); });
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);

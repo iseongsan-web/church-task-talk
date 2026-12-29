@@ -733,3 +733,23 @@ button.helper-link-row { border: 0; background: transparent; cursor: pointer; fo
 .admin-nas-form { margin-top: 10px; padding: 10px; border-radius: 12px; background: #f7f8fa; border: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; }
 .admin-nas-form .input { min-width: 0; }
 .admin-nas-form .row { justify-content: flex-end; gap: 6px; margin-top: 8px; }
+
+/* ---------- v1.7.2: 연결 재시도 화면 · 오프라인 배너 · 알림 소리·진동 카드 ---------- */
+#bootMsg { white-space: pre-line; }
+.conn-banner {
+  flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 8px 12px;
+  background: #fff3c4; border-bottom: 1px solid #ecd57a; color: #6b5200; font-size: 12px; font-weight: 700; line-height: 1.4;
+}
+.conn-banner.hidden { display: none; }
+.conn-banner-text { flex: 1 1 auto; min-width: 0; }
+.conn-banner-retry {
+  flex: 0 0 auto; border: 0; background: #fff; color: #6b5200; font-weight: 800; font-size: 12px;
+  padding: 5px 10px; border-radius: 999px; box-shadow: 0 1px 2px rgba(0, 0, 0, .08);
+}
+.notify-feedback-card .card-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.notify-fb-row { display: block; margin-top: 8px; }
+.notify-fb-ctrl { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.notify-fb-select { flex: 1 1 auto; min-width: 0; width: auto; }
+.notify-fb-ctrl .btn { flex: 0 0 auto; white-space: nowrap; }
+.notify-fb-select:disabled, .notify-fb-ctrl .btn:disabled { opacity: .45; }
+.notify-feedback-note { margin-top: 10px; }

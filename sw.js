@@ -6,10 +6,16 @@
  *  · 오프라인일 때만 캐시로 대신합니다.
  *  · 새 워커는 즉시 활성화(skipWaiting + clients.claim)되고, 페이지는 controllerchange 에서 한 번 새로고침합니다.
  */
-const SW_VERSION = '1.7.1';
-const CACHE_NAME = 'church-task-talk-v9';
+const SW_VERSION = '1.7.2';
+const CACHE_NAME = 'church-task-talk-v10';
+/* v1.7.2: 로그인 토큰 미러를 담아 두는 비공개 캐시 — activate 의 옛 캐시 정리에서 지우지 않는다 */
+const AUTH_CACHE_NAME = 'wt-auth-v1';
+/* v1.7.2: 알림 소리·진동 설정(IndexedDB wt_app_v1 / prefs · app.js 와 같은 이름) */
+const PREFS_DB_NAME = 'wt_app_v1';
+const PREFS_STORE = 'prefs';
+const DEFAULT_VIBRATE = [180, 80, 180];
 const CORE_ASSETS = [
-  './', './index.html', './styles.css?v=1.7.1', './app.js?v=1.7.1', './manifest.json?v=1.7.1',
+  './', './index.html', './styles.css?v=1.7.2', './app.js?v=1.7.2', './manifest.json?v=1.7.2',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png'
 ];
 
@@ -26,7 +32,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME && k !== AUTH_CACHE_NAME).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -86,17 +92,50 @@ self.addEventListener('push', (event) => {
     data = { title: '인천성산교회 업무지시', body: event.data ? event.data.text() : '' };
   }
   const title = data.title || '인천성산교회 업무지시';
-  const options = {
-    body: data.body || '',
-    icon: './icons/icon-192.png',
-    badge: './icons/badge-72.png',
-    tag: data.tag || data.id || undefined,
-    renotify: !!(data.tag || data.id),
-    vibrate: [180, 80, 180],
-    data: { url: data.url || './', taskId: data.taskId || '', view: data.view || '', roomId: data.roomId || '' }
-  };
-  event.waitUntil(self.registration.showNotification(title, options));
+  event.waitUntil(readNotifyPrefs().then((prefs) => {
+    const soundEnabled = !prefs || prefs.soundEnabled !== false;
+    const vibrateEnabled = !prefs || prefs.vibrateEnabled !== false;
+    const pattern = (prefs && Array.isArray(prefs.vibratePattern) && prefs.vibratePattern.length) ? prefs.vibratePattern : DEFAULT_VIBRATE;
+    const options = {
+      body: data.body || '',
+      icon: './icons/icon-192.png',
+      badge: './icons/badge-72.png',
+      tag: data.tag || data.id || undefined,
+      renotify: !!(data.tag || data.id),
+      silent: !soundEnabled,                 // v1.7.2: 사용자 '알림 소리' 설정
+      vibrate: vibrateEnabled ? pattern : [], // v1.7.2: 사용자 '진동' 설정
+      data: { url: data.url || './', taskId: data.taskId || '', view: data.view || '', roomId: data.roomId || '' }
+    };
+    return self.registration.showNotification(title, options);
+  }));
 });
+
+/* v1.7.2: 사용자가 앱 설정에서 고른 '알림 소리·진동' 값을 IndexedDB 에서 읽는다. 없으면 기본값(둘 다 켜짐). */
+function readNotifyPrefs() {
+  return new Promise((resolve) => {
+    try {
+      if (typeof indexedDB === 'undefined') { resolve(null); return; }
+      const req = indexedDB.open(PREFS_DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        try {
+          const db = req.result;
+          if (!db.objectStoreNames.contains('auth')) db.createObjectStore('auth', { keyPath: 'k' });
+          if (!db.objectStoreNames.contains(PREFS_STORE)) db.createObjectStore(PREFS_STORE, { keyPath: 'k' });
+        } catch (e) { /* ignore */ }
+      };
+      req.onerror = () => resolve(null);
+      req.onsuccess = () => {
+        try {
+          const db = req.result;
+          const tx = db.transaction(PREFS_STORE, 'readonly');
+          const get = tx.objectStore(PREFS_STORE).get('notify');
+          get.onerror = () => resolve(null);
+          get.onsuccess = () => resolve((get.result && get.result.value) ? get.result.value : null);
+        } catch (e) { resolve(null); }
+      };
+    } catch (e) { resolve(null); }
+  });
+}
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();

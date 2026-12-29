@@ -25,3 +25,5 @@ tests/v170_ui_report.json
 tests/backup_report.json
 tests/v171_report.json
 tests/v171_ui_report.json
+tests/v172_report.json
+tests/v172_ui_report.json
