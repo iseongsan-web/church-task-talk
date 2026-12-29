@@ -233,6 +233,19 @@ class DriveMock:
             rec['fileId'] = fid
             rec['query'] = url
             item = self.files.get(fid)
+            if not item and self.env is not None:
+                # DriveApp 으로 만든 파일(일반 업로드·사진)도 Drive API 메타로 조회할 수 있게 모의 환경 items 를 본다
+                try:
+                    it = json.loads(self.env.ctx.eval('JSON.stringify(__env.items[%s] || null)' % json.dumps(fid)))
+                except Exception:  # noqa
+                    it = None
+                if it and it.get('kind') == 'file' and not it.get('trashed'):
+                    item = {'name': it.get('name', ''), 'size': len(it.get('bytes') or []), 'mime': it.get('mime', ''),
+                            'parents': [it.get('parentId', '')], 'trashed': False, 'appProperties': it.get('appProperties') or {}}
+                    if it.get('thumbnailLink'):
+                        item['thumbnailLink'] = it['thumbnailLink']
+                    if it.get('imageMediaMetadata'):
+                        item['imageMediaMetadata'] = it['imageMediaMetadata']
             if not item:
                 return {'code': 404, 'text': '{"error":{"code":404,"message":"File not found"}}', 'headers': {}}
             meta = {
@@ -241,6 +254,10 @@ class DriveMock:
                 'appProperties': item.get('appProperties', {}),
                 'webViewLink': 'https://drive.google.com/file/d/' + fid + '/view',
             }
+            if item.get('thumbnailLink'):
+                meta['thumbnailLink'] = item['thumbnailLink']
+            if item.get('imageMediaMetadata'):
+                meta['imageMediaMetadata'] = item['imageMediaMetadata']
             rec['ok'] = True
             return {'code': 200, 'text': json.dumps(meta), 'headers': {}}
         return {'code': 400, 'text': 'unexpected drive api url ' + url, 'headers': {}}
@@ -270,6 +287,8 @@ class Env:
         self.drive = DriveMock()
         self.drive.env = self
         self.push.env = self
+        self.thumbs = {}   # v1.7.3: Drive thumbnailLink 모의 — URL 에 이 키가 들어 있으면 이 바이트(image/jpeg)를 돌려준다
+        self.thumb_requests = []   # v1.7.3: 썸네일(thumbnailLink) UrlFetch 기록
         self.ctx.add_callable('__pyUuid', lambda: str(uuid.uuid4()))
         self.ctx.add_callable('__pyFetch', self._py_fetch)
         self.ctx.eval(MOCK)
@@ -279,6 +298,20 @@ class Env:
         params = json.loads(params_json)
         if url.startswith('https://www.googleapis.com/'):
             return json.dumps(self.drive.handle(url, params))
+        if 'googleusercontent.com' in url or 'drive.google.com/thumbnail' in url:
+            hdrs = {str(k).lower(): v for k, v in (params.get('headers') or {}).items()}
+            self.thumb_requests.append({'url': url, 'headers': hdrs})
+            if not str(hdrs.get('authorization', '')).startswith('Bearer '):
+                return json.dumps({'code': 401, 'text': '', 'headers': {}})
+            data = None
+            for key, val in self.thumbs.items():
+                if key in url:
+                    data = val
+                    break
+            if data is None:
+                return json.dumps({'code': 404, 'text': '', 'headers': {}})
+            return json.dumps({'code': 200, 'text': '', 'b64': base64.b64encode(data).decode('ascii'),
+                               'headers': {'Content-Type': 'image/jpeg'}})
         res = self.push.handle(url, params)
         return json.dumps(res)
 

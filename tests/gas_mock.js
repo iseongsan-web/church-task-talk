@@ -328,6 +328,22 @@ var ScriptApp = {
     };
   }
 };
+/* 바이너리 응답(사진 썸네일 등) getBlob().getBytes() 용 base64 디코더 */
+function __b64ToBytes(b64) {
+  var B = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  var s = String(b64 || '').replace(/[^A-Za-z0-9+/]/g, '');
+  var out = [];
+  for (var i = 0; i < s.length; i += 4) {
+    var c0 = B.indexOf(s[i]), c1 = B.indexOf(s[i + 1]);
+    var c2 = i + 2 < s.length ? B.indexOf(s[i + 2]) : -1;
+    var c3 = i + 3 < s.length ? B.indexOf(s[i + 3]) : -1;
+    if (c0 < 0 || c1 < 0) continue;
+    out.push((c0 << 2) | (c1 >> 4));
+    if (c2 >= 0) out.push(((c1 & 15) << 4) | (c2 >> 2));
+    if (c2 >= 0 && c3 >= 0) out.push(((c2 & 3) << 6) | c3);
+  }
+  return out;
+}
 var UrlFetchApp = {
   fetch: function (url, params) {
     params = params || {};
@@ -343,7 +359,15 @@ var UrlFetchApp = {
       getContentText: function () { return res.text === undefined ? '' : res.text; },
       getContent: function () { return res.text || ''; },
       getAllHeaders: function () { return res.headers || {}; },
-      getHeaders: function () { return res.headers || {}; }
+      getHeaders: function () { return res.headers || {}; },
+      getBlob: function () {
+        var bytes = __b64ToBytes(res.b64 || '');
+        return {
+          getBytes: function () { return bytes.slice(); },
+          getContentType: function () { return res.contentType || ''; },
+          getName: function () { return ''; }
+        };
+      }
     };
   }
 };

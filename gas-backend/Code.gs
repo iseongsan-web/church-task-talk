@@ -36,7 +36,7 @@
 var APP = {
   NAME: '인천성산교회 업무지시',
   CODE: 'church-task-talk',
-  VERSION: '1.7.1',
+  VERSION: '1.7.3',
   TIME_ZONE: 'Asia/Seoul',
   PUBLIC_URL: 'https://iseongsan-web.github.io/church-task-talk/',
   PUBLIC_ORIGIN: 'https://iseongsan-web.github.io',
@@ -3172,14 +3172,15 @@ function apiCalendarList_(me, req) {
   return out;
 }
 
-function apiFileGet_(me, req) {
-  requireWorkHoursFor_(me);
+function fileRowById_(id) {
   var rows = readTable_('FILES');
-  var f = null;
-  for (var i = 0; i < rows.length; i++) if (String(rows[i].id) === String(req.fileId)) f = rows[i];
-  if (!f) throw appError_('파일을 찾을 수 없습니다.', 'NOT_FOUND');
-  // 채팅방 첨부는 업무 행이 없다. 'group'(전체 채팅방)은 활성 멤버(업무 시간·예외 통과) 누구나,
-  // 그 밖의 채팅방은 초대된 멤버만 볼 수 있다(비회원 FORBIDDEN).
+  for (var i = 0; i < rows.length; i++) if (String(rows[i].id) === String(id)) return rows[i];
+  return null;
+}
+
+/** 첨부 파일 접근 권한 — 채팅방 첨부는 그 방 멤버('group' 전체 채팅방은 활성 멤버 누구나),
+ *  업무 첨부는 그 업무 참여자(대상자·지시자·관리자). 비회원은 FORBIDDEN. */
+function assertFileAccess_(me, f) {
   if (isRoomTaskId_(f.taskId)) {
     var froom = roomRowById_(f.taskId);
     if (!froom) throw appError_('채팅방을 찾을 수 없습니다.', 'NOT_FOUND');
@@ -3189,6 +3190,14 @@ function apiFileGet_(me, req) {
     if (!task) throw appError_('업무를 찾을 수 없습니다.', 'NOT_FOUND');
     if (!canAccessTask_(me, task, targetsOf_(task.id))) throw appError_('이 파일에 접근할 권한이 없습니다.', 'FORBIDDEN');
   }
+  return true;
+}
+
+function apiFileGet_(me, req) {
+  requireWorkHoursFor_(me);
+  var f = fileRowById_(req.fileId);
+  if (!f) throw appError_('파일을 찾을 수 없습니다.', 'NOT_FOUND');
+  assertFileAccess_(me, f);
   if (Number(f.size || 0) > APP.DIRECT_THRESHOLD_MB * 1024 * 1024) {
     var tooBig = appError_('이 파일은 ' + APP.DIRECT_THRESHOLD_MB + 'MB를 넘어 앱에서 바로 내려받을 수 없습니다. Google 드라이브에서 열어 주세요.', 'TOO_LARGE');
     tooBig.info = { driveUrl: driveViewUrl_(f.driveId), name: f.name, size: Number(f.size || 0) };
@@ -3196,6 +3205,64 @@ function apiFileGet_(me, req) {
   }
   var bytes = DriveApp.getFileById(f.driveId).getBlob().getBytes();
   return { id: f.id, name: f.name, mime: f.mime, size: bytes.length, data: CRYPTO.b64Encode(bytes) };
+}
+
+/* ---------- v1.7.3: 사진 썸네일(file.thumb) ----------
+ * 공유드라이브의 비공개 사진도 교역자·직원 폰에서 로그인 없이 바로 보이도록, 서버가 Drive API 의
+ * thumbnailLink 를 서버 OAuth 토큰으로 받아 작은 이미지(base64)로 내려줍니다.
+ *  · 말풍선은 512px, 라이트박스는 1600px(sz) — 원본(수 MB) 대신 수십 KB만 주고받습니다.
+ *  · CacheService(cachePutBig_)에 첨부·크기별 6시간 캐시 → 같은 사진을 여러 명이 봐도 Drive 를 다시 치지 않습니다.
+ *  · 시트 스키마 변경 없음. 미리보기를 만들 수 없으면 NO_THUMB 를 돌려주고, 앱은 file.get(원본)로 폴백합니다. */
+function driveThumbMeta_(fileId) {
+  var url = 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(fileId) +
+    '?fields=' + encodeURIComponent('id,mimeType,thumbnailLink,imageMediaMetadata(width,height)') + '&supportsAllDrives=true';
+  var res = driveApiFetch_('get', url);
+  var code = res.getResponseCode();
+  if (code < 200 || code >= 300) throw appError_('드라이브 사진 정보를 확인하지 못했습니다. (' + code + ')', 'NO_THUMB');
+  try { return JSON.parse(res.getContentText()); } catch (e) { throw appError_('드라이브 응답을 해석하지 못했습니다.', 'NO_THUMB'); }
+}
+
+function thumbLinkWithSize_(link, sz) {
+  var s = String(link || '');
+  if (/[?&]sz=/.test(s)) return s.replace(/([?&]sz=)[^&]+/, '$1w' + sz);   // drive.google.com/thumbnail?id=…&sz=s220 → sz=w512
+  if (/=s\d+(-c)?$/.test(s)) return s.replace(/=s\d+(-c)?$/, '=s' + sz);   // lh3.googleusercontent.com/…=s220 → =s512
+  return s;
+}
+
+function apiFileThumb_(me, req) {
+  requireWorkHoursFor_(me);
+  var f = fileRowById_(req.fileId);
+  if (!f) throw appError_('파일을 찾을 수 없습니다.', 'NOT_FOUND');
+  assertFileAccess_(me, f);
+  var mime = String(f.mime || '').toLowerCase();
+  if (mime.indexOf('image/') !== 0 || mime === 'image/svg+xml') throw appError_('이미지 파일이 아닙니다.', 'NO_THUMB');
+  var sz = Number(req.sz || 512);
+  if (!isFinite(sz) || sz < 120) sz = 512;
+  if (sz > 1600) sz = 1600;
+  sz = Math.round(sz / 64) * 64 || 512;
+  var cacheKey = 'WT_TH_' + String(f.id) + '_' + sz;
+  var cached = cacheGetBig_(cacheKey);
+  if (cached) {
+    var cut = cached.indexOf('\n');
+    if (cut > 0) return { id: f.id, mime: cached.slice(0, cut), data: cached.slice(cut + 1), sz: sz, cached: true };
+  }
+  var meta = driveThumbMeta_(f.driveId);
+  var link = String(meta.thumbnailLink || '');
+  if (!link) throw appError_('사진 미리보기를 만들 수 없습니다.', 'NO_THUMB');
+  var res = UrlFetchApp.fetch(thumbLinkWithSize_(link, sz), {
+    method: 'get', headers: { 'Authorization': 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true, followRedirects: true
+  });
+  var code = res.getResponseCode();
+  if (code < 200 || code >= 300) throw appError_('사진 미리보기를 불러오지 못했습니다. (' + code + ')', 'NO_THUMB');
+  var bytes = res.getBlob().getBytes();
+  if (!bytes || !bytes.length) throw appError_('사진 미리보기가 비어 있습니다.', 'NO_THUMB');
+  var ctype = headerValue_(res.getAllHeaders(), 'Content-Type') || 'image/jpeg';
+  if (ctype.indexOf('image/') !== 0) ctype = 'image/jpeg';
+  var b64 = CRYPTO.b64Encode(bytes);
+  var plain = ctype + '\n' + b64;
+  if (plain.length <= 95000) { try { cachePutBig_(cacheKey, plain, 21600); } catch (eC) { /* 캐시 실패는 무시 */ } }
+  var md = meta.imageMediaMetadata || {};
+  return { id: f.id, mime: ctype, data: b64, sz: sz, width: Number(md.width || 0) || 0, height: Number(md.height || 0) || 0 };
 }
 
 function apiNotifReadAll_(me, req) {
@@ -4100,6 +4167,7 @@ var API_ACTIONS = {
   'push.test': { write: true, fn: apiPushTest_ },
   'settings.update': { write: true, fn: apiSettingsUpdate_ },
   'file.get': { write: false, fn: apiFileGet_ },
+  'file.thumb': { write: false, fn: apiFileThumb_ },   // v1.7.3: 사진 썸네일(비공개 공유드라이브 사진도 폰에서 바로)
   'upload.simple': { write: true, fn: apiUploadSimple_ },
   'upload.session': { write: true, fn: apiUploadSession_ },
   'upload.complete': { write: true, fn: apiUploadComplete_ },

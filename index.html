@@ -10,10 +10,10 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="업무지시">
-  <link rel="manifest" href="./manifest.json?v=1.7.2">
+  <link rel="manifest" href="./manifest.json?v=1.7.3">
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
   <link rel="icon" type="image/png" href="./icons/icon-192.png">
-  <link rel="stylesheet" href="./styles.css?v=1.7.2">
+  <link rel="stylesheet" href="./styles.css?v=1.7.3">
 </head>
 <body>
   <div id="root">
@@ -35,7 +35,7 @@
           <input id="loginApiUrl" class="input" type="url" placeholder="https://script.google.com/macros/s/…/exec" aria-label="웹앱 주소">
           <button type="button" class="btn btn-ghost btn-block" id="saveApiBtn">서버 주소 저장</button>
         </details>
-        <p class="login-foot">교회 Google 공유드라이브와 연동되며, 초대 링크를 받은 교역자·직원만 사용할 수 있습니다.<br><span class="app-ver">앱 v1.7.2</span></p>
+        <p class="login-foot">교회 Google 공유드라이브와 연동되며, 초대 링크를 받은 교역자·직원만 사용할 수 있습니다.<br><span class="app-ver">앱 v1.7.3</span></p>
       </div>
     </section>
 
@@ -49,7 +49,7 @@
         <p class="login-sub" id="bootMsg">저장된 로그인으로 연결하는 중…</p>
         <button type="button" class="btn btn-yellow btn-block" id="bootRetryBtn" data-action="boot-retry">다시 시도</button>
         <button type="button" class="btn btn-ghost btn-block" id="bootSwitchBtn" data-action="boot-switch-account" style="margin-top:8px">다른 초대 코드 입력</button>
-        <p class="login-foot"><span class="app-ver">앱 v1.7.2</span></p>
+        <p class="login-foot"><span class="app-ver">앱 v1.7.3</span></p>
       </div>
     </section>
 
@@ -72,9 +72,24 @@
       <div id="sheet" class="sheet" role="dialog" aria-modal="true"></div>
     </div>
 
-    <!-- 이미지 미리보기 -->
-    <div id="lightbox" class="lightbox hidden" data-action="close-lightbox">
-      <div class="lightbox-inner"><img id="lightboxImg" alt="첨부 이미지"><div class="lightbox-actions"><button type="button" class="btn btn-yellow" id="lightboxSave">이미지 저장</button><button type="button" class="btn btn-ghost" data-action="close-lightbox">닫기</button></div></div>
+    <!-- v1.7.3: 사진 전체 화면 보기(라이트박스) — 여러 장이면 1/4 · 이전/다음 · 원본 저장/열기 -->
+    <div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true" aria-label="사진 보기">
+      <div class="lb-backdrop" data-action="close-lightbox"></div>
+      <div class="lb-top">
+        <span id="lightboxCounter" class="lb-counter">1/1</span>
+        <span id="lightboxTitle" class="lb-title"></span>
+        <button type="button" class="lb-close" data-action="close-lightbox" aria-label="닫기">✕</button>
+      </div>
+      <div class="lb-stage">
+        <button type="button" class="lb-nav lb-prev" id="lightboxPrev" data-action="lightbox-prev" aria-label="이전 사진">‹</button>
+        <img id="lightboxImg" alt="첨부 사진" draggable="false">
+        <button type="button" class="lb-nav lb-next" id="lightboxNext" data-action="lightbox-next" aria-label="다음 사진">›</button>
+      </div>
+      <div class="lb-actions">
+        <button type="button" class="btn btn-yellow" id="lightboxSave">원본 저장</button>
+        <button type="button" class="btn btn-ghost" id="lightboxOpen">원본 열기</button>
+        <button type="button" class="btn btn-ghost" data-action="close-lightbox">닫기</button>
+      </div>
     </div>
 
     <div id="toast" class="toast hidden" role="status"></div>
@@ -94,6 +109,6 @@
     <div id="uploadBadge" class="upload-queue-bar hidden" role="status"></div>
     <input type="file" id="fileInput" class="hidden" multiple aria-hidden="true" tabindex="-1">
   </div>
-  <script src="./app.js?v=1.7.2"></script>
+  <script src="./app.js?v=1.7.3"></script>
 </body>
 </html>

@@ -1,0 +1,318 @@
+{
+  "passed": 60,
+  "failed": 0,
+  "total": 60,
+  "checks": [
+    {
+      "name": "A1 전체 채팅방: 5장 사진 → 카톡형 3열 그리드(.photo-grid.n5) · 5칸 모두 로드",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A1 썸네일은 file.thumb(512px) 응답(data:image/jpeg) — 원본 전체가 아닌 작은 미리보기",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A1 390px: 사진 그리드 가로 넘침 0",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A2 10MB 초과 사진(썸네일 없음): file.thumb NO_THUMB → file.get TOO_LARGE → 「Google 드라이브에서 보기」 링크 폴백",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A3 사진 3번째 탭 → 라이트박스 열림 · 「3/5」 · 파일명 · 이전/다음 버튼 표시",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A3 라이트박스: 큰 미리보기(file.thumb sz=1600) 요청",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A3 다음(›) → 「4/5」",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A3 이전(‹) 두 번 → 「2/5」",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A3 키보드 → → 「3/5」",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A3 키보드 ← 두 번 → 「1/5」",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A3 첫 사진에서 이전(‹) → 마지막 「5/5」 순환",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A3 좌우 스와이프(왼쪽으로) → 다음 사진 「1/5」",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A3 Esc → 라이트박스 닫힘",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A3 사진 바깥 어두운 곳 탭 → 라이트박스 닫힘",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A4 사진 선택: 입력창에 동그란 미리보기 칩(blob) + 「자동 최적화」 표시",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A4 「원본 화질로 올리기」 토글 표시 · 기본 꺼짐(자동 최적화 켜짐) · 안내 문구",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A4 390px: 입력창(사진 칩+토글) 가로 넘침 0",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A4 전송 즉시 낙관 사진 말풍선: 로컬 blob 미리보기 · 단일 사진(.photo-grid.single) · 「올리는 중」 스피너 · < 1,000ms",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A4 사진 업로드 도착: upload.simple 1요청 · 자동 최적화(1600px JPEG)로 이름 .jpg·image/jpeg·용량 크게 감소",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A4 자동 최적화 효과: 원본 3.79MB → 260KB (15.0배 감소)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A4 업로드 중: 진행률(파일 1/1 · 사진 업로드 중 · 진행 바) + 「원본 화질로 올리기」 토글 유지 + 낙관 스피너",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "스크린샷 저장: v173-upload-progress.png",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A4 업로드 완료: 서버 첨부(id att…)로 교체 · 같은 blob 미리보기 유지(깜빡임 0) · 스피너 사라짐",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A4 서버 저장: FILES 행 — 1600px JPEG 로 압축된 크기 · .jpg 이름 · 공유드라이브 경로 유지",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A4 자동 최적화 이미지: 올라간 JPEG 이 1600×1200(긴 변 1600px) · 말풍선은 원본 blob 미리보기(4000px) 그대로",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A5 「원본 화질로 올리기」 켜기: 안내·칩 「자동 최적화」 해제 · localStorage wt_photo_orig_v1 = 1",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A5 원본 화질 전송: 압축 없이 원본 바이트 그대로(이름·용량·mime 일치)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A5 서버 저장 크기 = 원본 크기(자동 최적화 우회 확인)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A5 토글 다시 끄기 → localStorage 0 · 안내 「사진 자동 최적화」로 복귀 (새로고침 전까지 유지)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A6 사진 3장 선택: 미리보기 칩 3개 + 토글 행 1개",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A6 전송 즉시 3장 그리드(2열 .photo-grid.grid) · 3칸 모두 로컬 미리보기+스피너 · < 1,000ms",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A6 병렬 업로드: 3개 upload.simple 요청이 동시에 in-flight(동시 3, 첫 응답 전에 3건 도착)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A6 3장 모두 사진 자동 최적화(.jpg·image/jpeg)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A6 지연 500ms × 3장: 3요청이 첫 응답 전에 모두 in-flight · 업로드 구간(최적화~완료) < 1,500ms(순차 지연 하한 1,500ms 보다 짧음) · 낙관 그리드 < 1,000ms",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A6 3장 모두 서버 첨부로 교체 · blob 미리보기 유지 · 순서(1→2→3) 유지",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A7 업로드 실패: 사진 칸 「업로드 실패」 배지 + 진행 영역 오류 · 「남은 파일 다시 시도 (1개)」 버튼",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A7 다시 시도 → 성공: 실패 배지 사라지고 서버 첨부로 교체 · 미리보기 유지",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A7 390px: 사진 그리드 여러 개 있어도 가로 넘침 0",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "B1 업무 대화방: 지시 말풍선 1장 = 단일 사진(.photo-grid.single) 로드 · 댓글 4장 = 2열 그리드(.photo-grid.grid) 4칸 로드",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "B1 문서 첨부(txt)는 기존 파일 카드(.att-file) 그대로",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "B1 사진은 카톡형 썸네일(data:image/jpeg;base64,·file.thumb 512px) — 지시 사진·시안_1 썸네일 요청 확인",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "B1 썸네일 없는 4번째 시안: file.thumb(NO_THUMB) → file.get 원본 폴백으로 그대로 표시",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "B1 업무 대화방 390px: 가로 넘침 0",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "스크린샷 저장: v173-chat-photo-bubble.png",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "B2 4장 중 2번째 탭 → 라이트박스 「2/4」 · 파일명 시안_2.jpg · 이전/다음 표시",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "B2 라이트박스: 큰 미리보기(file.thumb sz=1600) 요청 · 원본 저장/열기 버튼 사용 가능",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "B2 다음 두 번 → 「4/4」",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "B2 마지막에서 다음 → 첫 사진 「1/4」 순환",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "스크린샷 저장: v173-photo-lightbox.png",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "B2 「원본 저장」 → 원본 파일 다운로드(파일명 시안_2.jpg)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "B2 「원본 열기」 → 새 탭(blob:)으로 원본 열기",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "B2 「닫기」 버튼 → 라이트박스 닫힘",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "B3 업무 대화방 입력창: 사진 칩 + 「원본 화질로 올리기」 토글",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "B3 업무 대화방: 전송 즉시 낙관 사진 말풍선(blob 미리보기+스피너) < 1,000ms",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "B3 업무 대화방 업로드 완료: 서버 첨부 교체 · blob 미리보기 유지",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "B3 업무 대화방 390px: 가로 넘침 0",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A/B 콘솔·페이지 오류 0건",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "C1 데스크톱 1280: 사진 그리드가 말풍선 안에 단정한 폭(≤260px) · 가로 넘침 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "C1 데스크톱 1280 라이트박스: 사진 크게 표시 · 버튼 영역 화면 안",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "C1 데스크톱 Esc 닫기 · 콘솔·페이지 오류 0건",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "timings_ms": {
+    "optimistic_photo_bubble_ms": 200.4,
+    "compression_original_bytes": 3978179,
+    "compression_compressed_bytes": 265907,
+    "compression_ratio": 15.0,
+    "batch3_total_ms_with_500ms_fetch_delay": 1456,
+    "batch3_upload_phase_ms_3_parallel_with_500ms_delay": 1167,
+    "batch3_all3_in_flight_before_first_response": true,
+    "optimistic_batch3_ms": 38.9,
+    "optimistic_task_photo_ms": 40.7
+  }
+}

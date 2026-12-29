@@ -6,8 +6,8 @@
  *  · 오프라인일 때만 캐시로 대신합니다.
  *  · 새 워커는 즉시 활성화(skipWaiting + clients.claim)되고, 페이지는 controllerchange 에서 한 번 새로고침합니다.
  */
-const SW_VERSION = '1.7.2';
-const CACHE_NAME = 'church-task-talk-v10';
+const SW_VERSION = '1.7.3';
+const CACHE_NAME = 'church-task-talk-v11';
 /* v1.7.2: 로그인 토큰 미러를 담아 두는 비공개 캐시 — activate 의 옛 캐시 정리에서 지우지 않는다 */
 const AUTH_CACHE_NAME = 'wt-auth-v1';
 /* v1.7.2: 알림 소리·진동 설정(IndexedDB wt_app_v1 / prefs · app.js 와 같은 이름) */
@@ -15,7 +15,7 @@ const PREFS_DB_NAME = 'wt_app_v1';
 const PREFS_STORE = 'prefs';
 const DEFAULT_VIBRATE = [180, 80, 180];
 const CORE_ASSETS = [
-  './', './index.html', './styles.css?v=1.7.2', './app.js?v=1.7.2', './manifest.json?v=1.7.2',
+  './', './index.html', './styles.css?v=1.7.3', './app.js?v=1.7.3', './manifest.json?v=1.7.3',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png'
 ];
 
