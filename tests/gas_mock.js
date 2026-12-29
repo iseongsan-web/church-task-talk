@@ -11,6 +11,7 @@ var __env = {
   nowOffsetMs: 0,
   oauthSeq: 1,
   sheetOps: {},
+  sheetOpsBySheet: {},   // 시트별 작업 횟수(v1.7.4: task.assign 슬림화 검증용)
   cache: {},
   cachePuts: 0,
   cacheLimit: 102400,      // Apps Script CacheService 항목당 최대 100KB(문자 수 기준)
@@ -31,6 +32,7 @@ function __resetEnv() {
   __env.triggers = [];
   __env.logs = [];
   __env.sheetOps = {};
+  __env.sheetOpsBySheet = {};
   __env.cache = {};
   __env.cachePuts = 0;
   __env.lockEvents = [];
@@ -145,21 +147,27 @@ var CacheService = {
 };
 
 function __sheet(name) {
+  function bump(op) {
+    __env.sheetOps[op] = (__env.sheetOps[op] || 0) + 1;
+    if (!__env.sheetOpsBySheet) __env.sheetOpsBySheet = {};
+    var m = __env.sheetOpsBySheet[name] = __env.sheetOpsBySheet[name] || {};
+    m[op] = (m[op] || 0) + 1;
+  }
   return {
     __kind: 'sheet', name: name, rows: [],
     getName: function () { return this.name; },
     setName: function (n) { this.name = n; },
-    getLastRow: function () { __env.sheetOps.getLastRow = (__env.sheetOps.getLastRow || 0) + 1; return this.rows.length; },
-    getLastColumn: function () { __env.sheetOps.getLastColumn = (__env.sheetOps.getLastColumn || 0) + 1; var max = 0; for (var i = 0; i < this.rows.length; i++) if (this.rows[i].length > max) max = this.rows[i].length; return max; },
+    getLastRow: function () { bump('getLastRow'); return this.rows.length; },
+    getLastColumn: function () { bump('getLastColumn'); var max = 0; for (var i = 0; i < this.rows.length; i++) if (this.rows[i].length > max) max = this.rows[i].length; return max; },
     setFrozenRows: function () {},
-    appendRow: function (arr) { __env.sheetOps.appendRow = (__env.sheetOps.appendRow || 0) + 1; this.rows.push(arr.slice()); },
-    deleteRow: function (idx1) { __env.sheetOps.deleteRow = (__env.sheetOps.deleteRow || 0) + 1; this.rows.splice(idx1 - 1, 1); },
+    appendRow: function (arr) { bump('appendRow'); this.rows.push(arr.slice()); },
+    deleteRow: function (idx1) { bump('deleteRow'); this.rows.splice(idx1 - 1, 1); },
     getRange: function (r, c, nr, nc) {
       var sh = this;
       nr = nr || 1; nc = nc || 1;
       return {
         getValues: function () {
-          __env.sheetOps.getValues = (__env.sheetOps.getValues || 0) + 1;
+          bump('getValues');
           var out = [];
           for (var i = 0; i < nr; i++) {
             var row = sh.rows[r - 1 + i] || [];
@@ -170,7 +178,7 @@ function __sheet(name) {
           return out;
         },
         setValues: function (vals) {
-          __env.sheetOps.setValues = (__env.sheetOps.setValues || 0) + 1;
+          bump('setValues');
           for (var i = 0; i < nr; i++) {
             while (sh.rows.length < r + i) sh.rows.push([]);
             var line = sh.rows[r - 1 + i].slice();
@@ -181,7 +189,7 @@ function __sheet(name) {
           return this;
         },
         setValue: function (v) {
-          __env.sheetOps.setValue = (__env.sheetOps.setValue || 0) + 1;
+          bump('setValue');
           for (var i = 0; i < nr; i++) {
             while (sh.rows.length < r + i) sh.rows.push([]);
             var line = sh.rows[r - 1 + i].slice();

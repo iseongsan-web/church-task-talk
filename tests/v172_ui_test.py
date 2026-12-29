@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""v1.7.3 UI 검증 — (1) 초대코드 재입력 버그 수정(토큰 영구 보관 · 일시 오류에 절대 안 지움 · AUTH 2회 확인)
+"""v1.7.4 UI 검증 — (1) 초대코드 재입력 버그 수정(토큰 영구 보관 · 일시 오류에 절대 안 지움 · AUTH 2회 확인)
                        (2) 알림 소리·진동 설정(설정 카드 · Web Audio 미리 듣기 · 진동 테스트 · IndexedDB 미러 · 포그라운드 피드백)
 
 [토큰 영구 보관]
@@ -171,14 +171,14 @@ def main():
     html_text = (ROOT / 'index.html').read_text(encoding='utf-8')
     sw_text = (ROOT / 'sw.js').read_text(encoding='utf-8')
     app_text = (ROOT / 'app.js').read_text(encoding='utf-8')
-    check('index.html: ?v=1.7.3 자산 · 앱 v1.7.3 · bootView·connBanner',
-          'app.js?v=1.7.3' in html_text and 'styles.css?v=1.7.3' in html_text and 'manifest.json?v=1.7.3' in html_text
-          and '앱 v1.7.3' in html_text and 'id="bootView"' in html_text and 'id="connBanner"' in html_text)
-    check('sw.js: v10 캐시 · SW_VERSION 1.7.3 · wt-auth-v1 보존 · push prefs',
-          "CACHE_NAME = 'church-task-talk-v11'" in sw_text and "SW_VERSION = '1.7.3'" in sw_text
+    check('index.html: ?v=1.7.4 자산 · 앱 v1.7.4 · bootView·connBanner',
+          'app.js?v=1.7.4' in html_text and 'styles.css?v=1.7.4' in html_text and 'manifest.json?v=1.7.4' in html_text
+          and '앱 v1.7.4' in html_text and 'id="bootView"' in html_text and 'id="connBanner"' in html_text)
+    check('sw.js: v10 캐시 · SW_VERSION 1.7.4 · wt-auth-v1 보존 · push prefs',
+          "CACHE_NAME = 'church-task-talk-v12'" in sw_text and "SW_VERSION = '1.7.4'" in sw_text
           and "AUTH_CACHE_NAME = 'wt-auth-v1'" in sw_text and 'function readNotifyPrefs()' in sw_text)
-    check('app.js: v1.7.3 토큰 미러 · AUTH 확인 · 소리·진동 함수',
-          "var APP_VERSION = '1.7.3'" in app_text and 'function persistToken(token)' in app_text and 'function confirmAuthOnce(token)' in app_text
+    check('app.js: v1.7.4 토큰 미러 · AUTH 확인 · 소리·진동 함수',
+          "var APP_VERSION = '1.7.4'" in app_text and 'function persistToken(token)' in app_text and 'function confirmAuthOnce(token)' in app_text
           and 'function notifyFeedback()' in app_text and 'function renderNotifyFeedbackCard()' in app_text)
 
     # ---------- 환경 준비 (화 10:00 업무 시간) ----------
@@ -195,7 +195,7 @@ def main():
     p1 = env.ok('member.add', ta, name='김은혜', role='전도사', group='pastor')['member']
     o1 = env.ok('member.add', ta, name='박준호', role='목사', group='office')['member']
     tp1 = p1['token']
-    env.ok('group.post', ta, body='v1.7.3 초대코드 유지·알림 설정 안내입니다.', clientMsgId='v172-seed-1')
+    env.ok('group.post', ta, body='v1.7.4 초대코드 유지·알림 설정 안내입니다.', clientMsgId='v172-seed-1')
     env.ok('group.post', tp1, body='내일 오전에 주보 초안 공유드릴게요.', clientMsgId='v172-seed-2')   # 관리자에게 기준선용 알림 1건(10:00)
 
     mode = {'value': 'normal'}          # normal | 500 | abort | html | auth_once | auth_all
@@ -634,7 +634,7 @@ def main():
     report = {'passed': passed, 'failed': failed, 'total': len(CHECKS), 'checks': CHECKS, 'timings_ms': TIMINGS}
     (ROOT / 'tests' / 'v172_ui_report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
     print('\n[타이밍 ms] ' + json.dumps(TIMINGS, ensure_ascii=False))
-    print(f'\n=== v1.7.3 UI 결과: {passed}/{len(CHECKS)} 통과, 실패 {failed} ===')
+    print(f'\n=== v1.7.4 UI 결과: {passed}/{len(CHECKS)} 통과, 실패 {failed} ===')
     return 0 if failed == 0 else 1
 
 

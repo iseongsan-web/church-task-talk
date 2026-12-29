@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""v1.7.3 정적·SW 검증 — 초대코드 재입력 버그 수정(토큰 삼중 미러·일시 오류에 토큰 유지·AUTH 2회 확인) +
+"""v1.7.4 정적·SW 검증 — 초대코드 재입력 버그 수정(토큰 삼중 미러·일시 오류에 토큰 유지·AUTH 2회 확인) +
 알림 소리·진동 설정(sw.js push silent/vibrate · IndexedDB wt_app_v1/prefs).
 
- · index.html: ?v=1.7.3 자산 · 앱 v1.7.3 · #bootView(재시도 화면) · #connBanner(연결 배너)
- · sw.js: SW_VERSION 1.7.3 · CACHE_NAME church-task-talk-v11 · activate 가 wt-auth-v1(토큰 미러)를 지우지 않음
+ · index.html: ?v=1.7.4 자산 · 앱 v1.7.4 · #bootView(재시도 화면) · #connBanner(연결 배너)
+ · sw.js: SW_VERSION 1.7.4 · CACHE_NAME church-task-talk-v12 · activate 가 wt-auth-v1(토큰 미러)를 지우지 않음
  · sw.js push: IndexedDB wt_app_v1/prefs 를 읽어 silent = !soundEnabled, vibrate = 켜짐 ? 패턴 : []
- · app.js: APP_VERSION 1.7.3 · persistToken(LS+IDB+Cache) · hydrateToken · confirmAuthOnce · handleAuthError ·
+ · app.js: APP_VERSION 1.7.4 · persistToken(LS+IDB+Cache) · hydrateToken · confirmAuthOnce · handleAuthError ·
    Web Audio 알림음(playChime) · vibrateDevice · notifyFeedback · renderNotifyFeedbackCard
  · 위험 패턴 제거: attemptLogin(tok, true) 없음 · 일시 오류에서 removeItem(LS_TOKEN) 없음(AUTH 2회 확인 뒤에만)
- · 백엔드(Code.gs)는 v1.7.3 에서 변경 없음(서버 버전 1.7.1 유지)
+ · 백엔드(Code.gs)는 v1.7.4 에서 변경 없음(서버 버전 1.7.1 유지)
 
 사용: python3 tests/v172_test.py
 결과: tests/v172_report.json
@@ -33,7 +33,7 @@ SW_HARNESS = r"""
 var __listeners = {};
 var __showCalls = [];
 var __deleted = [];
-var __cacheKeys = ['church-task-talk-v10', 'church-task-talk-v11', 'wt-auth-v1', 'old-cache-v1'];
+var __cacheKeys = ['church-task-talk-v11', 'church-task-talk-v12', 'wt-auth-v1', 'wt-thumb-v1', 'old-cache-v1'];
 var __idbPrefs = null;
 var __clientsClaimed = 0;
 var __pushDone = false;
@@ -136,19 +136,19 @@ def main():
     code_text = (ROOT / 'gas-backend' / 'Code.gs').read_text(encoding='utf-8')
 
     # ---------- 1. 정적 ----------
-    check('index.html: ?v=1.7.3 자산 · 앱 v1.7.3 · 부팅 재시도 화면 #bootView · 연결 배너 #connBanner',
-          'app.js?v=1.7.3' in html_text and 'styles.css?v=1.7.3' in html_text and 'manifest.json?v=1.7.3' in html_text
-          and '앱 v1.7.3' in html_text and 'id="bootView"' in html_text and 'id="connBanner"' in html_text)
-    check('sw.js: SW_VERSION 1.7.3 · CACHE_NAME church-task-talk-v11 · ?v=1.7.3 셸 · wt-auth-v1 보존 상수',
-          "SW_VERSION = '1.7.3'" in sw_text and "CACHE_NAME = 'church-task-talk-v11'" in sw_text
-          and './app.js?v=1.7.3' in sw_text and "AUTH_CACHE_NAME = 'wt-auth-v1'" in sw_text)
-    check('sw.js activate: 옛 캐시만 삭제 — CACHE_NAME 과 wt-auth-v1 은 남긴다',
-          "keys.filter((k) => k !== CACHE_NAME && k !== AUTH_CACHE_NAME).map((k) => caches.delete(k))" in sw_text)
+    check('index.html: ?v=1.7.4 자산 · 앱 v1.7.4 · 부팅 재시도 화면 #bootView · 연결 배너 #connBanner',
+          'app.js?v=1.7.4' in html_text and 'styles.css?v=1.7.4' in html_text and 'manifest.json?v=1.7.4' in html_text
+          and '앱 v1.7.4' in html_text and 'id="bootView"' in html_text and 'id="connBanner"' in html_text)
+    check('sw.js: SW_VERSION 1.7.4 · CACHE_NAME church-task-talk-v12 · ?v=1.7.4 셸 · wt-auth-v1 보존 상수',
+          "SW_VERSION = '1.7.4'" in sw_text and "CACHE_NAME = 'church-task-talk-v12'" in sw_text
+          and './app.js?v=1.7.4' in sw_text and "AUTH_CACHE_NAME = 'wt-auth-v1'" in sw_text)
+    check('sw.js activate: 옛 캐시만 삭제 — CACHE_NAME·wt-auth-v1·wt-thumb-v1 은 남긴다',
+          "keys.filter((k) => k !== CACHE_NAME && k !== AUTH_CACHE_NAME && k !== THUMB_CACHE_NAME).map((k) => caches.delete(k))" in sw_text)
     check('sw.js push: IndexedDB wt_app_v1/prefs 를 읽어 silent·vibrate 에 반영',
           'const PREFS_DB_NAME = \'wt_app_v1\'' in sw_text and 'function readNotifyPrefs()' in sw_text
           and 'silent: !soundEnabled' in sw_text and 'vibrate: vibrateEnabled ? pattern : []' in sw_text)
-    check('app.js: APP_VERSION 1.7.3 · v1.7.3 상수(LS_PENDING_TOKEN · wt_app_v1 · wt-auth-v1)',
-          "var APP_VERSION = '1.7.3'" in app_text and "var LS_PENDING_TOKEN = 'wt_pending_token_v1'" in app_text
+    check('app.js: APP_VERSION 1.7.4 · v1.7.4 상수(LS_PENDING_TOKEN · wt_app_v1 · wt-auth-v1)',
+          "var APP_VERSION = '1.7.4'" in app_text and "var LS_PENDING_TOKEN = 'wt_pending_token_v1'" in app_text
           and "var APP_DB_NAME = 'wt_app_v1'" in app_text and "var AUTH_CACHE_NAME = 'wt-auth-v1'" in app_text)
     check('app.js: 토큰 미러 함수 존재(persistToken · hydrateToken · clearTokenEverywhere · getPendingToken)',
           'function persistToken(token)' in app_text and 'function hydrateToken()' in app_text
@@ -177,16 +177,16 @@ def main():
           and "id: 'default', label: '기본', pattern: [180, 80, 180]" in app_text
           and "id: 'once', label: '짧게 1번', pattern: [120]" in app_text
           and "id: 'long', label: '길게 2번', pattern: [400, 150, 400]" in app_text)
-    check('styles.css: v1.7.3 연결 배너 · 알림 소리·진동 카드 스타일',
+    check('styles.css: v1.7.4 연결 배너 · 알림 소리·진동 카드 스타일',
           '.conn-banner' in css_text and '.notify-feedback-card' in css_text and 'notify-fb-select' in css_text)
-    check('백엔드 Code.gs 는 v1.7.3 에서 변경 없음(서버 버전 1.7.1 유지)',
-          "VERSION: '1.7.3'" in code_text)
+    check('백엔드 Code.gs 는 v1.7.4 에서 변경 없음(서버 버전 1.7.1 유지)',
+          "VERSION: '1.7.4'" in code_text)
 
     # ---------- 2. sw.js activate: 토큰 미러 캐시 보존 ----------
     done, deleted, claimed = sw_activate_deleted(sw_text)
-    check('sw activate: church-task-talk-v10·old-cache-v1 만 삭제 · church-task-talk-v11·wt-auth-v1 보존 · clients.claim',
-          done is True and 'church-task-talk-v10' in deleted and 'old-cache-v1' in deleted
-          and 'church-task-talk-v11' not in deleted and 'wt-auth-v1' not in deleted and claimed == 1,
+    check('sw activate: church-task-talk-v11·old-cache-v1 만 삭제 · church-task-talk-v12·wt-auth-v1·wt-thumb-v1 보존 · clients.claim',
+          done is True and 'church-task-talk-v11' in deleted and 'old-cache-v1' in deleted
+          and 'church-task-talk-v12' not in deleted and 'wt-auth-v1' not in deleted and 'wt-thumb-v1' not in deleted and claimed == 1,
           (done, deleted, claimed))
 
     # ---------- 3. sw.js push: 사용자 설정 반영 ----------
@@ -230,7 +230,7 @@ __listeners['push']({ data: { json: function () { throw new Error('not json'); }
     failed = len(CHECKS) - passed
     report = {'passed': passed, 'failed': failed, 'total': len(CHECKS), 'checks': CHECKS}
     (ROOT / 'tests' / 'v172_report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
-    print(f'\n=== v1.7.3 정적·SW 검증: {passed}/{len(CHECKS)} 통과, 실패 {failed} ===')
+    print(f'\n=== v1.7.4 정적·SW 검증: {passed}/{len(CHECKS)} 통과, 실패 {failed} ===')
     return 0 if failed == 0 else 1
 
 

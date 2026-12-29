@@ -45,6 +45,16 @@
 | **알림함** | 앱 안 알림 목록(읽음 처리), 앱을 열고 있을 때도 새 알림을 로컬 알림으로 표시(웹 푸시 미지원 브라우저의 대체) |
 | **관리자** | 교역자·직원 추가(이름·직군·직분·관리자 권한)·초대 링크 복사·카톡용 문구·링크 재발급·정보(이름/직군/직분) 수정·비활성화·완전 삭제, 예배 시간 억제 구간 편집, 자료 폴더 이름 변경, VAPID/릴레이 상태 보기 |
 
+## v1.7.4 변경 사항
+
+| 기능 | 내용 |
+| --- | --- |
+| **⚡ 초고속 `업무로 배정` — 낙관 UI (v1.7.4)** | 배정하기를 누르는 **순간(실측 27~43ms)** 바텀시트가 닫히고, 원본 메시지 말풍선에 **「📌 업무 배정됨 · 제목」 낙관 배지**(대상자 칩·「저장 중…」)가 붙고, 업무 목록 맨 앞에 임시 항목(`tmp-assign-…`)이 들어가며 **「… 배정 저장 중…」 토스트**가 뜹니다. 서버(Apps Script, 평소 ~2초) 응답을 기다리지 않습니다(시험: 서버 2,500ms 인위 지연에서도 <150ms). 성공하면 낙관 배지·항목을 서버 값(진짜 task id·「대화방 열기 ›」)으로 조용히 바꿔 끼우고 채팅방 시스템 메시지를 더하며 **전체 sync 없이 스크롤 위치 그대로** 「배정 완료」 토스트를 띄웁니다. 실패하면 배지·항목을 깨끗이 롤백하고 입력값을 보존한 **「다시 시도」 1탭 버튼 토스트**(같은 `clientMsgId` → 서버 멱등). 같은 메시지 배정이 진행 중이면 중복 요청을 막습니다(더블탭 가드) |
+| **사진 썸네일 영구 캐시 `wt-thumb-v1` (v1.7.4)** | 받은 썸네일(512px 말풍선·1600px 라이트박스)을 **Cache Storage `wt-thumb-v1`** 에 `attId_크기` 키의 바이너리 blob 으로 보관합니다(오래된 것부터 150장·25MB 상한 정리, `sw.js activate` 가 `wt-auth-v1` 과 함께 보존). 앱 시작 때 메모리(`thumbCache`)로 복원해 **재렌더·방 전환은 동기 0ms**, 새로고침 뒤에도 **네트워크 썸네일 요청 0건**으로 첫 렌더부터 표시합니다(스켈레톤 깜빡임 없음). **내가 올린 사진은 업로드 직후 512px JPEG 썸네일을 브라우저에서 바로 만들어 `wt-thumb-v1` 에 넣어** 내 사진은 다시 받지 않습니다 |
+| **묶음 썸네일 `file.thumbs` (v1.7.4)** | 빈 기기(캐시 없음)에서는 현재 방 화면의 안 받은 사진들을 **한 번의 GAS 요청으로 최대 10장씩** 받습니다(사진당 ~2초 왕복 N번 → 1번). 읽기 전용(락 없음·시트 쓰기 0), `CacheService`(`WT_TH_`)를 단건 `file.thumb` 와 공유. 없는 파일·권한 없음·문서·썸네일 없음은 **그 항목만 `ok:false`** 로 돌려주고 나머지는 정상 반환(부분 실패 허용). 구 백엔드(`UNKNOWN_ACTION`)면 자동으로 `file.thumb` 단건 폴백 |
+| **`task.assign` 백엔드 슬림화 (v1.7.4)** | `MESSAGES` 시트를 요청당 **1번만 읽고**(멱등 확인·원본 찾기·방 마지막 seq 를 모두 그 목록에서) 지시 메시지+채팅방 시스템 메시지를 **한 번의 배치 쓰기**로 넣습니다(이전: 전체 읽기 3회·쓰기 2회 → 1회·1회). 응답에 **`originMessage { id, seq, roomId, assignment }`** 를 함께 돌려줘 클라이언트가 후속 sync 없이 원본 말풍선 배지를 서버 값으로 바꿉니다. `originRoomId` 도 시트 재읽기 없이 임시 값으로 조립합니다 |
+| **백엔드 변경 있음 (v1.7.4)** | `gas-backend/Code.gs`: 서버 버전 `1.7.4`, 읽기 전용 `file.thumbs` 추가·`task.assign` 응답 확장 → **Apps Script 재배포(새 버전) 필요**. 화면만 먼저 올려도 `file.thumbs` 가 없으면 `file.thumb` 단건으로 폴백해 동작합니다. `sw.js` `SW_VERSION 1.7.4`·`CACHE_NAME church-task-talk-v12`·`THUMB_CACHE_NAME wt-thumb-v1`·자산 `?v=1.7.4`. 시트 스키마 변경 없음 |
+
 ## v1.7.3 변경 사항
 
 | 기능 | 내용 |
@@ -93,7 +103,7 @@
 | `manifest.json` · `sw.js` · `icons/` | PWA 설치 매니페스트, 서비스 워커(오프라인 셸 + `push`/`notificationclick`), 아이콘 |
 | `gas-backend/Code.gs` | Apps Script 백엔드 단일 파일(DB·인증·업무·파일·웹 푸시 암호화·알림 큐·트리거·초기 설정) |
 | `gas-backend/appsscript.json` | Apps Script 매니페스트(Asia/Seoul, V8, 웹앱 `ANYONE_ANONYMOUS` / `USER_DEPLOYING`) |
-| `tests/` | QuickJS 모의 Google 환경 백엔드 테스트(`run_tests.py`·`v*_test.py`) + Playwright 390×844 모바일 UI 테스트(`ui_test.py`·`v*_ui_test.py`). v1.7.3: `v173_test.py`(정적·`file.thumb`) · `v173_ui_test.py`(사진 말풍선·라이트박스·자동 최적화·병렬 업로드) |
+| `tests/` | QuickJS 모의 Google 환경 백엔드 테스트(`run_tests.py`·`v*_test.py`) + Playwright 390×844 모바일 UI 테스트(`ui_test.py`·`v*_ui_test.py`). v1.7.3: `v173_test.py`(정적·`file.thumb`) · `v173_ui_test.py`(사진 말풍선·라이트박스·자동 최적화·병렬 업로드). v1.7.4: `v174_test.py`(정적·`file.thumbs`·`task.assign` 슬림화) · `v174_ui_test.py`(낙관 배정·`wt-thumb-v1` 0ms 캐시·묶음 로딩) |
 | `ops/nas-weekly-backup/` | 주 1회 NAS 백업(Windows PowerShell 스크립트·설정 예시·작업 스케줄러 등록·설명서). `config.json`·`logs/` 는 git 제외 |
 
 ## 3. 백엔드(Apps Script) 준비

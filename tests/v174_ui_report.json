@@ -1,0 +1,173 @@
+{
+  "passed": 31,
+  "failed": 0,
+  "total": 31,
+  "checks": [
+    {
+      "name": "A1 빈 캐시: 사진 4장 모두 로드(data-loaded=1) · data:image/jpeg 썸네일 4장",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A1 빈 캐시: 4장을 file.thumbs 1회(attIds 4장·sz 512)로 한 번에 — file.thumb 단건 0 · file.get 0",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A1 사진 4장이 서버 썸네일과 일치(순서 유지)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A2 wt-thumb-v1 에 <attId>_512 키 4개 저장",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A2 저장된 썸네일: 바이너리 blob(image/jpeg) · X-WT-Size 헤더 · 원본 썸네일 바이트와 일치",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A3 390px: 사진 그리드 가로 넘침 0",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "B1 새로고침 뒤 같은 방: file.thumbs·file.thumb·file.get 네트워크 요청 0건 (전부 wt-thumb-v1 캐시에서)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "B1 새로고침 뒤: 사진 4장이 첫 관찰 순간 이미 data-loaded=1 · 스켈레톤(.loading) 없음 — 스크롤 전 0ms 표시",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "B2 캐시에서 복원한 썸네일 dataURL 이 원본 썸네일과 정확히 일치",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "B3 방을 나갔다 다시 들어와도(세션 메모리 Map) 요청 0건 · 첫 렌더부터 표시(동기 0ms)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "스크린샷 저장: v174-cached-photos.png",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "C1 내가 올린 사진: 업로드 직후 <attId>_512 썸네일이 wt-thumb-v1 에 자동 저장(JPEG 512px 이하)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "C1 내 사진은 썸네일을 서버에서 받지 않는다: upload 뒤 file.thumb·file.thumbs·file.get 어디에도 내 첨부 id 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "C2 새로고침 뒤 내 사진도 0요청: file.thumbs·file.thumb·file.get 0건 · data:image/jpeg 로 즉시 표시",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "D1 배정하기 탭 → 시트 즉시 닫힘 · 원본 말풍선 「📌 업무 배정됨 · 주보 광고 문구 다듬기」 낙관 배지 · 저장 중… (< 150ms, 서버 2,500ms 지연 중)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "D1 「「주보 광고 문구 다듬기」 배정 저장 중…」 비차단 토스트 · 아직 서버 요청 도착 전(2.5초 지연 중)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "스크린샷 저장: v174-instant-assign.png (2.5초 요청 진행 중 낙관 배지+토스트)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "D2 업무 탭에도 낙관 항목이 바로 보임(tmp-assign-… · 「내가 지시」 · 김은혜·이서연 미확인)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "D2 대화방으로 돌아와도 낙관 배지 유지(서버 응답 전)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "D3 서버 확인 뒤: 낙관 배지가 진짜 배지(task id·「대화방 열기 ›」)로 교체 · optimistic 0 · 「배정 완료」 토스트",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "D3 채팅방 시스템 메시지 「📌 정광연 님이 「주보 광고 문구 다듬기」 업무로 배정했습니다 · 대상: 김은혜, 이서연」 추가",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "D3 성공 뒤에도 보고 있던 메시지 위치 그대로(전체 재렌더·맨 위로 튐 없음, 화면 위치 차이 ≤ 5px)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "D4 서버로 간 배정 값: 제목·내용(수정본)·대상자 2명·마감일 2027-01-03 · clientMsgId 포함",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "D4 서버 시트에 진짜 업무 1건 생성(originMessageId=원본 메시지)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "D4 업무 목록: 낙관 항목(tmp) 사라지고 서버 항목 1건만 남음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "D5 더블탭(배정하기 연속 2회) → task.assign 요청 1건 · 배지 1개 · 업무 1건 (중복 배정 없음)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "E1 실패 시험: 탭 즉시 낙관 배지가 먼저 붙는다(서버 응답 전)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "E2 서버 실패 → 낙관 배지 깨끗이 롤백(배지 0) · 「배정하지 못했습니다: 서버 오류(시험)」 + 「다시 시도」 버튼 토스트",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "E2 실패한 배정은 서버·업무 목록에 생기지 않음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "E3 「다시 시도」 1탭 → 같은 제목·내용·대상·마감·clientMsgId 로 재요청해 성공(업무 1건·진짜 배지)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "E3 재시도 성공 토스트 「배정 완료」 · 390px 가로 넘침 0 · 콘솔·페이지 오류 0",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "timings_ms": {
+    "empty_cache_photos": 4,
+    "empty_cache_file_thumbs_calls": 1,
+    "cached_reload_click_to_all_photos_ms": 41,
+    "cached_reload_thumb_requests": 0,
+    "session_memory_reenter_photos_ms": 111.5,
+    "simulated_assign_server_delay_ms": 2500,
+    "optimistic_assign_click_to_badge_ms": 29.7,
+    "tasks_tab_optimistic_visible_before_server": true,
+    "assign_click_to_server_confirmed_ms": 2543
+  }
+}

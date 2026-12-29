@@ -285,6 +285,8 @@ def main():
         admin.locator('#assignSubmit').click()
         admin.wait_for_function("document.getElementById('sheetWrap').classList.contains('hidden')", timeout=8000)
         admin.wait_for_selector('#groupScroll .assign-box', timeout=8000)
+        # v1.7.4: 낙관 배지(저장 중)가 먼저 붙으므로 서버 확인(진짜 task id)까지 기다린다
+        admin.wait_for_function("(() => { const b = document.querySelector('#groupScroll .assign-box:not(.optimistic)'); return b && (b.getAttribute('data-id') || '').startsWith('t'); })()", timeout=8000)
         asg_row = [t for t in table('TASKS') if t['originMessageId'] == dm_msg_id]
         check('배정 성공: 1:1 방 시스템 메시지·메시지 배지·서버 파생 업무(대상 최관리)',
               any('1:1 주보 배달 확인' in t for t in admin.locator('#groupScroll .sys-msg').all_inner_texts())

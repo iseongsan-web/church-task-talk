@@ -29,6 +29,8 @@
  *  · v1.7.1 개인별 NAS 설정: 시트 「교역자」 끝에 nasEnabled·nasUrl·nasFolderHint·nasUserHint 4열 추가(빈 값 하위 호환) ·
  *    관리자 지정(admin.member.nas.update·admin.members.list) + 본인 수정(settings.myNas.update — 자기 것만, 비밀번호 저장 금지) ·
  *    sync/myNas 응답에는 로그인한 본인의 해석된 myNas 만(다른 멤버 nas 값은 비관리자에게 절대 비노출)
+ *  · v1.7.4: 사진 썸네일 묶음 file.thumbs(읽기 전용·최대 10장·항목별 부분 실패) · task.assign 슬림화(MESSAGES 1읽기·1배치 쓰기)
+ *    + 응답 originMessage.assignment(클라이언트가 후속 sync 없이 원본 말풍선 배지를 서버 값으로 교체)
  *
  * 공개 저장소에 비밀값(토큰·시트 ID)을 두지 않습니다. 모든 설정은 ScriptProperties 에 저장됩니다.
  */
@@ -36,7 +38,7 @@
 var APP = {
   NAME: '인천성산교회 업무지시',
   CODE: 'church-task-talk',
-  VERSION: '1.7.3',
+  VERSION: '1.7.4',
   TIME_ZONE: 'Asia/Seoul',
   PUBLIC_URL: 'https://iseongsan-web.github.io/church-task-talk/',
   PUBLIC_ORIGIN: 'https://iseongsan-web.github.io',
@@ -46,6 +48,7 @@ var APP = {
   DIRECT_THRESHOLD_MB: 10,       // 이 크기 초과 파일은 브라우저가 공유드라이브로 직접 Resumable 업로드
   DIRECT_CHUNK_SIZE: 8 * 1024 * 1024, // 대용량 직접 업로드 청크 = 8MB (256KB 배수)
   MAX_FILES_PER_MESSAGE: 100,    // 한 번에(메시지 하나에) 첨부 가능한 최대 개수
+  THUMB_BATCH_MAX: 10,           // v1.7.4: file.thumbs 한 번에 최대 첨부 수
   MAX_TITLE: 80,
   MAX_BODY: 5000
 };
@@ -1489,7 +1492,7 @@ function buildTaskSummary_(me, task, ctx) {
     category: category, categoryLabel: groupLabel_(category),
     createdAt: task.createdAt, updatedAt: task.updatedAt, dueDate: normDate_(task.dueDate),
     archived: isY_(task.archived), archivedAt: task.archivedAt || '',
-    originMessageId: task.originMessageId || '', originRoomId: task.originMessageId ? originRoomIdOf_(task.originMessageId) : '',
+    originMessageId: task.originMessageId || '', originRoomId: task.originMessageId ? (task._originRoomId !== undefined ? task._originRoomId : originRoomIdOf_(task.originMessageId)) : '',
     targetCount: targets.length, targets: targetList, statusCounts: counts,
     lastMessage: lastMessage, unreadCount: unread, hasUnreadTarget: counts['미확인'] > 0,
     my: { isAuthor: String(task.createdBy) === String(me.id), isTarget: !!myTarget, status: myTarget ? myTarget.status : '' }
@@ -2490,7 +2493,7 @@ function buildTaskDetailFromParts_(me, task, targets, msgs, files, memberMap, ma
   var author = memberMap[task.createdBy];
   var category = taskCategory_(task);
   return {
-    task: { id: task.id, title: task.title, content: task.content, createdBy: task.createdBy, createdByName: author ? author.name : '', category: category, categoryLabel: groupLabel_(category), createdAt: task.createdAt, updatedAt: task.updatedAt, dueDate: normDate_(task.dueDate), archived: isY_(task.archived), originMessageId: task.originMessageId || '', originRoomId: task.originMessageId ? originRoomIdOf_(task.originMessageId) : '', lastSeq: maxSeq },
+    task: { id: task.id, title: task.title, content: task.content, createdBy: task.createdBy, createdByName: author ? author.name : '', category: category, categoryLabel: groupLabel_(category), createdAt: task.createdAt, updatedAt: task.updatedAt, dueDate: normDate_(task.dueDate), archived: isY_(task.archived), originMessageId: task.originMessageId || '', originRoomId: task.originMessageId ? (task._originRoomId !== undefined ? task._originRoomId : originRoomIdOf_(task.originMessageId)) : '', lastSeq: maxSeq },
     targets: targetList, messages: outMsgs,
     me: { id: me.id, isAdmin: isAdmin_(me), isAuthor: String(task.createdBy) === String(me.id), isTarget: !!meTarget, myStatus: meTarget ? meTarget.status : '', myReadAt: meTarget ? (meTarget.readAt || '') : '' },
     addedSystem: false, serverTime: nowIso_()
@@ -2596,11 +2599,10 @@ function originRoomIdOf_(originMessageId) {
 }
 
 /** clientMsgId 멱등 조회 — 같은 발신자가 같은 clientMsgId 로 보낸 메시지가 있으면 그 행. */
-function findClientMessage_(clientMsgId, senderId, taskId) {
+function findClientMessageInRows_(rows, clientMsgId, senderId, taskId) {
   var cid = String(clientMsgId == null ? '' : clientMsgId).trim();
   if (!cid) return null;
-  var rows = readTable_('MESSAGES');
-  for (var i = 0; i < rows.length; i++) {
+  for (var i = 0; i < (rows || []).length; i++) {
     var m = rows[i];
     if (String(m.clientMsgId || '') !== cid) continue;
     if (String(m.senderId) !== String(senderId)) continue;
@@ -2608,6 +2610,11 @@ function findClientMessage_(clientMsgId, senderId, taskId) {
     return m;
   }
   return null;
+}
+function findClientMessage_(clientMsgId, senderId, taskId) {
+  var cid = String(clientMsgId == null ? '' : clientMsgId).trim();
+  if (!cid) return null;
+  return findClientMessageInRows_(readTable_('MESSAGES'), cid, senderId, taskId);
 }
 
 function apiTaskGet_(me, req) {
@@ -3229,40 +3236,91 @@ function thumbLinkWithSize_(link, sz) {
   return s;
 }
 
+function normalizeThumbSize_(sz) {
+  var s = Number(sz || 512);
+  if (!isFinite(s) || s < 120) s = 512;
+  if (s > 1600) s = 1600;
+  return Math.round(s / 64) * 64 || 512;
+}
+
+/** 사진 1장의 썸네일 결과 — 성공 { id, ok:true, mime, data, sz, width, height } / 실패 { id, ok:false, code, error }.
+ *  단건(file.thumb)과 묶음(file.thumbs)이 같은 CacheService 키(WT_TH_)를 공유한다. */
+function buildFileThumbResult_(f, sz) {
+  var id = String(f.id);
+  var mime0 = String(f.mime || '').toLowerCase();
+  if (mime0.indexOf('image/') !== 0 || mime0 === 'image/svg+xml') return { id: id, ok: false, code: 'NO_THUMB', error: '이미지 파일이 아닙니다.' };
+  var cacheKey = 'WT_TH_' + id + '_' + sz;
+  var cached = cacheGetBig_(cacheKey);
+  if (cached) {
+    var cut = cached.indexOf('\n');
+    if (cut > 0) return { id: id, ok: true, mime: cached.slice(0, cut), data: cached.slice(cut + 1), sz: sz, cached: true };
+  }
+  try {
+    var meta = driveThumbMeta_(f.driveId);
+    var link = String(meta.thumbnailLink || '');
+    if (!link) return { id: id, ok: false, code: 'NO_THUMB', error: '사진 미리보기를 만들 수 없습니다.' };
+    var res = UrlFetchApp.fetch(thumbLinkWithSize_(link, sz), {
+      method: 'get', headers: { 'Authorization': 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true, followRedirects: true
+    });
+    var code = res.getResponseCode();
+    if (code < 200 || code >= 300) return { id: id, ok: false, code: 'NO_THUMB', error: '사진 미리보기를 불러오지 못했습니다. (' + code + ')' };
+    var bytes = res.getBlob().getBytes();
+    if (!bytes || !bytes.length) return { id: id, ok: false, code: 'NO_THUMB', error: '사진 미리보기가 비어 있습니다.' };
+    var ctype = headerValue_(res.getAllHeaders(), 'Content-Type') || 'image/jpeg';
+    if (ctype.indexOf('image/') !== 0) ctype = 'image/jpeg';
+    var b64 = CRYPTO.b64Encode(bytes);
+    var plain = ctype + '\n' + b64;
+    if (plain.length <= 95000) { try { cachePutBig_(cacheKey, plain, 21600); } catch (eC) { /* 캐시 실패는 무시 */ } }
+    var md = meta.imageMediaMetadata || {};
+    return { id: id, ok: true, mime: ctype, data: b64, sz: sz, width: Number(md.width || 0) || 0, height: Number(md.height || 0) || 0 };
+  } catch (e) {
+    return { id: id, ok: false, code: (e && e.code) || 'NO_THUMB', error: (e && e.message) || '사진 미리보기를 불러오지 못했습니다.' };
+  }
+}
+
 function apiFileThumb_(me, req) {
   requireWorkHoursFor_(me);
   var f = fileRowById_(req.fileId);
   if (!f) throw appError_('파일을 찾을 수 없습니다.', 'NOT_FOUND');
   assertFileAccess_(me, f);
-  var mime = String(f.mime || '').toLowerCase();
-  if (mime.indexOf('image/') !== 0 || mime === 'image/svg+xml') throw appError_('이미지 파일이 아닙니다.', 'NO_THUMB');
-  var sz = Number(req.sz || 512);
-  if (!isFinite(sz) || sz < 120) sz = 512;
-  if (sz > 1600) sz = 1600;
-  sz = Math.round(sz / 64) * 64 || 512;
-  var cacheKey = 'WT_TH_' + String(f.id) + '_' + sz;
-  var cached = cacheGetBig_(cacheKey);
-  if (cached) {
-    var cut = cached.indexOf('\n');
-    if (cut > 0) return { id: f.id, mime: cached.slice(0, cut), data: cached.slice(cut + 1), sz: sz, cached: true };
+  var sz = normalizeThumbSize_(req.sz);
+  var result = buildFileThumbResult_(f, sz);
+  if (!result.ok) throw appError_(result.error || '사진 미리보기를 불러오지 못했습니다.', result.code || 'NO_THUMB');
+  delete result.ok;
+  return result;
+}
+
+/* v1.7.4: 사진 썸네일 묶음(file.thumbs — 읽기 전용·락 없음).
+ *  빈 기기(캐시 없음)에서 채팅방 사진 여러 장을 사진당 1요청(≈2초) 대신 한 번의 요청으로 받는다.
+ *  · 요청 { attIds: [최대 10개], sz?: 512 } → 응답 { sz, count, thumbs: [ 항목별 결과 ] }
+ *  · 없는 파일·권한 없음·이미지 아님·썸네일 없음은 그 항목만 ok:false 로 돌려주고 나머지는 정상 반환(부분 실패 허용).
+ *  · 토큰 인증 실패는 전체 AUTH. 쓰기 락을 잡지 않고 시트에 쓰지 않는다. */
+function apiFileThumbs_(me, req) {
+  requireWorkHoursFor_(me);
+  var raw = req && req.attIds;
+  if (!Array.isArray(raw)) throw appError_('첨부 사진 목록(attIds)이 필요합니다.', 'BAD_REQUEST');
+  var ids = [], seen = {};
+  for (var i = 0; i < raw.length; i++) {
+    var id = cleanText_(raw[i], 60);
+    if (id && !seen[id]) { seen[id] = true; ids.push(id); }
   }
-  var meta = driveThumbMeta_(f.driveId);
-  var link = String(meta.thumbnailLink || '');
-  if (!link) throw appError_('사진 미리보기를 만들 수 없습니다.', 'NO_THUMB');
-  var res = UrlFetchApp.fetch(thumbLinkWithSize_(link, sz), {
-    method: 'get', headers: { 'Authorization': 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true, followRedirects: true
-  });
-  var code = res.getResponseCode();
-  if (code < 200 || code >= 300) throw appError_('사진 미리보기를 불러오지 못했습니다. (' + code + ')', 'NO_THUMB');
-  var bytes = res.getBlob().getBytes();
-  if (!bytes || !bytes.length) throw appError_('사진 미리보기가 비어 있습니다.', 'NO_THUMB');
-  var ctype = headerValue_(res.getAllHeaders(), 'Content-Type') || 'image/jpeg';
-  if (ctype.indexOf('image/') !== 0) ctype = 'image/jpeg';
-  var b64 = CRYPTO.b64Encode(bytes);
-  var plain = ctype + '\n' + b64;
-  if (plain.length <= 95000) { try { cachePutBig_(cacheKey, plain, 21600); } catch (eC) { /* 캐시 실패는 무시 */ } }
-  var md = meta.imageMediaMetadata || {};
-  return { id: f.id, mime: ctype, data: b64, sz: sz, width: Number(md.width || 0) || 0, height: Number(md.height || 0) || 0 };
+  if (ids.length > APP.THUMB_BATCH_MAX) throw appError_('한 번에 최대 ' + APP.THUMB_BATCH_MAX + '장까지 사진 미리보기를 받을 수 있습니다.', 'BAD_REQUEST');
+  var sz = normalizeThumbSize_(req.sz);
+  var out = [];
+  var okCount = 0;
+  for (var k = 0; k < ids.length; k++) {
+    var fid = ids[k];
+    var f = fileRowById_(fid);
+    if (!f) { out.push({ id: fid, ok: false, code: 'NOT_FOUND', error: '파일을 찾을 수 없습니다.' }); continue; }
+    try { assertFileAccess_(me, f); } catch (e) {
+      out.push({ id: fid, ok: false, code: (e && e.code) || 'FORBIDDEN', error: (e && e.message) || '이 파일에 접근할 권한이 없습니다.' });
+      continue;
+    }
+    var item = buildFileThumbResult_(f, sz);
+    if (item.ok) okCount++;
+    out.push(item);
+  }
+  return { sz: sz, count: okCount, thumbs: out };
 }
 
 function apiNotifReadAll_(me, req) {
@@ -3824,27 +3882,56 @@ function apiGroupRead_(me, req) {
  *  업무 행(originMessageId=원본 메시지 id) + 대상자 행 + 지시 메시지 + 단체창 시스템 메시지 + 알림. */
 /** 채팅방 메시지 → 파생 업무 배정(task.assign). 교역자 이상만, 그 채팅방의 멤버만(비회원 FORBIDDEN).
  *  업무 행(originMessageId=원본 메시지 id) + 대상자 행 + 지시 메시지 + 그 채팅방 시스템 메시지 + 알림. */
+/** 파생 업무 1건의 배지(그룹 메시지 아래 표시되는 상태 요약) — buildGroupAssignments_ 와 같은 모양. */
+function buildAssignmentBadge_(me, task, targets, memberMap) {
+  var ts = (targets || []).slice().sort(function (a, b) { return String(a.assignedAt).localeCompare(String(b.assignedAt)); });
+  var counts = { '미확인': 0, '확인': 0, '진행중': 0, '완료': 0 };
+  var targetList = ts.map(function (t) {
+    var tm = memberMap[t.memberId] || {};
+    var tg = memberGroup_(tm);
+    if (counts[t.status] === undefined) counts[t.status] = 0;
+    counts[t.status]++;
+    return { memberId: t.memberId, name: nameOf_(memberMap, t.memberId), role: tm.role || '', group: tg, groupLabel: groupLabel_(tg), status: t.status, readAt: t.readAt || '', startedAt: t.startedAt || '', doneAt: t.doneAt || '' };
+  });
+  var total = targetList.length;
+  return {
+    taskId: task.id, title: task.title, dueDate: normDate_(task.dueDate), archived: false,
+    statusCounts: counts, total: total, allDone: total > 0 && Number(counts['완료'] || 0) === total, canOpen: true,
+    createdBy: task.createdBy, createdByName: nameOf_(memberMap, task.createdBy), targets: targetList
+  };
+}
+
+/** 채팅방 메시지 → 파생 업무 배정(task.assign). 교역자 이상만, 그 채팅방의 멤버만(비회원 FORBIDDEN).
+ *  v1.7.4 슬림화: MESSAGES 시트는 요청당 1번만 읽고(멱등 확인·원본 찾기·방 마지막 seq 를 모두 그 목록에서),
+ *  지시 메시지+방 시스템 메시지는 한 번의 배치 쓰기(appendRows_)로 넣는다. 응답의 originMessage.assignment 로
+ *  클라이언트가 전체 sync 없이 원본 말풍선 배지를 바로 서버 값으로 바꿀 수 있다. */
 function apiTaskAssign_(me, req) {
   requireWorkHoursFor_(me);
   if (!isLeader_(me)) throw appError_('업무 지시 작성·배정은 교역자 이상만 할 수 있습니다.', 'FORBIDDEN');
   var roomId = normalizeRoomId_(req && req.roomId);
   requireGroupRoom_(me, roomId);   // 비회원은 메시지 존재 여부도 알 수 없게 FORBIDDEN
   var rid = String(roomId);
+  var msgRows = readTable_('MESSAGES');   // 이 요청에서 MESSAGES 전체 읽기는 여기 한 번뿐
   var clientMsgId = cleanText_(req.clientMsgId, 64);
   if (clientMsgId) {
-    var dup = findClientMessage_(clientMsgId, me.id, null);
+    var dup = findClientMessageInRows_(msgRows, clientMsgId, me.id, null);
     if (dup && dup.kind === 'instruction' && !isRoomTaskId_(dup.taskId)) {
       var dupTask = getTaskRow_(dup.taskId);
       if (dupTask && dupTask.originMessageId) {
+        dupTask._originRoomId = rid;
         var rsp0 = buildTaskCreateResponse_(me, dupTask, dup.id, { duplicate: true, clientMsgId: clientMsgId });
         rsp0.groupSystemSeq = 0;
         rsp0.roomId = rid;
+        var dupOrigin = null;
+        for (var di = 0; di < msgRows.length; di++) if (String(msgRows[di].id) === String(dupTask.originMessageId)) { dupOrigin = msgRows[di]; break; }
+        if (dupOrigin) rsp0.originMessage = { id: dupOrigin.id, seq: Number(dupOrigin.seq || 0), roomId: rid, assignment: buildAssignmentBadge_(me, dupTask, targetsOf_(dupTask.id), memberNameMap_()) };
         return rsp0;
       }
     }
   }
   var originId = cleanText_(req.messageId, 60);
-  var origin = originId ? messageOfTask_(rid, originId) : null;
+  var origin = null;
+  for (var oi = 0; oi < msgRows.length; oi++) if (String(msgRows[oi].id) === originId && String(msgRows[oi].taskId) === rid) { origin = msgRows[oi]; break; }
   if (!origin) throw appError_('배정할 채팅방 메시지를 찾을 수 없습니다.', 'NOT_FOUND');
   if (origin.kind === 'system') throw appError_('시스템 메시지는 업무로 배정할 수 없습니다.', 'BAD_REQUEST');
   var memberMap = memberNameMap_();
@@ -3874,6 +3961,7 @@ function apiTaskAssign_(me, req) {
   var stamp = 't' + info.y + pad2_(info.mo) + pad2_(info.d) + '-' + randomHex_(2);
   while (taskIdTaken_(stamp)) stamp = 't' + info.y + pad2_(info.mo) + pad2_(info.d) + '-' + randomHex_(2);
   var task = { id: stamp, title: title, content: content, createdBy: me.id, createdAt: nowIso, updatedAt: nowIso, dueDate: dueDate, archived: 'N', archivedAt: '', category: category, originMessageId: origin.id };
+  task._originRoomId = rid;   // 응답 조립 때 originRoomIdOf_ 로 MESSAGES 를 다시 읽지 않게(시트에 저장되지 않는 임시 값)
   appendRows_('TASKS', [task]);
   var targetRows = targetIds.map(function (tid) {
     return { id: newId_('a', 5), taskId: task.id, memberId: tid, status: STATUS.UNREAD, assignedAt: nowIso, readAt: '', startedAt: '', doneAt: '' };
@@ -3881,20 +3969,24 @@ function apiTaskAssign_(me, req) {
   appendRows_('TARGETS', targetRows);
   var msgId = newId_('m', 5);
   var msgRow = { id: msgId, taskId: task.id, seq: 1, senderId: me.id, kind: 'instruction', body: content, createdAt: nowIso, clientMsgId: clientMsgId };
-  appendRows_('MESSAGES', [msgRow]);
-  // 원본 채팅방에 배정 안내 시스템 메시지 추가
-  var gMsgs = messagesOf_(rid);
-  var gSeq = gMsgs.length ? Number(gMsgs[gMsgs.length - 1].seq) + 1 : 1;
+  // 방 마지막 seq 는 위에서 한 번 읽은 msgRows 에서 계산 — 쓰기 뒤 MESSAGES 를 다시 읽지 않는다
+  var gLastSeq = 0;
+  for (var gi = 0; gi < msgRows.length; gi++) if (String(msgRows[gi].taskId) === rid) { var sq = Number(msgRows[gi].seq || 0); if (sq > gLastSeq) gLastSeq = sq; }
+  var gSeq = gLastSeq + 1;
   var names = targetIds.map(function (id) { return nameOf_(memberMap, id); }).join(', ');
   var sysBody = '📌 ' + me.name + ' 님이 「' + title + '」 업무로 배정했습니다 · 대상: ' + names;
-  appendRow_('MESSAGES', { id: newId_('m', 5), taskId: rid, seq: gSeq, senderId: '', kind: 'system', body: sysBody, createdAt: nowIso, clientMsgId: '' });
+  var sysRow = { id: newId_('m', 5), taskId: rid, seq: gSeq, senderId: '', kind: 'system', body: sysBody, createdAt: nowIso, clientMsgId: '' };
+  // 원본 업무의 지시 메시지 + 채팅방 시스템 메시지를 한 번의 setValues 로 함께 덧붙인다
+  appendRows_('MESSAGES', [msgRow, sysRow]);
   setGroupSeq_(gSeq, rid);
   notifyMembers_(targetIds, { type: 'task', taskId: task.id, title: '📌 새 업무: ' + title, body: me.name + ' 님이 업무를 배정했습니다.', actorId: me.id });
+  var summary = buildTaskSummaryFromParts_(me, task, targetRows, [msgRow], [], memberMap);
+  var detail = buildTaskDetailFromParts_(me, task, targetRows, [msgRow], [], memberMap);
   return {
     taskId: task.id, messageId: msgId, roomId: rid, attachments: 0, attachmentPending: 0, originMessageId: origin.id, groupSystemSeq: gSeq,
     category: category, categoryLabel: groupLabel_(category), clientMsgId: clientMsgId,
-    task: buildTaskSummaryFromParts_(me, task, targetRows, [msgRow], [], memberMap),
-    detail: buildTaskDetailFromParts_(me, task, targetRows, [msgRow], [], memberMap)
+    task: summary, detail: detail,
+    originMessage: { id: origin.id, seq: Number(origin.seq || 0), roomId: rid, assignment: buildAssignmentBadge_(me, task, targetRows, memberMap) }
   };
 }
 
@@ -4168,6 +4260,7 @@ var API_ACTIONS = {
   'settings.update': { write: true, fn: apiSettingsUpdate_ },
   'file.get': { write: false, fn: apiFileGet_ },
   'file.thumb': { write: false, fn: apiFileThumb_ },   // v1.7.3: 사진 썸네일(비공개 공유드라이브 사진도 폰에서 바로)
+  'file.thumbs': { write: false, fn: apiFileThumbs_ }, // v1.7.4: 사진 썸네일 묶음(최대 10장 · 빈 기기에서 한 번에)
   'upload.simple': { write: true, fn: apiUploadSimple_ },
   'upload.session': { write: true, fn: apiUploadSession_ },
   'upload.complete': { write: true, fn: apiUploadComplete_ },

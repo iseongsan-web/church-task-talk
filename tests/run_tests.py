@@ -287,8 +287,8 @@ class Env:
         self.drive = DriveMock()
         self.drive.env = self
         self.push.env = self
-        self.thumbs = {}   # v1.7.3: Drive thumbnailLink 모의 — URL 에 이 키가 들어 있으면 이 바이트(image/jpeg)를 돌려준다
-        self.thumb_requests = []   # v1.7.3: 썸네일(thumbnailLink) UrlFetch 기록
+        self.thumbs = {}   # v1.7.4: Drive thumbnailLink 모의 — URL 에 이 키가 들어 있으면 이 바이트(image/jpeg)를 돌려준다
+        self.thumb_requests = []   # v1.7.4: 썸네일(thumbnailLink) UrlFetch 기록
         self.ctx.add_callable('__pyUuid', lambda: str(uuid.uuid4()))
         self.ctx.add_callable('__pyFetch', self._py_fetch)
         self.ctx.eval(MOCK)

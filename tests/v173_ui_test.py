@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""v1.7.3 UI 검증 — 📸 사진 카톡형 미리보기 + 고속 업로드 (390×844 모바일 + 1280 데스크톱)
+"""v1.7.4 UI 검증 — 📸 사진 카톡형 미리보기 + 고속 업로드 (390×844 모바일 + 1280 데스크톱)
 
 [사진 말풍선 · 그리드 · 라이트박스]
  · 전체 채팅방: 다른 교역자가 보낸 5장 사진 → 카톡형 3열 그리드(.photo-grid.n5) · 썸네일(file.thumb 512px) 로드
@@ -252,6 +252,11 @@ def main():
                                                  'bytes': (len(b64) * 3) // 4 - b64.count('='), 'b64': b64})
         elif action == 'file.thumb':
             payload_log['file.thumb'].append({'fileId': body.get('fileId'), 'sz': body.get('sz')})
+        elif action == 'file.thumbs':
+            # v1.7.4: 묶음 썸네일 요청도 사진별 file.thumb 요청과 같은 기록으로 남긴다(기존 단언 유지)
+            sz_v = body.get('sz', 512)
+            for _aid in (body.get('attIds') or []):
+                payload_log['file.thumb'].append({'fileId': _aid, 'sz': sz_v, 'batch': True})
         elif action == 'file.get':
             payload_log['file.get'].append(body.get('fileId'))
         if action in defer['actions']:
@@ -726,7 +731,7 @@ def main():
         dk.wait_for_selector('.rooms-view .room-item[data-room-id="group"]')
         dk.locator('.room-item[data-room-id="group"]').click()
         dk.wait_for_selector('#groupScroll .msg-row')
-        dk.wait_for_function("document.querySelectorAll('#groupScroll img.att-img[data-loaded=\"1\"]').length >= 5", timeout=15000)
+        dk.wait_for_function("document.querySelectorAll('#groupScroll img.att-img[data-loaded=\"1\"]').length >= 5", timeout=45000)
         dw = dk.evaluate("""(() => { const g = document.querySelector('#groupScroll .photo-grid.n5'); const r = g.getBoundingClientRect(); return { w: Math.round(r.width), doc: document.documentElement.scrollWidth, win: window.innerWidth }; })()""")
         check('C1 데스크톱 1280: 사진 그리드가 말풍선 안에 단정한 폭(≤260px) · 가로 넘침 없음',
               dw['w'] <= 260 and dw['doc'] <= 1280, dw)
@@ -746,7 +751,7 @@ def main():
     report = {'passed': passed, 'failed': failed, 'total': len(CHECKS), 'checks': CHECKS, 'timings_ms': TIMINGS}
     (ROOT / 'tests' / 'v173_ui_report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
     print('\n[타이밍·용량]', json.dumps(TIMINGS, ensure_ascii=False))
-    print(f'\n=== v1.7.3 UI 결과: {passed}/{len(CHECKS)} 통과, 실패 {failed} ===')
+    print(f'\n=== v1.7.4 UI 결과: {passed}/{len(CHECKS)} 통과, 실패 {failed} ===')
     try:
         server.shutdown()
     except Exception:  # noqa

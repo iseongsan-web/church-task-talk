@@ -5,7 +5,7 @@
   /* =====================================================================
    * 0. 상수·상태
    * ===================================================================== */
-  var APP_VERSION = '1.7.3';   // index.html 의 ?v=1.7.3 · sw.js CACHE_NAME v11 · gas-backend APP.VERSION 과 함께 올린다
+  var APP_VERSION = '1.7.4';   // index.html 의 ?v=1.7.4 · sw.js CACHE_NAME v12 · gas-backend APP.VERSION 과 함께 올린다
   var SW_RELOAD_KEY = 'wt_sw_reloaded_at';
   var DEFAULT_API_URL = 'https://script.google.com/macros/s/AKfycbyX6-iEgmtZHEd11DFt9N85uL4x3GZJ6kAoGBKR3BKiogp_vKVE998UaboAuPJOOhae/exec';
   var LS_TOKEN = 'wt_token_v1';
@@ -38,6 +38,11 @@
   var THUMB_SZ_SMALL = 512;                      // 말풍선 썸네일 크기
   var THUMB_SZ_LARGE = 1600;                     // 라이트박스 큰 미리보기 크기
   var THUMB_CONCURRENCY = 4;                     // 썸네일 동시 요청 수
+  /* v1.7.4: 사진 썸네일 영구 캐시 — Cache Storage wt-thumb-v1 (sw.js activate 정리에서 보존) + 묶음 로딩 */
+  var THUMB_CACHE_NAME = 'wt-thumb-v1';          // 첨부 id + 크기(att…_512 / att…_1600) 키로 보관
+  var THUMB_CACHE_MAX_COUNT = 150;               // 최대 보관 장수(오래된 것부터 정리)
+  var THUMB_CACHE_MAX_BYTES = 25 * 1024 * 1024;  // 최대 보관 용량 25MB
+  var THUMB_BATCH_MAX = 10;                      // file.thumbs 한 번에 최대 첨부 수(서버 상한과 같음)
   var PHOTO_UPLOAD_CONCURRENCY = 3;              // 사진 묶음 업로드 동시 수(서버 락·한도는 그대로)
   var STATUS = { UNREAD: '미확인', READ: '확인', DOING: '진행중', DONE: '완료' };
   var STATUS_ORDER = ['미확인', '확인', '진행중', '완료'];
@@ -74,7 +79,7 @@
     composeCreatedTaskId: '', composeResult: null, upload: null, uploadJob: null,
     uploadQueue: [], failedUploadJob: null, pendingUploads: [],
     group: freshGroupState(null), syncingGroup: false, syncingRooms: false,
-    assign: null, assignBusy: false,
+    assign: null, assignBusy: false, optimisticAssigns: {}, assignInflight: {}, assignDrafts: {},
     notices: {}, noticeUi: { editor: null, historyRoomId: '', busy: false },
     outbox: [],
     swReg: null, swHadController: false,
@@ -88,8 +93,8 @@
   };
   var attCache = {};      // fileId -> dataURL (원본 내려받기)
   var attMetaCache = {};  // fileId -> {name, mime, driveUrl}
-  var thumbCache = {};    // attId -> dataURL(512px 말풍선 썸네일) / 'attId|1600' -> 큰 미리보기
-  var thumbPending = {};  // attId -> 진행 중 Promise (재렌더 때 중복 요청 방지)
+  var thumbCache = {};    // cacheKey('attId_512' / 'attId_1600') -> dataURL — 세션 메모리 캐시(동기 0ms 표시)
+  var thumbPending = {};  // 진행 중 Promise (재렌더 때 중복 요청 방지) — file.thumbs 묶음도 여기서 합침
   var localPreviewByAttId = {};  // 서버에 올라간 뒤에도 내가 보낸 사진은 로컬 blob 미리보기 유지(깜빡임 0)
   var attDims = {};       // attId -> {w, h} (썸네일 응답의 원본 비율 — 로딩 스켈레톤 크기)
   var thumbQueueState = { active: 0, queue: [] };
@@ -203,6 +208,22 @@
     t.textContent = msg; t.classList.remove('hidden');
     clearTimeout(state.toastTimer);
     state.toastTimer = setTimeout(function () { t.classList.add('hidden'); }, ms || 2600);
+  }
+  /* v1.7.4: 한 번 누르면 바로 이어서 할 동작(예: 배정 다시 시도)이 있는 토스트 */
+  function toastAction(msg, actionLabel, onAction, ms) {
+    var t = $('toast'); if (!t) return;
+    t.innerHTML = '';
+    var span = document.createElement('span'); span.textContent = msg;
+    var btn = document.createElement('button'); btn.type = 'button'; btn.className = 'toast-action'; btn.textContent = actionLabel;
+    btn.addEventListener('click', function (ev) {
+      ev.preventDefault(); ev.stopPropagation();
+      t.classList.add('hidden'); clearTimeout(state.toastTimer);
+      try { onAction(); } catch (e) { /* ignore */ }
+    });
+    t.appendChild(span); t.appendChild(btn);
+    t.classList.remove('hidden');
+    clearTimeout(state.toastTimer);
+    state.toastTimer = setTimeout(function () { t.classList.add('hidden'); }, ms || 4000);
   }
   function setSyncBadge(text) {
     var b = $('syncBadge'); if (!b) return;
@@ -327,7 +348,7 @@
       }
       // sync 가 아닌 쓰기 요청이 성공하면 데이터 버전이 바뀌었을 수 있으니 다음 sync 는 전체로 받는다(응답에 새 버전이 있으면 바로 쓴다)
       // 읽기 요청(폴링·업로드 목록)은 버전을 건드리지 않는다 — 호출부가 응답의 dataVersion 으로 갱신한다.
-      var readOnly = (action === 'sync' || action === 'file.get' || action === 'file.thumb' || action === 'ping' || action === 'group.poll' || action === 'task.poll' || action === 'upload.list' || action === 'upload.resume');
+      var readOnly = (action === 'sync' || action === 'file.get' || action === 'file.thumb' || action === 'file.thumbs' || action === 'ping' || action === 'group.poll' || action === 'task.poll' || action === 'upload.list' || action === 'upload.resume');
       if (!readOnly) {
         state.dataVersion = (parsed.data && parsed.data.dataVersion) ? String(parsed.data.dataVersion) : '';
       }
@@ -390,7 +411,32 @@
     try {
       var g = state.group;
       var rid = g.roomId || GROUP_ID;
-      var rec = { roomId: rid, channel: g.channel, messages: (g.messages || []).slice(-60), lastSeq: g.lastSeq, readSeq: g.readSeq, badges: g.badges || {}, __cachedAt: Date.now() };
+      // v1.7.4: 아직 서버에 저장되지 않은 낙관 배정 배지는 기기 캐시에 남기지 않는다(새로고침 뒤 유령 배지 방지)
+      var stripOpt = function (list) { return (list || []).filter(function (a) { return !(a && a.optimistic); }); };
+      // v1.7.4: blob: 로컬 미리보기 주소(_localUrl·localUrl)는 새로고침 뒤 죽는 주소라 캐시에 남기지 않는다(영구 썸네일 캐시가 대신 표시)
+      var stripAtt = function (list) {
+        return (list || []).map(function (a) {
+          if (!a || (!a._localUrl && !a.localUrl)) return a;
+          var c = {}; for (var k in a) if (Object.prototype.hasOwnProperty.call(a, k)) c[k] = a[k];
+          delete c._localUrl; delete c.localUrl;
+          return c;
+        });
+      };
+      var msgs = (g.messages || []).slice(-60).map(function (m) {
+        if (!m) return m;
+        var hasOpt = false;
+        if (m.assignments && m.assignments.length) for (var i = 0; i < m.assignments.length; i++) if (m.assignments[i] && m.assignments[i].optimistic) { hasOpt = true; break; }
+        var hasLocalAtt = false;
+        if (m.attachments && m.attachments.length) for (var j = 0; j < m.attachments.length; j++) if (m.attachments[j] && (m.attachments[j]._localUrl || m.attachments[j].localUrl)) { hasLocalAtt = true; break; }
+        if (!hasOpt && !hasLocalAtt) return m;
+        var copy = {}; for (var k in m) if (Object.prototype.hasOwnProperty.call(m, k)) copy[k] = m[k];
+        if (hasOpt) copy.assignments = stripOpt(m.assignments);
+        if (hasLocalAtt) copy.attachments = stripAtt(m.attachments);
+        return copy;
+      });
+      var badges = {};
+      Object.keys(g.badges || {}).forEach(function (mid) { badges[mid] = stripOpt(g.badges[mid]); });
+      var rec = { roomId: rid, channel: g.channel, messages: msgs, lastSeq: g.lastSeq, readSeq: g.readSeq, badges: badges, __cachedAt: Date.now() };
       localStorage.setItem(groupCacheKey(state.token, rid), JSON.stringify(rec));
     } catch (e) { /* ignore */ }
   }
@@ -1384,7 +1430,7 @@
     if (data.badgeUpdates) {
       g.badges = g.badges || {};
       Object.keys(data.badgeUpdates).forEach(function (mid) {
-        g.badges[mid] = data.badgeUpdates[mid] || [];
+        g.badges[mid] = mergeOptimisticAssignments(rid, mid, data.badgeUpdates[mid] || []);
         for (var i = 0; i < g.messages.length; i++) if (String(g.messages[i].id) === String(mid)) g.messages[i].assignments = g.badges[mid];
       });
     }
@@ -1573,6 +1619,7 @@
   function renderMain() {
     if (!state.loggedIn) return;
     var main = $('main');
+    var wasGroupRoom = (state.view === 'group' && !!state.activeRoomId);
     if (isWorkHoursBlocked()) {
       main.classList.remove('main-group');
       main.innerHTML = renderWorkHoursNotice();
@@ -1593,6 +1640,7 @@
     if (state.view === 'group' && state.activeRoomId) {
       renderGroupFoot();
       autoGrow($('groupInput'));
+      if (wasGroupRoom) hydrateAttImages();   // v1.7.4: 방을 그리자마자 썸네일(캐시 즉시·빈 캐시는 묶음 1회) — 폴링을 기다리지 않는다
     }
     if (state.view === 'group' || state.view === 'tasks') renderUploadProgress();
     if (state.view === 'settings') refreshPushStatus();
@@ -2605,7 +2653,7 @@
     g.lastSeq = Number(ch.lastSeq || 0);
     if (around) g.readSeq = Math.max(Number(g.readSeq || 0), Number(ch.readSeq || 0));
     else g.readSeq = Number(ch.readSeq || 0);
-    g.messages = (data.messages || []).map(function (m) { m.assignments = m.assignments || []; return m; });
+    g.messages = (data.messages || []).map(function (m) { m.assignments = mergeOptimisticAssignments(rid, m.id, m.assignments || []); return m; });
     g.badges = {};
     g.messages.forEach(function (m) { g.badges[String(m.id)] = m.assignments || []; });
     if (data.dataVersion) { state.dataVersion = String(data.dataVersion); g.pollVersion = String(data.dataVersion); }
@@ -2661,6 +2709,7 @@
 
   function mergeGroupMessages(list) {
     var g = state.group;
+    var rid = g.roomId || state.activeRoomId || GROUP_ID;
     var added = 0;
     var byId = {}, byClient = {};
     g.messages.forEach(function (m) { byId[String(m.id)] = m; if (m.clientMsgId) byClient[m.clientMsgId] = m; });
@@ -2671,7 +2720,7 @@
         tmp.senderName = m.senderName || tmp.senderName; tmp.body = m.body !== undefined ? m.body : tmp.body;
         tmp.pending = false; tmp.failed = false;
         tmp.attachments = mergeServerAttachments(m.attachments, tmp.attachments);
-        tmp.assignments = m.assignments || tmp.assignments || [];
+        tmp.assignments = mergeOptimisticAssignments(rid, tmp.id, m.assignments || tmp.assignments || []);
         byId[String(m.id)] = tmp;
         added++;
         return;
@@ -2680,11 +2729,11 @@
         var ex = byId[String(m.id)];
         ex.seq = Number(m.seq); ex.body = m.body !== undefined ? m.body : ex.body;
         if (m.attachments && m.attachments.length) ex.attachments = m.attachments;
-        if (m.assignments && m.assignments.length) ex.assignments = m.assignments;
+        if (m.assignments && m.assignments.length) ex.assignments = mergeOptimisticAssignments(rid, ex.id, m.assignments);
         ex.pending = false; ex.failed = false;
         return;
       }
-      m.assignments = m.assignments || (g.badges && g.badges[String(m.id)]) || [];
+      m.assignments = mergeOptimisticAssignments(rid, m.id, m.assignments || (g.badges && g.badges[String(m.id)]) || []);
       g.messages.push(m); byId[String(m.id)] = m; added++;
     });
     g.messages.sort(function (a, b) { return Number(a.seq) - Number(b.seq); });
@@ -2700,9 +2749,12 @@
         return '<span class="target-chip" data-status="' + esc(t.status) + '"><span class="dot"></span>' + esc(t.name) + ' ' + esc(t.status) + '</span>';
       }).join('');
       var allDone = a.allDone ? '<span class="pill g">모두 완료</span>' : '';
-      var inner = '<div class="assign-title">📌 ' + esc(a.title) + '</div><div class="assign-chips">' + chips + allDone + '</div>' +
-        (a.canOpen ? '<span class="assign-open">대화방 열기 ›</span>' : '<span class="assign-lock">요약만 보기</span>');
-      if (a.canOpen) html += '<button type="button" class="assign-box" data-action="open-assigned-task" data-id="' + esc(a.taskId) + '">' + inner + '</button>';
+      // v1.7.4: 낙관 배정(서버 응답 전) — 「📌 업무 배정됨」 배지 + 저장 중 표시
+      var tail = a.optimistic ? '<span class="assign-saving">저장 중…</span>' : (a.canOpen ? '<span class="assign-open">대화방 열기 ›</span>' : '<span class="assign-lock">요약만 보기</span>');
+      var titleTxt = a.optimistic ? '업무 배정됨 · ' + a.title : a.title;
+      var inner = '<div class="assign-title">📌 ' + esc(titleTxt) + '</div><div class="assign-chips">' + chips + allDone + '</div>' + tail;
+      if (a.optimistic) html += '<button type="button" class="assign-box optimistic" data-optimistic="1" data-action="open-assigned-task" data-id="' + esc(a.taskId) + '">' + inner + '</button>';
+      else if (a.canOpen) html += '<button type="button" class="assign-box" data-action="open-assigned-task" data-id="' + esc(a.taskId) + '">' + inner + '</button>';
       else html += '<div class="assign-box readonly" data-task-id="' + esc(a.taskId) + '">' + inner + '</div>';
     });
     return '<div class="assign-list">' + html + '</div>';
@@ -3103,6 +3155,7 @@
       if (!main.classList.contains('main-group')) main.classList.add('main-group');
       main.innerHTML = renderGroupView();
       renderGroupFoot();
+      hydrateAttImages();
       scrollGroupToBottom(scrollBottom);
     }
     updateTabBarOnly();
@@ -3268,7 +3321,13 @@
       var memberIds = (ch.members || []).map(function (m) { return String(m.id); }).filter(function (id) { return id !== meId; });
       if (memberIds.length) preset = memberIds;
     }
-    state.assign = { msgId: msgId, roomId: rid, roomName: ch.title || '', title: autoTitle, content: String(origin.body || ''), targetIds: preset, dueDate: '', category: 'common', categoryAuto: true, clientMsgId: newClientMsgId() };
+    // v1.7.4: 실패해서 되돌린 배정이 있으면 입력값(제목·내용·대상·마감·clientMsgId)을 그대로 되살린다 — 한 번에 다시 시도
+    var draft = (state.assignDrafts || {})[assignKeyOf(rid, msgId)];
+    if (draft) {
+      state.assign = { msgId: msgId, roomId: rid, roomName: ch.title || draft.roomName || '', title: draft.title, content: draft.content, targetIds: draft.targetIds.slice(), dueDate: draft.dueDate || '', category: draft.category || 'common', categoryAuto: draft.categoryAuto !== false, clientMsgId: draft.clientMsgId || newClientMsgId() };
+    } else {
+      state.assign = { msgId: msgId, roomId: rid, roomName: ch.title || '', title: autoTitle, content: String(origin.body || ''), targetIds: preset, dueDate: '', category: 'common', categoryAuto: true, clientMsgId: newClientMsgId() };
+    }
     recomputeAssignCategory();
     state.assignBusy = false;
     openSheet('assign');
@@ -3327,56 +3386,216 @@
     if ($('assignContent')) a.content = $('assignContent').value;
     if ($('assignDue')) a.dueDate = $('assignDue').value;
   }
+  /* =====================================================================
+   * v1.7.4: 업무로 배정 — 낙관 UI(탭 즉시 시트 닫기·배지·업무 목록·토스트) + 백그라운드 저장
+   *  · 탭하는 순간(네트워크 대기 0ms) 시트가 닫히고 원본 메시지에 「📌 업무 배정됨」 배지,
+   *    업무 목록 맨 앞에 임시 항목이 들어가며 「배정 저장 중…」 토스트가 뜬다.
+   *  · 서버 성공: 임시 배지·항목을 서버 값으로 바꿔 끼우고 시스템 메시지 반영(전체 sync 없음, 스크롤 유지).
+   *  · 서버 실패: 배지·항목을 깨끗이 되돌리고 입력값을 보존한 채 「다시 시도」 1탭 재시도 토스트를 띄운다.
+   *  · 같은 메시지에 배정 요청이 진행 중이면 중복 요청을 막는다(더블탭 가드). */
+  function assignKeyOf(roomId, msgId) { return String(roomId || GROUP_ID) + '|' + String(msgId); }
+  function mergeOptimisticAssignments(roomId, msgId, serverList) {
+    var out = (serverList || []).slice();
+    var opt = (state.optimisticAssigns || {})[assignKeyOf(roomId, msgId)];
+    if (opt && opt.length) opt.forEach(function (b) { out.push(b); });
+    return out;
+  }
+  function buildOptimisticAssignmentBadge(a, tempId) {
+    var targets = (a.targetIds || []).map(function (id) {
+      var m = memberById(id) || {};
+      var g = memberGroup(m);
+      return { memberId: id, name: m.name || '', role: m.role || '', group: g, groupLabel: groupLabel(g), status: '미확인', readAt: '', startedAt: '', doneAt: '' };
+    });
+    return {
+      taskId: tempId, title: a.title, dueDate: a.dueDate || '', archived: false,
+      statusCounts: { '미확인': targets.length, '확인': 0, '진행중': 0, '완료': 0 }, total: targets.length, allDone: false, canOpen: true,
+      createdBy: state.me.id, createdByName: state.me.name, targets: targets, optimistic: true
+    };
+  }
+  function badgeFromServerTask(task, taskId) {
+    if (!task) return null;
+    var targets = (task.targets || []).slice();
+    var total = Number(task.targetCount || targets.length || 0);
+    var counts = task.statusCounts || { '미확인': total, '확인': 0, '진행중': 0, '완료': 0 };
+    return {
+      taskId: taskId || task.id, title: task.title, dueDate: task.dueDate || '', archived: !!task.archived,
+      statusCounts: counts, total: total, allDone: total > 0 && Number(counts['완료'] || 0) === total,
+      canOpen: true, createdBy: task.createdBy, createdByName: task.createdByName, targets: targets
+    };
+  }
+  function optimisticTaskSummary(snap, tempId, content, nowIso) {
+    var targets = (snap.targetIds || []).map(function (id) {
+      var m = memberById(id) || {};
+      var g = memberGroup(m);
+      return { memberId: id, name: m.name || '', role: m.role || '', group: g, groupLabel: groupLabel(g), status: '미확인', assignedAt: nowIso, readAt: '', startedAt: '', doneAt: '' };
+    });
+    var cat = snap.category || deriveCategory(snap.targetIds);
+    var preview = content ? content.replace(/\s+/g, ' ').trim() : '';
+    if (preview.length > 90) preview = preview.slice(0, 90) + '…';
+    return {
+      id: tempId, title: snap.title, createdBy: state.me.id, createdByName: state.me.name,
+      category: cat, categoryLabel: groupLabel(cat), createdAt: nowIso, updatedAt: nowIso, dueDate: snap.dueDate || '', archived: false, archivedAt: '',
+      originMessageId: snap.msgId, originRoomId: snap.roomId || GROUP_ID, targetCount: targets.length, targets: targets,
+      statusCounts: { '미확인': targets.length, '확인': 0, '진행중': 0, '완료': 0 },
+      lastMessage: { seq: 1, senderId: state.me.id, senderName: state.me.name, preview: preview || '📌 업무 배정', kind: 'instruction', createdAt: nowIso, hasAttachments: false },
+      unreadCount: 0, hasUnreadTarget: true,
+      my: { isAuthor: true, isTarget: false, status: '' }, optimistic: true
+    };
+  }
+  /* 원본 말풍선 자리의 배지 목록만 조각으로 다시 그린다(메시지 전체 재렌더·스크롤 이동 없음) */
+  function refreshOptimisticAssignDom(roomId, msgId) {
+    if (state.view !== 'group' || state.overlayMode || String(state.activeRoomId || '') !== String(roomId)) return false;
+    var row = document.querySelector('#groupScroll .msg-row[data-msg-id="' + attSel(msgId) + '"]');
+    if (!row) return false;
+    var col = row.querySelector('.msg-col');
+    var msg = findGroupMessage(msgId);
+    if (!col || !msg) return false;
+    var box = groupAssignBoxHtml(msg);
+    var old = col.querySelector('.assign-list');
+    if (box) {
+      if (old) { old.outerHTML = box; return true; }
+      var btn = col.querySelector('.assign-btn');
+      if (btn) { btn.insertAdjacentHTML('beforebegin', box); return true; }
+      col.insertAdjacentHTML('beforeend', box); return true;
+    }
+    if (old && old.parentNode) { old.parentNode.removeChild(old); return true; }
+    return true;
+  }
+  function currentAssignSnapshot(a) {
+    return {
+      msgId: a.msgId, roomId: a.roomId || GROUP_ID, roomName: a.roomName || '', title: String(a.title || '').trim(),
+      content: String(a.content || ''), targetIds: a.targetIds.slice(), dueDate: a.dueDate || '',
+      category: a.category || 'common', categoryAuto: a.categoryAuto !== false, clientMsgId: a.clientMsgId || newClientMsgId()
+    };
+  }
   function submitAssign() {
     var a = state.assign;
-    if (!a || state.assignBusy) return;
+    if (!a) return;
     syncAssignFromInputs();
     var title = String(a.title || '').trim();
     var content = String(a.content || '').trim();
     if (!title) { toast('업무 제목을 입력하세요.'); return; }
     if (!a.targetIds.length) { toast('업무를 받을 교역자·직원을 선택하세요.'); return; }
-    state.assignBusy = true;
-    renderSheet();
-    api('task.assign', { roomId: a.roomId || GROUP_ID, messageId: a.msgId, title: title, content: content, targetIds: a.targetIds.slice(), dueDate: a.dueDate || '', category: a.category || 'common', clientMsgId: a.clientMsgId }, { timeoutMs: 90000 }).then(function (res) {
-      state.assignBusy = false;
-      var msgId = a.msgId;
-      var rid = a.roomId || GROUP_ID;
-      state.assign = null;
-      closeSheet();
-      if (res.dataVersion) state.dataVersion = String(res.dataVersion);
-      var origin = (state.activeRoomId === rid) ? findGroupMessage(msgId) : null;
-      if (origin && res.task) {
-        var badge = {
-          taskId: res.taskId, title: res.task.title, dueDate: res.task.dueDate || '', archived: false,
-          statusCounts: res.task.statusCounts, total: res.task.targetCount, allDone: false, canOpen: true,
-          createdBy: res.task.createdBy, createdByName: res.task.createdByName, targets: res.task.targets
-        };
-        origin.assignments = (origin.assignments || []).concat([badge]);
-        state.group.badges = state.group.badges || {};
-        state.group.badges[String(origin.id)] = origin.assignments;
-        writeGroupCache();
-      }
-      if (res.task) upsertTaskSummary(res.task, res.taskId);
-      // 채팅방 시스템 메시지(📌 … 배정했습니다) 반영
-      if (res.groupSystemSeq) {
-        var sysMsg = { id: 'sys-' + res.groupSystemSeq, seq: Number(res.groupSystemSeq), senderId: '', senderName: '', kind: 'system', body: '📌 ' + state.me.name + ' 님이 「' + title + '」 업무로 배정했습니다 · 대상: ' + a.targetIds.map(function (id) { var m = memberById(id); return m ? m.name : ''; }).filter(Boolean).join(', '), createdAt: new Date().toISOString(), attachments: [], assignments: [] };
-        var g = state.group;
-        if (state.activeRoomId === rid) {
-          var exists = false; for (var i = 0; i < g.messages.length; i++) if (Number(g.messages[i].seq) === sysMsg.seq && g.messages[i].kind === 'system') { exists = true; break; }
-          if (!exists) { g.messages.push(sysMsg); g.lastSeq = Math.max(g.lastSeq, sysMsg.seq); g.messages.sort(function (x, y) { return Number(x.seq) - Number(y.seq); }); }
-        }
-      }
-      touchRoomSummary(rid, { lastAt: new Date().toISOString(), lastMessage: { seq: Number(res.groupSystemSeq || 0), senderId: '', senderName: '', kind: 'system', preview: '📌 「' + title + '」 업무로 배정했습니다', createdAt: new Date().toISOString(), hasAttachments: false } });
-      writeRoomsCache();
-      if (state.view === 'group' && !state.overlayMode) renderGroupAfterChange(true);
-      else { renderChrome(); renderMain(); }
-      toast('「' + title + '」 업무로 배정했어요.');
-      try { pollGroup(); } catch (e) { /* ignore */ }
+    var snap = currentAssignSnapshot(a);
+    snap.title = title; snap.content = content;
+    var key = assignKeyOf(snap.roomId, snap.msgId);
+    if ((state.assignInflight || {})[key]) return;   // 같은 메시지 배정 진행 중 — 더블탭 중복 방지
+    performOptimisticAssign(snap);
+  }
+  function performOptimisticAssign(snap) {
+    if (!snap || !snap.title || !snap.targetIds || !snap.targetIds.length) return;
+    var key = assignKeyOf(snap.roomId, snap.msgId);
+    if ((state.assignInflight || {})[key]) return;
+    snap.clientMsgId = snap.clientMsgId || newClientMsgId();
+    var tempId = 'tmp-assign-' + snap.clientMsgId;
+    var nowIso = new Date().toISOString();
+    var badge = buildOptimisticAssignmentBadge(snap, tempId);
+    var summary = optimisticTaskSummary(snap, tempId, snap.content, nowIso);
+    state.assignInflight = state.assignInflight || {};
+    state.assignInflight[key] = { clientMsgId: snap.clientMsgId, tempId: tempId, roomId: snap.roomId, msgId: snap.msgId, title: snap.title, startedAt: Date.now() };
+    state.optimisticAssigns = state.optimisticAssigns || {};
+    state.optimisticAssigns[key] = [badge];
+    // 1) 시트 즉시 닫기
+    state.assign = null; state.assignBusy = false;
+    closeSheet();
+    // 2) 원본 메시지 말풍선에 낙관 배지
+    var sameRoom = String(state.activeRoomId || '') === String(snap.roomId || GROUP_ID);
+    var origin = sameRoom ? findGroupMessage(snap.msgId) : null;
+    if (origin) {
+      origin.assignments = (origin.assignments || []).filter(function (x) { return String(x.taskId) !== tempId; }).concat([badge]);
+      state.group.badges = state.group.badges || {};
+      state.group.badges[String(origin.id)] = origin.assignments;
+      writeGroupCache();
+    }
+    // 3) 업무 목록 맨 앞에 낙관 항목
+    upsertTaskSummary(summary, tempId);
+    // 4) 화면 반영(스크롤 유지) + 비차단 토스트
+    refreshOptimisticAssignDom(snap.roomId, snap.msgId);
+    if (state.view === 'tasks') renderMain();
+    updateTabBarOnly();
+    toast('「' + snap.title + '」 배정 저장 중…', 3200);
+    api('task.assign', {
+      roomId: snap.roomId || GROUP_ID, messageId: snap.msgId, title: snap.title, content: snap.content,
+      targetIds: snap.targetIds.slice(), dueDate: snap.dueDate || '', category: snap.category || 'common', clientMsgId: snap.clientMsgId
+    }, { timeoutMs: 90000 }).then(function (res) {
+      finalizeOptimisticAssignSuccess(snap, key, tempId, res || {});
     }).catch(function (e) {
-      state.assignBusy = false;
-      renderSheet();
-      toast('배정하지 못했습니다: ' + (e && e.message ? e.message : e), 3600);
+      finalizeOptimisticAssignFailure(snap, key, tempId, e);
     });
+  }
+  function finalizeOptimisticAssignSuccess(snap, key, tempId, res) {
+    var inflight = (state.assignInflight || {})[key];
+    if (inflight && inflight.tempId !== tempId) return;
+    delete state.assignInflight[key];
+    if (state.optimisticAssigns) delete state.optimisticAssigns[key];
+    if (res.dataVersion) state.dataVersion = String(res.dataVersion);
+    var realId = String(res.taskId || (res.task && res.task.id) || '');
+    // 업무 목록: 임시 항목 → 서버 요약(task.create/assign 응답의 task)으로 교체
+    state.tasks = (state.tasks || []).filter(function (t) { return String(t.id) !== tempId; });
+    if (res.task) upsertTaskSummary(res.task, realId);
+    // 원본 메시지 배지: 임시 배지 → 서버 배지(assign 응답의 originMessage.assignment 또는 task 요약)로 교체
+    var serverBadge = (res.originMessage && res.originMessage.assignment) ? res.originMessage.assignment : badgeFromServerTask(res.task, realId);
+    var rid = snap.roomId || GROUP_ID;
+    var sameRoom = String(state.activeRoomId || '') === String(rid);
+    var origin = sameRoom ? findGroupMessage(snap.msgId) : null;
+    var scroller = sameRoom ? $('groupScroll') : null;
+    var nearBottom = !scroller || (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 160);
+    if (origin) {
+      origin.assignments = (origin.assignments || []).filter(function (x) { return String(x.taskId) !== tempId && String(x.taskId) !== realId; });
+      if (serverBadge) origin.assignments.push(serverBadge);
+      state.group.badges = state.group.badges || {};
+      state.group.badges[String(origin.id)] = origin.assignments;
+    }
+    // 채팅방 시스템 메시지(📌 … 배정했습니다) 반영
+    if (res.groupSystemSeq) {
+      var targetNames = snap.targetIds.map(function (id) { var m = memberById(id); return m ? m.name : ''; }).filter(Boolean).join(', ');
+      var sysMsg = { id: 'sys-' + res.groupSystemSeq, seq: Number(res.groupSystemSeq), senderId: '', senderName: '', kind: 'system',
+        body: '📌 ' + state.me.name + ' 님이 「' + snap.title + '」 업무로 배정했습니다 · 대상: ' + targetNames,
+        createdAt: new Date().toISOString(), attachments: [], assignments: [] };
+      var g = state.group;
+      if (sameRoom) {
+        var exists = false; for (var i = 0; i < g.messages.length; i++) if (Number(g.messages[i].seq) === sysMsg.seq && g.messages[i].kind === 'system') { exists = true; break; }
+        if (!exists) { g.messages.push(sysMsg); g.lastSeq = Math.max(g.lastSeq, sysMsg.seq); g.messages.sort(function (x, y) { return Number(x.seq) - Number(y.seq); }); }
+      }
+    }
+    var nowIso = new Date().toISOString();
+    touchRoomSummary(rid, { lastAt: nowIso, lastMessage: { seq: Number(res.groupSystemSeq || 0), senderId: '', senderName: '', kind: 'system', preview: '📌 「' + snap.title + '」 업무로 배정했습니다', createdAt: nowIso, hasAttachments: false } });
+    writeGroupCache();
+    writeRoomsCache();
+    if (state.view === 'group' && !state.overlayMode && sameRoom) renderGroupMessagesOnly(false);   // 로컬 재렌더만(네트워크 없음) · 스크롤 위치 그대로
+    else if (state.view === 'tasks') renderMain();
+    updateTabBarOnly();
+    if (state.assignDrafts) delete state.assignDrafts[key];
+    toast('「' + snap.title + '」 배정 완료');
+  }
+  function finalizeOptimisticAssignFailure(snap, key, tempId, err) {
+    var inflight = (state.assignInflight || {})[key];
+    if (inflight && inflight.tempId !== tempId) return;
+    delete state.assignInflight[key];
+    if (state.optimisticAssigns) delete state.optimisticAssigns[key];
+    // 롤백: 업무 목록 임시 항목·원본 메시지 낙관 배지 제거
+    state.tasks = (state.tasks || []).filter(function (t) { return String(t.id) !== tempId; });
+    var rid = snap.roomId || GROUP_ID;
+    var sameRoom = String(state.activeRoomId || '') === String(rid);
+    var origin = sameRoom ? findGroupMessage(snap.msgId) : null;
+    var scroller = sameRoom ? $('groupScroll') : null;
+    var nearBottom = !scroller || (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 160);
+    if (origin) {
+      origin.assignments = (origin.assignments || []).filter(function (x) { return String(x.taskId) !== tempId; });
+      state.group.badges = state.group.badges || {};
+      state.group.badges[String(origin.id)] = origin.assignments;
+      writeGroupCache();
+    }
+    writeRoomsCache();
+    if (state.view === 'group' && !state.overlayMode && sameRoom) renderGroupMessagesOnly(false);
+    else if (state.view === 'tasks') renderMain();
+    updateTabBarOnly();
+    // 입력값 보존(배정 시트를 다시 열어도 그대로) + 1탭 재시도(같은 clientMsgId → 서버 멱등)
+    state.assignDrafts = state.assignDrafts || {};
+    state.assignDrafts[key] = snap;
+    var msg = (err && err.message) ? err.message : String(err || '알 수 없는 오류');
+    var retrySnap = snap;
+    toastAction('배정하지 못했습니다: ' + msg, '다시 시도', function () { performOptimisticAssign(retrySnap); }, 8000);
   }
 
   function openAssignedTask(taskId) {
@@ -3434,6 +3653,8 @@
   /* opts.preloaded: task.create 응답의 detail 로 받은 대화방 상세 — 있으면 task.get 을 다시 부르지 않고 바로 연다 */
   function openTask(taskId, opts) {
     opts = opts || {};
+    // v1.7.4: 낙관 배정 항목(아직 서버 응답 전)은 열 수 없다 — 저장되면 진짜 업무로 바뀜
+    if (/^tmp-assign-/.test(String(taskId || ''))) { toast('업무를 저장하고 있어요. 잠시만 기다려 주세요.', 2400); return; }
     state.sendingMsg = false;
     state.openTaskId = taskId; state.taskDetail = null; state.taskLastSeq = 0; state.msgDraft = ''; state.msgPendingFiles = [];
     state.overlayMode = 'task';
@@ -3638,10 +3859,13 @@
         if (!a.local && !attMetaCache[String(a.id)]) attMetaCache[String(a.id)] = { name: a.name, mime: a.mime };
         if (!a.local && a.driveUrl && attMetaCache[String(a.id)]) attMetaCache[String(a.id)].driveUrl = a.driveUrl;
         var localUrl = photoSrcUrl(a);
-        var cls = 'photo-cell' + (localUrl ? '' : ' loading') + (a.local ? ' is-local' : '') + (a.failed ? ' failed' : '');
+        // v1.7.4: 세션 메모리 캐시(영구 캐시에서 복원 포함)가 있으면 첫 렌더부터 바로 그린다(스켈레톤 깜빡임 0 · 0ms)
+        var cachedUrl = localUrl || (a.local ? '' : (thumbCache[thumbKey(a.id, THUMB_SZ_SMALL)] || thumbCache[String(a.id)] || ''));
+        var imgSrc = localUrl || cachedUrl;
+        var cls = 'photo-cell' + (imgSrc ? '' : ' loading') + (a.local ? ' is-local' : '') + (a.failed ? ' failed' : '');
         html += '<button type="button" class="' + cls + '" data-action="open-photo" data-att-id="' + esc(a.id) + '" data-msg-id="' + esc(msgId || '') + '" data-photo-index="' + i + '" aria-label="사진 ' + (i + 1) + '/' + n + ' 크게 보기">' +
           '<img class="att-img photo-img" data-att-id="' + esc(a.id) + '" data-att-name="' + esc(a.name || '') + '" data-att-mime="' + esc(a.mime || '') + '"' +
-          (localUrl ? ' src="' + esc(localUrl) + '" data-loaded="1"' : ' data-loaded="0"') + ' alt="' + esc(a.name || '사진') + '" draggable="false">' +
+          (imgSrc ? ' src="' + esc(imgSrc) + '" data-loaded="1"' : ' data-loaded="0"') + ' alt="' + esc(a.name || '사진') + '" draggable="false">' +
           (a.local && !a.failed ? '<span class="photo-spin" aria-hidden="true"><span class="photo-spinner"></span><span class="photo-up-label">올리는 중</span></span>' : '') +
           (a.failed ? '<span class="photo-fail">업로드 실패</span>' : '') +
           '</button>';
@@ -3768,10 +3992,169 @@
     requestAnimationFrame(function () { try { scroller.scrollTop = scroller.scrollHeight; } catch (e) { /* ignore */ } });
   }
 
-  /* ---------- v1.7.3: 사진 썸네일 로딩(file.thumb → 구 백엔드/미리보기 없음이면 file.get 폴백) ---------- */
+  /* ---------- v1.7.4: 사진 썸네일 영구 캐시(wt-thumb-v1) + 묶음 로딩(file.thumbs) ----------
+   *  · Cache Storage 'wt-thumb-v1' 에 '첨부id_크기'(att…_512 / att…_1600) 키로 저장 — 새로고침·앱 업데이트에도 남는다(sw.js activate 가 보존).
+   *  · 세션 메모리 thumbCache[cacheKey] 에 dataURL 을 함께 두어 방 전환·재렌더 때 동기 0ms 로 표시한다.
+   *  · 빈 기기에서는 현재 방의 안 받은 사진들을 file.thumbs 로 최대 10장씩 한 번에 받는다(N번 왕복 → 1번).
+   *  · 내가 올린 사진은 업로드 직후 512px 썸네일을 직접 만들어 wt-thumb-v1 에 넣는다(내 사진 다시 안 받음).
+   *  · 오래된 것부터 150장·25MB 상한으로 정리. 파일.thumb(단건)는 1600px 라이트박스·구 백엔드 호환용으로 그대로 둔다. */
+  var thumbInflight = {};          // cacheKey -> Promise<string dataURL>
+  var thumbStorageHydrated = null; // Promise — wt-thumb-v1 → 메모리 복원(앱 시작 때 1회)
+  var thumbStorageStats = { ready: false, count: 0, bytes: 0, byKey: {} };
+
+  function makeDeferred_() {
+    var d = {};
+    d.promise = new Promise(function (resolve, reject) { d.resolve = resolve; d.reject = reject; });
+    return d;
+  }
+  function normalizeThumbSz(sz) {
+    var s = Number(sz || THUMB_SZ_SMALL);
+    if (!isFinite(s) || s < 120) s = THUMB_SZ_SMALL;
+    if (s > THUMB_SZ_LARGE) s = THUMB_SZ_LARGE;
+    return Math.round(s / 64) * 64 || THUMB_SZ_SMALL;
+  }
+  function thumbKey(id, sz) { return String(id) + '_' + normalizeThumbSz(sz); }
+  function thumbCacheUrl(key) { return location.origin + location.pathname + '__wt_thumb__/' + encodeURIComponent(key); }
+  function thumbKeyFromCacheUrl(url) {
+    var s = String(url || '');
+    var mark = '/__wt_thumb__/';
+    var i = s.indexOf(mark);
+    if (i < 0) return '';
+    try { return decodeURIComponent(s.slice(i + mark.length)); } catch (e) { return s.slice(i + mark.length); }
+  }
   function thumbUrlOf(res) {
     return 'data:' + (res.mime || 'image/jpeg') + ';base64,' + String(res.data || '').replace(/^data:[^,]*,/, '');
   }
+  function thumbDataUrlToBlob(dataUrl) {
+    var s = String(dataUrl || '');
+    var comma = s.indexOf(',');
+    var meta = comma > 0 ? s.slice(0, comma) : '';
+    var mime = (/data:([^;]+)/.exec(meta) || [])[1] || 'image/jpeg';
+    var bin = atob(comma > 0 ? s.slice(comma + 1) : '');
+    var len = bin.length;
+    var bytes = new Uint8Array(len);
+    for (var i = 0; i < len; i++) bytes[i] = bin.charCodeAt(i);
+    return new Blob([bytes], { type: mime });
+  }
+  function thumbMemPut(key, url, dims) {
+    thumbCache[key] = url;
+    if (dims && (dims.w || dims.h)) {
+      var id = key.slice(0, key.lastIndexOf('_'));
+      attDims[id] = { w: Number(dims.w) || 0, h: Number(dims.h) || 0 };
+    }
+  }
+  /* 메모리 캐시 + (512px 는 구버전 별칭 thumbCache[id] 도 함께) */
+  function cacheThumbResult(id, size, res) {
+    var key = thumbKey(id, size);
+    var url = thumbUrlOf(res || {});
+    var dims = { w: Number((res && res.width) || 0), h: Number((res && res.height) || 0) };
+    thumbMemPut(key, url, dims);
+    if (size >= THUMB_SZ_LARGE) thumbCache[String(id) + '|' + THUMB_SZ_LARGE] = url;
+    else thumbCache[String(id)] = url;
+    persistThumb(key, url, dims);
+    return url;
+  }
+  /* wt-thumb-v1 에 저장(오래된 것부터 150장·25MB 상한 유지) */
+  function persistThumb(key, dataUrl, dims) {
+    if (typeof caches === 'undefined' || !caches || !caches.open) return Promise.resolve(false);
+    var mime = (/^data:([^;]+);/.exec(String(dataUrl || '')) || [])[1] || 'image/jpeg';
+    var blob;
+    try { blob = thumbDataUrlToBlob(dataUrl); } catch (e) { return Promise.resolve(false); }
+    if (!blob || !blob.size) return Promise.resolve(false);
+    var hadOld = false;
+    return caches.open(THUMB_CACHE_NAME).then(function (cache) {
+      var reqUrl = thumbCacheUrl(key);
+      return cache.match(reqUrl).then(function (old) {
+        hadOld = !!old;
+        if (old) return cache.delete(reqUrl);
+        return null;
+      }).then(function () {
+        var headers = { 'Content-Type': mime, 'X-WT-Size': String(blob.size || 0) };
+        if (dims && dims.w) headers['X-WT-Width'] = String(dims.w);
+        if (dims && dims.h) headers['X-WT-Height'] = String(dims.h);
+        return cache.put(reqUrl, new Response(blob, { headers: headers }));
+      }).then(function () {
+        thumbStorageStats.byKey = thumbStorageStats.byKey || {};
+        var prev = Number(thumbStorageStats.byKey[key] || 0);
+        thumbStorageStats.byKey[key] = blob.size || 0;
+        thumbStorageStats.bytes = Math.max(0, Number(thumbStorageStats.bytes || 0) - prev + (blob.size || 0));
+        thumbStorageStats.count = Math.max(0, Number(thumbStorageStats.count || 0) + (hadOld ? 0 : 1));
+        return thumbPruneStorage(cache);
+      }).then(function () { return true; });
+    }).catch(function () { return false; });
+  }
+  function thumbPruneStorage(cache) {
+    return cache.keys().then(function (reqs) {
+      var list = reqs || [];
+      var idx = 0;
+      var byKey = thumbStorageStats.byKey || {};
+      function remaining() { return list.length - idx; }
+      function delNext() {
+        if (idx >= list.length) return Promise.resolve(0);
+        if (remaining() <= THUMB_CACHE_MAX_COUNT && Number(thumbStorageStats.bytes || 0) <= THUMB_CACHE_MAX_BYTES) return Promise.resolve(0);
+        var req = list[idx++];
+        var key = thumbKeyFromCacheUrl(req.url);
+        var size = Number(byKey[key] || 0);
+        return cache.delete(req).then(function () {
+          if (byKey[key] !== undefined) { delete byKey[key]; thumbStorageStats.bytes = Math.max(0, Number(thumbStorageStats.bytes || 0) - size); }
+          return delNext();
+        });
+      }
+      return delNext().then(function () {
+        // 남은 것의 크기 합을 정확히 다시 센다(상한 계산이 어긋나지 않게)
+        var total = 0, count = 0;
+        var rest = list.slice(idx);
+        rest.forEach(function (r) { var k = thumbKeyFromCacheUrl(r.url); if (byKey[k] !== undefined) { total += Number(byKey[k] || 0); count++; } });
+        if (count || !rest.length) { thumbStorageStats.bytes = total; thumbStorageStats.count = rest.length; }
+      });
+    }).catch(function () { /* ignore */ });
+  }
+  /* wt-thumb-v1 → 메모리(thumbCache) 복원 — 앱 시작 때 1회, 모든 썸네일 조회가 이걸 먼저 기다린다 */
+  function hydrateThumbCacheFromStorage() {
+    if (thumbStorageHydrated) return thumbStorageHydrated;
+    if (typeof caches === 'undefined' || !caches || !caches.open) {
+      thumbStorageHydrated = Promise.resolve();
+      return thumbStorageHydrated;
+    }
+    thumbStorageHydrated = caches.open(THUMB_CACHE_NAME).then(function (cache) {
+      return cache.keys().then(function (reqs) {
+        var byKey = {}, total = 0;
+        var jobs = (reqs || []).map(function (req) {
+          var key = thumbKeyFromCacheUrl(req.url);
+          if (!key) return null;
+          return cache.match(req).then(function (res) {
+            if (!res) return null;
+            return res.blob().then(function (blob) {
+              var size = Number(res.headers.get('X-WT-Size') || 0) || Number(blob.size || 0);
+              byKey[key] = size; total += size;
+              if (thumbCache[key]) return null;
+              return blobToDataUrl(blob).then(function (dataUrl) {
+                thumbMemPut(key, dataUrl, { w: Number(res.headers.get('X-WT-Width') || 0), h: Number(res.headers.get('X-WT-Height') || 0) });
+              });
+            });
+          }).catch(function () { return null; });
+        });
+        return Promise.all(jobs).then(function () {
+          thumbStorageStats = { ready: true, count: Object.keys(byKey).length, bytes: total, byKey: byKey };
+        });
+      });
+    }).catch(function () {
+      thumbStorageStats = { ready: true, count: 0, bytes: 0, byKey: {} };
+    });
+    return thumbStorageHydrated;
+  }
+  /* 원본(file.get) 폴백 — 썸네일을 못 만들 때(구 백엔드·썸네일 없음). 10MB 초과는 TOO_LARGE(info.driveUrl) 로 거절된다. */
+  function fallbackOriginalThumb(id, size) {
+    return api('file.get', { fileId: id }, { timeoutMs: 120000 }).then(function (f) {
+      var url = 'data:' + (f.mime || 'image/jpeg') + ';base64,' + String(f.data || '').replace(/^data:[^,]*,/, '');
+      thumbCache[thumbKey(id, size)] = url;
+      if (size >= THUMB_SZ_LARGE) thumbCache[String(id) + '|' + THUMB_SZ_LARGE] = url;
+      else thumbCache[String(id)] = url;
+      attCache[id] = url; if (!attMetaCache[id]) attMetaCache[id] = { name: f.name, mime: f.mime };
+      return url;
+    });
+  }
+
   function attSel(id) { return String(id).replace(/"/g, '\\"'); }
   function pumpThumbQueue() {
     while (thumbQueueState.active < THUMB_CONCURRENCY && thumbQueueState.queue.length) {
@@ -3786,83 +4169,237 @@
       pumpThumbQueue();
     });
   }
-  /* 말풍선은 512px 썸네일, 라이트박스는 1600px 큰 미리보기. 결과는 thumbCache 에 남아 재렌더·재열기 때 즉시 표시 */
+  /* 단건 썸네일(라이트박스 1600px·구 백엔드 호환) — 영구 캐시 먼저, 없으면 file.thumb(단건) */
   function ensureAttThumb(attId, sz) {
     var id = String(attId || '');
-    var size = Number(sz) || THUMB_SZ_SMALL;
-    var key = size >= THUMB_SZ_LARGE ? (id + '|' + THUMB_SZ_LARGE) : id;
+    var size = normalizeThumbSz(sz);
+    var key = thumbKey(id, size);
     if (thumbCache[key]) return Promise.resolve(thumbCache[key]);
-    if (thumbPending[key]) return thumbPending[key];
-    var promise = enqueueThumbTask(function () {
-      return api('file.thumb', { fileId: id, sz: size }, { timeoutMs: 45000 }).then(function (res) {
-        if (res && (res.width || res.height)) attDims[id] = { w: Number(res.width) || 0, h: Number(res.height) || 0 };
-        var url = thumbUrlOf(res || {});
-        thumbCache[id] = url; thumbCache[key] = url;
-        delete thumbPending[key];
-        return url;
-      }, function () {
-        delete thumbPending[key];
-        return api('file.get', { fileId: id }, { timeoutMs: 120000 }).then(function (f) {
-          var url = 'data:' + (f.mime || 'image/jpeg') + ';base64,' + String(f.data || '').replace(/^data:[^,]*,/, '');
-          thumbCache[id] = url; thumbCache[key] = url;
-          attCache[id] = url; if (!attMetaCache[id]) attMetaCache[id] = { name: f.name, mime: f.mime };
-          return url;
+    if (thumbInflight[key]) return thumbInflight[key];
+    var p = hydrateThumbCacheFromStorage().then(function () {
+      if (thumbCache[key]) return thumbCache[key];
+      if (thumbInflight[key] && thumbInflight[key] !== p) return thumbInflight[key];
+      var d = makeDeferred_();
+      thumbInflight[key] = d.promise;
+      enqueueThumbTask(function () {
+        return api('file.thumb', { fileId: id, sz: size }, { timeoutMs: 45000 }).then(function (res) {
+          return cacheThumbResult(id, size, res);
+        }, function () {
+          return fallbackOriginalThumb(id, size);
+        });
+      }).then(function (url) {
+        if (thumbInflight[key] === d.promise) delete thumbInflight[key];
+        d.resolve(url);
+      }, function (err) {
+        if (thumbInflight[key] === d.promise) delete thumbInflight[key];
+        d.reject(err);
+      });
+      return d.promise;
+    });
+    thumbInflight[key] = p;
+    p.catch(function () { /* 호출부에서 처리 */ });
+    return p;
+  }
+  /* 구 백엔드(v1.7.3) — file.thumbs 를 모를 때 file.thumb 로 하나씩 */
+  function requestThumbBatchCompat(ids, size) {
+    var map = {};
+    var chain = Promise.resolve();
+    ids.forEach(function (id) {
+      chain = chain.then(function () {
+        return enqueueThumbTask(function () { return api('file.thumb', { fileId: id, sz: size }, { timeoutMs: 45000 }); }).then(function (res) {
+          map[String(id)] = { id: id, ok: true, mime: res.mime, data: res.data, sz: res.sz, width: res.width, height: res.height, cached: res.cached };
+        }, function (e2) {
+          map[String(id)] = { id: id, ok: false, code: (e2 && e2.code) || 'NO_THUMB', error: (e2 && e2.message) || '사진을 불러오지 못했습니다.' };
         });
       });
     });
-    thumbPending[key] = promise;
-    return promise;
+    return chain.then(function () { return map; });
   }
+  function requestThumbBatch(ids, size) {
+    return api('file.thumbs', { attIds: ids.slice(), sz: size }, { timeoutMs: 45000 }).then(function (res) {
+      var map = {};
+      ((res && res.thumbs) || []).forEach(function (t) { if (t && t.id) map[String(t.id)] = t; });
+      ids.forEach(function (id) { if (!map[String(id)]) map[String(id)] = { id: id, ok: false, code: 'NO_THUMB', error: '사진 미리보기를 받지 못했습니다.' }; });
+      return map;
+    }, function (e) {
+      if (e && e.code === 'UNKNOWN_ACTION') return requestThumbBatchCompat(ids, size);
+      throw e;
+    });
+  }
+  /* 묶음 썸네일 — 캐시에 없는 id 만 골라 file.thumbs 로 최대 10장씩 한 번에 받는다.
+   * 돌려주는 값: { [attId]: dataURL } (받은 것만). 실패한 id 는 없고, 호출부가 markThumbError 로 표시한다. */
+  function ensureAttThumbs(ids, sz, onItem) {
+    var size = normalizeThumbSz(sz);
+    var uniq = [], seen = {};
+    (ids || []).forEach(function (v) {
+      var id = String(v == null ? '' : v);
+      if (!id || /^local-/.test(id) || seen[id]) return;
+      seen[id] = true; uniq.push(id);
+    });
+    var out = {};
+    var notify = function (id, url, err) { if (!onItem) return; try { onItem(id, url || '', err || null); } catch (e) { /* ignore */ } };
+    if (!uniq.length) return Promise.resolve(out);
+    return hydrateThumbCacheFromStorage().then(function () {
+      var need = [];
+      uniq.forEach(function (id) {
+        var k = thumbKey(id, size);
+        if (thumbCache[k]) { out[id] = thumbCache[k]; notify(id, thumbCache[k]); return; }
+        if (!thumbInflight[k]) need.push(id);
+      });
+      var groups = [];
+      for (var i = 0; i < need.length; i += THUMB_BATCH_MAX) groups.push(need.slice(i, i + THUMB_BATCH_MAX));
+      var deferreds = {};
+      groups.forEach(function (group) {
+        group.forEach(function (id) {
+          var k = thumbKey(id, size);
+          var d = makeDeferred_();
+          deferreds[id] = d;
+          thumbInflight[k] = d.promise;
+        });
+        requestThumbBatch(group, size).then(function (map) {
+          group.forEach(function (id) {
+            var k = thumbKey(id, size);
+            var item = map[String(id)] || { ok: false, code: 'NO_THUMB' };
+            var p;
+            if (item.ok) p = Promise.resolve(cacheThumbResult(id, size, item));
+            else if (item.code === 'FORBIDDEN' || item.code === 'NOT_FOUND') p = Promise.reject(makeErr(item.error || '사진을 불러오지 못했습니다.', item.code));
+            else p = fallbackOriginalThumb(id, size);   // NO_THUMB 등 → 원본 폴백(10MB 초과는 TOO_LARGE → 드라이브 링크)
+            // v1.7.4: 한 장이 끝나는 즉시 onItem 으로 화면에 반영(느린 원본 폴백이 빠른 사진 표시를 막지 않게)
+            p.then(function (url) {
+              if (thumbInflight[k] === deferreds[id].promise) delete thumbInflight[k];
+              deferreds[id].resolve(url);
+              notify(id, url);
+            }, function (err) {
+              if (thumbInflight[k] === deferreds[id].promise) delete thumbInflight[k];
+              deferreds[id].reject(err);
+              notify(id, '', err);
+            });
+          });
+        }, function (err) {
+          group.forEach(function (id) {
+            var k = thumbKey(id, size);
+            if (thumbInflight[k] === deferreds[id].promise) delete thumbInflight[k];
+            deferreds[id].reject(err);
+            notify(id, '', err);
+          });
+        });
+      });
+      var waits = uniq.map(function (id) {
+        if (out[id]) return Promise.resolve();
+        var p = thumbInflight[thumbKey(id, size)];
+        if (!p) return Promise.resolve();
+        return p.then(function (url) { out[id] = url; }, function () { /* 실패는 개별 표시 */ });
+      });
+      return Promise.all(waits).then(function () { return out; });
+    });
+  }
+  function applyThumbToImg(img, url) {
+    img.src = url; img.setAttribute('data-loaded', '1');
+    var cell = img.closest ? img.closest('.photo-cell') : null;
+    if (cell) cell.classList.remove('loading');
+  }
+  function applyThumbToImgs(id, url) {
+    var list = document.querySelectorAll('img.att-img[data-att-id="' + attSel(id) + '"]');
+    for (var k = 0; k < list.length; k++) applyThumbToImg(list[k], url);
+  }
+  function markThumbError(id) {
+    var meta = attMetaCache[String(id)] || {};
+    var list = document.querySelectorAll('img.att-img[data-att-id="' + attSel(id) + '"]');
+    for (var k = 0; k < list.length; k++) {
+      var el = list[k];
+      el.setAttribute('data-loaded', 'err');
+      var cell = el.closest ? el.closest('.photo-cell') : null;
+      if (cell) cell.classList.remove('loading');
+      if (meta.driveUrl) {
+        // 10MB 초과 사진 등 앱에서 바로 그릴 수 없을 때 — Google 드라이브 링크로 연다(새 탭)
+        var link = document.createElement('a');
+        link.className = 'photo-drive-link att-open-drive'; link.href = meta.driveUrl; link.target = '_blank'; link.rel = 'noopener';
+        link.textContent = 'Google 드라이브에서 보기';
+        if (cell && cell.parentNode) cell.parentNode.replaceChild(link, cell);
+        else if (el.parentNode) el.parentNode.replaceChild(link, el);
+      } else if (cell && cell.parentNode) {
+        var div = document.createElement('span'); div.className = 'photo-err-text'; div.textContent = '이미지를 불러오지 못했습니다';
+        cell.appendChild(div);
+      } else if (el.parentNode) {
+        var div2 = document.createElement('div'); div2.className = 'att-loading'; div2.textContent = '이미지를 불러오지 못했습니다';
+        el.parentNode.replaceChild(div2, el);
+      }
+    }
+  }
+  /* 화면의 사진 말풍선들: 메모리 캐시는 즉시(0ms), 나머지는 영구 캐시 확인 뒤 안 받은 것만 한 번에 묶어서 받는다 */
   function hydrateAttImages() {
     var imgs = document.querySelectorAll('#chatScroll img.att-img, #groupScroll img.att-img, #overlay img.att-img, #main img.att-img');
+    var needIds = [], seen = {};
     for (var i = 0; i < imgs.length; i++) {
       var img = imgs[i];
       if (img.getAttribute('data-loaded') === '1') continue;
       var id = img.getAttribute('data-att-id');
       if (!id || /^local-/.test(id)) continue;
-      var cached = thumbCache[String(id)];
-      if (cached) {
-        img.src = cached; img.setAttribute('data-loaded', '1');
-        var cell0 = img.closest ? img.closest('.photo-cell') : null;
-        if (cell0) cell0.classList.remove('loading');
-        continue;
-      }
+      var key = thumbKey(id, THUMB_SZ_SMALL);
+      var cached = thumbCache[key] || thumbCache[String(id)];
+      if (cached) { applyThumbToImg(img, cached); continue; }
       img.setAttribute('data-loaded', 'loading');
-      loadThumbIntoImg(img, id);
+      if (!seen[id]) { seen[id] = true; needIds.push(id); }
     }
+    if (!needIds.length) return;
+    hydrateThumbCacheFromStorage().then(function () {
+      var stillNeed = [];
+      needIds.forEach(function (id) {
+        var cached = thumbCache[thumbKey(id, THUMB_SZ_SMALL)] || thumbCache[String(id)];
+        if (cached) applyThumbToImgs(id, cached);
+        else stillNeed.push(id);
+      });
+      if (!stillNeed.length) return null;
+      return ensureAttThumbs(stillNeed, THUMB_SZ_SMALL, function (id, url) {
+        if (url) applyThumbToImgs(id, url);
+        else markThumbError(id);
+      });
+    }).catch(function () {
+      needIds.forEach(function (id) {
+        var cached = thumbCache[thumbKey(id, THUMB_SZ_SMALL)] || thumbCache[String(id)];
+        if (cached) applyThumbToImgs(id, cached);
+        else markThumbError(id);
+      });
+    });
   }
   function loadThumbIntoImg(img, id) {
     ensureAttThumb(id, THUMB_SZ_SMALL).then(function (url) {
-      var list = document.querySelectorAll('img.att-img[data-att-id="' + attSel(id) + '"]');
-      for (var k = 0; k < list.length; k++) {
-        list[k].src = url; list[k].setAttribute('data-loaded', '1');
-        var cell = list[k].closest ? list[k].closest('.photo-cell') : null;
-        if (cell) cell.classList.remove('loading');
-      }
-    }).catch(function () {
-      var meta = attMetaCache[String(id)] || {};
-      var list = document.querySelectorAll('img.att-img[data-att-id="' + attSel(id) + '"]');
-      for (var k = 0; k < list.length; k++) {
-        var el = list[k];
-        el.setAttribute('data-loaded', 'err');
-        var cell = el.closest ? el.closest('.photo-cell') : null;
-        if (cell) cell.classList.remove('loading');
-        if (meta.driveUrl) {
-          // 10MB 초과 사진 등 앱에서 바로 그릴 수 없을 때 — Google 드라이브 링크로 연다(새 탭)
-          var link = document.createElement('a');
-          link.className = 'photo-drive-link att-open-drive'; link.href = meta.driveUrl; link.target = '_blank'; link.rel = 'noopener';
-          link.textContent = 'Google 드라이브에서 보기';
-          if (cell && cell.parentNode) cell.parentNode.replaceChild(link, cell);
-          else if (el.parentNode) el.parentNode.replaceChild(link, el);
-        } else if (cell && cell.parentNode) {
-          var div = document.createElement('span'); div.className = 'photo-err-text'; div.textContent = '이미지를 불러오지 못했습니다';
-          cell.appendChild(div);
-        } else if (el.parentNode) {
-          var div2 = document.createElement('div'); div2.className = 'att-loading'; div2.textContent = '이미지를 불러오지 못했습니다';
-          el.parentNode.replaceChild(div2, el);
-        }
-      }
-    });
+      applyThumbToImgs(id, url);
+    }).catch(function () { markThumbError(id); });
+  }
+  /* 내가 올린 사진 → 512px JPEG 썸네일을 그 자리에서 만들고 wt-thumb-v1 에 바로 저장(내 사진은 다시 안 받는다) */
+  function ownPhotoThumbBlob(blob, mime) {
+    if (!blob || !isCompressiblePhotoMime(mime || blob.type)) return Promise.resolve(null);
+    return decodeImageForCanvas(blob).then(function (dec) {
+      var w0 = dec.width, h0 = dec.height;
+      var maxSide = Math.max(w0, h0);
+      if (!maxSide) { try { dec.close(); } catch (e) { /* ignore */ } return null; }
+      var scale = Math.min(1, THUMB_SZ_SMALL / maxSide);
+      var w = Math.max(1, Math.round(w0 * scale)), h = Math.max(1, Math.round(h0 * scale));
+      var canvas = document.createElement('canvas'); canvas.width = w; canvas.height = h;
+      var ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, w, h);
+      try { ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'; } catch (e2) { /* ignore */ }
+      ctx.drawImage(dec.source, 0, 0, w, h);
+      try { dec.close(); } catch (e3) { /* ignore */ }
+      return new Promise(function (resolve) {
+        canvas.toBlob(function (tb) { resolve(tb && tb.size ? { blob: tb, width: w0, height: h0 } : null); }, 'image/jpeg', PHOTO_JPEG_QUALITY);
+      });
+    }).catch(function () { return null; });
+  }
+  function rememberOwnUploadedThumb(att, blob, mime) {
+    if (!att || !att.id || /^local-/.test(String(att.id))) return Promise.resolve(false);
+    var id = String(att.id);
+    var key = thumbKey(id, THUMB_SZ_SMALL);
+    if (thumbCache[key]) return Promise.resolve(true);
+    return ownPhotoThumbBlob(blob, mime).then(function (made) {
+      if (!made || !made.blob) return false;
+      return blobToDataUrl(made.blob).then(function (dataUrl) {
+        thumbMemPut(key, dataUrl, { w: made.width, h: made.height });
+        thumbCache[id] = dataUrl;
+        return persistThumb(key, dataUrl, { w: made.width, h: made.height }).then(function () { return true; });
+      });
+    }).catch(function () { return false; });
   }
 
   /* ---------- 상태 시트 ---------- */
@@ -4197,15 +4734,22 @@
     return prepareUploadBlob(item).then(function (prep) {
       item._uploadName = prep.name; item._uploadMime = prep.mime; item._uploadSize = prep.size; item._compressed = !!prep.compressed;
       // 최적화 결과가 임계치(10MB)를 넘으면(대용량 사진·원본 화질) 기존 공유드라이브 직접 업로드로 보낸다
+      var p;
       if (Number(prep.size || 0) > directThresholdBytes()) {
         var directItem = { name: prep.name, mime: prep.mime, size: prep.size, kind: 'direct', file: prep.blob, previewUrl: item.previewUrl };
-        return uploadDirectFile(directItem, ctx, onProgress);
+        p = uploadDirectFile(directItem, ctx, onProgress);
+      } else {
+        p = blobToDataUrl(prep.blob).then(function (dataUrl) {
+          return api('upload.simple', { taskId: ctx.taskId, messageId: ctx.messageId, file: { name: prep.name, mime: prep.mime, data: dataUrl } }, { timeoutMs: 180000 });
+        }).then(function (res) {
+          onProgress(Number(prep.size || 0));
+          return res.attachment;
+        });
       }
-      return blobToDataUrl(prep.blob).then(function (dataUrl) {
-        return api('upload.simple', { taskId: ctx.taskId, messageId: ctx.messageId, file: { name: prep.name, mime: prep.mime, data: dataUrl } }, { timeoutMs: 180000 });
-      }).then(function (res) {
-        onProgress(Number(prep.size || 0));
-        return res.attachment;
+      // v1.7.4: 내가 올린 사진은 512px 썸네일을 바로 만들어 wt-thumb-v1 에 넣어 둔다 — 새로고침 뒤에도 다시 안 받는다
+      return p.then(function (att) {
+        if (att && att.id && isImageMime(prep.mime)) return rememberOwnUploadedThumb(att, prep.blob, prep.mime).then(function () { return att; });
+        return att;
       });
     });
   }
@@ -5776,24 +6320,35 @@
     if (nextBtn) nextBtn.classList.toggle('hidden', n < 2);
     var img = $('lightboxImg'); if (!img) return;
     var localUrl = photoSrcUrl(a);
-    var cached = thumbCache[String(a.id) + '|' + THUMB_SZ_LARGE] || thumbCache[String(a.id)] || '';
+    var largeKey = thumbKey(a.id, THUMB_SZ_LARGE), smallKey = thumbKey(a.id, THUMB_SZ_SMALL);
+    var largeUrl = a.local ? '' : (thumbCache[largeKey] || '');
+    var smallUrl = a.local ? '' : (thumbCache[smallKey] || thumbCache[String(a.id)] || '');
+    var cached = largeUrl || smallUrl;
     var first = localUrl || cached;
     if (first) { img.src = first; img.setAttribute('data-loaded', '1'); img.classList.remove('loading'); }
     else { img.removeAttribute('src'); img.setAttribute('data-loaded', '0'); img.classList.add('loading'); }
     var saveBtn = $('lightboxSave'); if (saveBtn) saveBtn.disabled = false;
     var openBtn = $('lightboxOpen'); if (openBtn) openBtn.disabled = false;
-    if (localUrl || cached === thumbCache[String(a.id) + '|' + THUMB_SZ_LARGE]) return;   // 이미 원본/큰 미리보기
-    ensureAttThumb(a.id, THUMB_SZ_LARGE).then(function (url) {
+    if (localUrl || largeUrl) return;   // 이미 원본/큰 미리보기(캐시 포함)
+    // v1.7.4: 영구 캐시(wt-thumb-v1)를 먼저 확인 — 있으면 0ms 로 큰 사진 표시, 없으면 512px 캐시를 먼저 보여 주고 1600px 를 받는다
+    hydrateThumbCacheFromStorage().then(function () {
       if (!state.lightbox || state.lightbox.photos[state.lightbox.index] !== a) return;
-      img.src = url; img.setAttribute('data-loaded', '1'); img.classList.remove('loading');
-      // 이웃 사진도 미리 불러 둔다
-      [state.lightbox.index - 1, state.lightbox.index + 1].forEach(function (k) {
-        if (k >= 0 && k < n) ensureAttThumb(lb.photos[k].id, THUMB_SZ_LARGE).catch(function () { /* ignore */ });
+      var cachedLarge = thumbCache[largeKey] || '';
+      if (cachedLarge) { img.src = cachedLarge; img.setAttribute('data-loaded', '1'); img.classList.remove('loading'); return; }
+      var cachedSmall = thumbCache[smallKey] || thumbCache[String(a.id)] || '';
+      if (cachedSmall && !img.getAttribute('src')) { img.src = cachedSmall; img.setAttribute('data-loaded', '1'); img.classList.remove('loading'); }
+      ensureAttThumb(a.id, THUMB_SZ_LARGE).then(function (url) {
+        if (!state.lightbox || state.lightbox.photos[state.lightbox.index] !== a) return;
+        img.src = url; img.setAttribute('data-loaded', '1'); img.classList.remove('loading');
+        // 이웃 사진도 미리 불러 둔다(캐시에 있으면 요청 없이 즉시)
+        [state.lightbox.index - 1, state.lightbox.index + 1].forEach(function (k) {
+          if (k >= 0 && k < n) ensureAttThumb(lb.photos[k].id, THUMB_SZ_LARGE).catch(function () { /* ignore */ });
+        });
+      }, function () {
+        if (thumbCache[largeKey] || thumbCache[smallKey] || localUrl) return;
+        img.setAttribute('data-loaded', 'err'); img.classList.remove('loading');
+        toast('사진을 불러오지 못했습니다.', 3000);
       });
-    }, function () {
-      if (first) return;
-      img.setAttribute('data-loaded', 'err'); img.classList.remove('loading');
-      toast('사진을 불러오지 못했습니다.', 3000);
     });
   }
   function closeLightbox() {
@@ -6462,6 +7017,7 @@
   function boot() {
     bindEvents();
     registerSW();
+    hydrateThumbCacheFromStorage();   // v1.7.4: 사진 썸네일 영구 캐시(wt-thumb-v1)를 메모리로 먼저 복원
     requestPersistentStorage();   // v1.7.2: 모바일 OS 의 저장소 압박 정리에서 토큰·설정이 지워지지 않게
     loadNotifyPrefs();            // v1.7.2: 알림 소리·진동 설정(localStorage 우선 · IndexedDB 미러 보강)
     try { state.uploadOriginalQuality = localStorage.getItem(LS_PHOTO_ORIG) === '1'; } catch (ePO) { /* ignore */ }   // v1.7.3: 사진 원본 화질 토글

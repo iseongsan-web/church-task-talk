@@ -1,0 +1,182 @@
+{
+  "passed": 35,
+  "failed": 0,
+  "total": 35,
+  "checks": [
+    {
+      "name": "index.html: ?v=1.7.4 자산 · 앱 v1.7.4",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "sw.js: SW_VERSION 1.7.4 · CACHE_NAME church-task-talk-v12 · ?v=1.7.4 셸 · wt-auth-v1·wt-thumb-v1 보존 상수",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "sw.js activate: 옛 캐시만 삭제 — CACHE_NAME·wt-auth-v1·wt-thumb-v1 보존",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "app.js: APP_VERSION 1.7.4 · 상수(wt-thumb-v1·150장·25MB·묶음 10장)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "app.js: 영구 썸네일 캐시 함수(hydrate·persist·prune·cacheThumbResult·thumbCacheUrl __wt_thumb__)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "app.js: 묶음 썸네일(file.thumbs·최대 10장 청크·구 백엔드 file.thumb 폴백) · file.thumbs 는 읽기 요청",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "app.js: 내가 올린 사진 즉시 512px 썸네일 → wt-thumb-v1(rememberOwnUploadedThumb·ownPhotoThumbBlob)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "app.js: 낙관 배정(performOptimisticAssign·finalize…Success/Failure·mergeOptimisticAssignments·배지·토스트)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "app.js: 초기 렌더에서 바로 썸네일 hydrate · boot 에서 영구 캐시 복원",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "styles.css: 낙관 배지(.assign-box.optimistic·.assign-saving) · 재시도 토스트(.toast-action)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Code.gs: 서버 1.7.4 · THUMB_BATCH_MAX 10 · file.thumbs 읽기 전용 · apiFileThumbs_ · buildFileThumbResult_ · normalizeThumbSize_",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Code.gs task.assign: MESSAGES 한 번 읽고 한 번 쓰기 · originMessage.assignment · buildAssignmentBadge_",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "file.thumbs: 잘못된 토큰 → AUTH",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "file.thumbs: attIds 배열 아님 → BAD_REQUEST",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "file.thumbs: 빈 목록 → count 0 · thumbs [] · sz 512",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "file.thumbs: 11개(상한 10 초과) → BAD_REQUEST",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "file.thumbs: 중복 id 합치고 순서 유지(att1·missing·doc·noThumb·att2 = 5항목) · count 2",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "file.thumbs: 정상 사진 2장 ok:true · mime·data(base64)·width/height 1600×1200 · sz 512",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "file.thumbs 부분 실패: 없는 파일 NOT_FOUND · 문서 NO_THUMB · 썸네일 없는 사진 NO_THUMB — 전체 응답은 성공",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "file.thumbs 권한: 방 비회원은 그 사진만 ok:false FORBIDDEN · 같은 호출의 전체방 사진은 ok:true (부분 실패)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "file.thumbs 캐시 히트: 두 번째 호출 cached:true · Drive 썸네일 재요청 0",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "file.thumb 단건도 같은 WT_TH_ 캐시 공유: cached:true · Drive 재요청 0",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "file.thumbs sz 정규화: 500 → 512(64 배수) · 이미 받은 512 캐시 히트",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "file.thumbs sz 상한: 9999 → 1600 · 크기별 캐시 분리로 이번엔 Drive 새로 요청(=s1600)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "file.thumbs 1600 은 이제 캐시 히트",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "file.thumbs sz 최소 보정: 10 → 512(캐시 히트)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "file.thumbs: 쓰기 락 없음(lockEvents 동일) · 시트 쓰기 0(sheetOps 동일)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "task.assign 응답: taskId·roomId·groupSystemSeq·task·detail",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "task.assign originMessage: 원본 메시지 id·seq·roomId + assignment 배지(taskId·title·dueDate·statusCounts·total·targets·canOpen)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "task.assign: 응답 task·detail 의 originRoomId = group (MESSAGES 재읽기 없이 _originRoomId 로 조립)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "task.assign 슬림화: MESSAGES 전체 읽기(getValues) 1회만 · 쓰기 setValues 1회 · appendRow 0 (지시+시스템 메시지 한 번에)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "task.assign 결과: 업무 지시 메시지 1 + 채팅방 시스템 메시지 1 (한 번의 배치 쓰기로 저장)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "task.assign 시스템 메시지: 「업무로 배정했습니다 · 대상: 김은혜, 이서연」 · seq = groupSystemSeq",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "task.assign 같은 clientMsgId 재요청(재시도): duplicate=true · 같은 taskId · 업무·메시지 증가 0 · originMessage 포함",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "task.assign 권한 유지: 사무직원은 FORBIDDEN",
+      "ok": true,
+      "detail": ""
+    }
+  ]
+}

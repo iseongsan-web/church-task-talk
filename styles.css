@@ -366,7 +366,9 @@ button { cursor: pointer; }
   position: fixed; left: 50%; bottom: calc(96px + var(--safe-bottom)); transform: translateX(-50%); z-index: 90;
   background: rgba(25, 25, 25, .9); color: #fff; font-size: 13px; font-weight: 600; padding: 10px 15px; border-radius: 12px;
   max-width: 86vw; text-align: center; box-shadow: 0 6px 20px rgba(0, 0, 0, .25);
+  display: flex; align-items: center; justify-content: center; gap: 4px; flex-wrap: wrap;
 }
+.toast.hidden { display: none; }
 .sync-badge {
   position: fixed; top: calc(10px + var(--safe-top)); left: 50%; transform: translateX(-50%); z-index: 80;
   background: rgba(25, 25, 25, .78); color: #fff; font-size: 11.5px; font-weight: 700; padding: 5px 11px; border-radius: 999px;
@@ -533,6 +535,11 @@ a.att-direct { background: rgba(30, 78, 181, .08); }
 .assign-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
 .assign-open { display: inline-block; margin-top: 5px; font-size: 11px; font-weight: 800; color: var(--blue); }
 .assign-lock { display: inline-block; margin-top: 5px; font-size: 11px; font-weight: 700; color: var(--sub); }
+/* v1.7.4: 낙관 배정 배지(저장 중) · 되돌리기 뒤 1탭 재시도 토스트 버튼 */
+.assign-box.optimistic { border-color: #f2d24b; background: linear-gradient(180deg, #fffde8 0%, #fff8c9 100%); box-shadow: 0 0 0 3px rgba(254, 229, 0, .28); }
+.assign-saving { display: inline-block; margin-top: 5px; font-size: 11px; font-weight: 800; color: #8a6d00; }
+.assign-saving::before { content: ''; display: inline-block; width: 9px; height: 9px; margin-right: 5px; border: 2px solid #d8b400; border-top-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -1px; }
+.toast-action { margin-left: 9px; border: 0; border-radius: 8px; padding: 4px 9px; background: #FEE500; color: #191919; font-size: 12px; font-weight: 800; cursor: pointer; }
 .assign-btn {
   align-self: flex-start; margin-top: 5px; border: 0; border-radius: 999px; padding: 4px 10px;
   background: rgba(25, 25, 25, .78); color: #fff; font-size: 11px; font-weight: 800;

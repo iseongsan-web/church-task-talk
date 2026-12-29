@@ -49,7 +49,7 @@ def main():
     # ---------- 1. 설정값 ----------
     s0 = env.ok('sync', admin)
     st = s0['settings']
-    check('버전 1.7.3', s0['version'] == '1.7.3', s0['version'])
+    check('버전 1.7.4', s0['version'] == '1.7.4', s0['version'])
     check('설정: maxFileMB=1024', st.get('maxFileMB') == 1024, st)
     check('설정: maxFiles=100', st.get('maxFiles') == 100, st)
     check('설정: directThresholdMB=10', st.get('directThresholdMB') == 10, st)
