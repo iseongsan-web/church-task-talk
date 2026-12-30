@@ -87,7 +87,7 @@ function __fakeDateNow() { return Date.now() + __env.nowOffsetMs; }
  * __setNowMs(null) 로 실제 시계로 되돌립니다. */
 (function (g) {
   var RealDate = g.Date;
-  var clock = { fakeMs: null, real: RealDate };
+  var clock = { fakeMs: null, real: RealDate, stepMs: 0 };
   function FakeDate(y, mo, d, h, mi, s, ms) {
     if (!(this instanceof FakeDate)) return new RealDate(clock.fakeMs === null ? RealDate.now() : clock.fakeMs).toString();
     if (arguments.length === 0) return new RealDate(clock.fakeMs === null ? RealDate.now() : clock.fakeMs);
@@ -99,7 +99,12 @@ function __fakeDateNow() { return Date.now() + __env.nowOffsetMs; }
     if (arguments.length === 6) return new RealDate(y, mo, d, h, mi, s);
     return new RealDate(y, mo, d, h, mi, s, ms);
   }
-  FakeDate.now = function () { return clock.fakeMs === null ? RealDate.now() : clock.fakeMs; };
+  FakeDate.now = function () {
+    if (clock.fakeMs === null) return RealDate.now();
+    var v = clock.fakeMs;
+    if (clock.stepMs) clock.fakeMs = v + clock.stepMs;   // v1.7.9: 계측 시험용 — Date.now() 를 부를 때마다 고정 시계가 stepMs 만큼 흘러간다(기본 0 = 시계 고정 그대로)
+    return v;
+  };
   FakeDate.UTC = RealDate.UTC;
   FakeDate.parse = RealDate.parse;
   FakeDate.prototype = RealDate.prototype;
@@ -107,6 +112,7 @@ function __fakeDateNow() { return Date.now() + __env.nowOffsetMs; }
   g.__clock = clock;
   g.__setNowMs = function (ms) { clock.fakeMs = (ms === null || ms === undefined) ? null : Number(ms); };
   g.__setNowIso = function (iso) { clock.fakeMs = iso ? RealDate.parse(iso) : null; };
+  g.__setClockStep = function (ms) { clock.stepMs = Number(ms) || 0; };
   g.__realNowMs = function () { return RealDate.now(); };
 })(globalThis);
 

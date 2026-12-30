@@ -4,27 +4,27 @@
   "total": 46,
   "checks": [
     {
-      "name": "index.html: ?v=1.7.8 자산·앱 v1.7.8",
+      "name": "index.html: ?v=1.7.9 자산·앱 v1.7.9",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "sw.js: v13 캐시·SW_VERSION 1.7.8·?v=1.7.8 셸·wt-auth-v1·wt-thumb-v1 보존",
+      "name": "sw.js: v13 캐시·SW_VERSION 1.7.9·?v=1.7.9 셸·wt-auth-v1·wt-thumb-v1 보존",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "app.js: v1.7.6 분리 NAS 함수·기기 판별·PC/FTP 패널",
+      "name": "app.js: v1.7.9 분리 NAS 함수·기기 판별·PC/FTP 패널",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "styles.css: v1.7.6 NAS 탭·패널·행 스타일",
+      "name": "styles.css: v1.7.9 NAS 탭·패널·행 스타일",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "PC 1280: 상단 v1.7.8 · 헤더 NAS ↗ 버튼 표시",
+      "name": "PC 1280: 상단 v1.7.9 · 헤더 NAS ↗ 버튼 표시",
       "ok": true,
       "detail": ""
     },
@@ -84,7 +84,7 @@
       "detail": ""
     },
     {
-      "name": "모바일 390: 상단 v1.7.8 · 헤더 NAS ↗ 표시",
+      "name": "모바일 390: 상단 v1.7.9 · 헤더 NAS ↗ 표시",
       "ok": true,
       "detail": ""
     },
@@ -235,8 +235,8 @@
     }
   ],
   "timings_ms": {
-    "pc_modal_open_ms": 1.2,
-    "mobile_modal_open_ms": 1,
-    "my_nas_save_ms": 144.9
+    "pc_modal_open_ms": 3.1,
+    "mobile_modal_open_ms": 1.4,
+    "my_nas_save_ms": 140.2
   }
 }

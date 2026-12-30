@@ -4,12 +4,12 @@
   "total": 122,
   "checks": [
     {
-      "name": "서버 버전 v1.7.6",
+      "name": "서버 버전 v1.7.9",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "프런트 v1.7.8 · sw v14 · ?v=1.7.8 자산",
+      "name": "프런트 v1.7.9 · sw v14 · ?v=1.7.9 자산",
       "ok": true,
       "detail": ""
     },
@@ -94,12 +94,12 @@
       "detail": ""
     },
     {
-      "name": "styles.css: v1.7.6 인라인 오류(.form-error) 스타일",
+      "name": "styles.css: v1.7.9 인라인 오류(.form-error) 스타일",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "ping: version 1.7.6",
+      "name": "ping: version 1.7.9",
       "ok": true,
       "detail": ""
     },

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""v1.7.6 백엔드 검증 — PC 내부망·모바일 FTP 분리.
+"""v1.7.9 백엔드 검증 — PC 내부망·모바일 FTP 분리.
  · 「교역자」 시트 끝 2열(nasPcPath·nasMobileFtpUrl) 추가(기존 15열 유지·빈 값 하위 호환·없던 헤더 자동 보충)
  · 설정 시트 선택 기본값 nasDefaultPcPath·nasDefaultMobileFtpUrl(없으면 빈 값 폴백)
  · PC 경로 검증(UNC \\서버\공유폴더 · smb:// · http(s):// 허용 / javascript:·data:·vbscript:·file:·ftp:·계정포함 URL 거부)
@@ -58,10 +58,10 @@ def main():
     html_text = (ROOT / 'index.html').read_text(encoding='utf-8')
     sw_text = (ROOT / 'sw.js').read_text(encoding='utf-8')
     css_text = (ROOT / 'styles.css').read_text(encoding='utf-8')
-    check('서버 버전 v1.7.6', "VERSION: '1.7.6'" in code_text)
-    check('프런트 v1.7.8 · sw v13 · ?v=1.7.8 자산',
-          "var APP_VERSION = '1.7.8'" in app_text and "CACHE_NAME = 'church-task-talk-v16'" in sw_text
-          and "SW_VERSION = '1.7.8'" in sw_text and 'app.js?v=1.7.8' in html_text and '앱 v1.7.8' in html_text)
+    check('서버 버전 v1.7.9', "VERSION: '1.7.9'" in code_text)
+    check('프런트 v1.7.9 · sw v13 · ?v=1.7.9 자산',
+          "var APP_VERSION = '1.7.9'" in app_text and "CACHE_NAME = 'church-task-talk-v17'" in sw_text
+          and "SW_VERSION = '1.7.9'" in sw_text and 'app.js?v=1.7.9' in html_text and '앱 v1.7.9' in html_text)
     check('sw.js: wt-auth-v1·wt-thumb-v1 캐시 보존 상수 유지(activate 정리에서 제외)',
           "AUTH_CACHE_NAME = 'wt-auth-v1'" in sw_text and "THUMB_CACHE_NAME = 'wt-thumb-v1'" in sw_text
           and 'k !== AUTH_CACHE_NAME && k !== THUMB_CACHE_NAME' in sw_text)
@@ -86,7 +86,7 @@ def main():
           and '비밀번호는 보안상 앱에 저장하지 않아요. 브라우저/휴대폰 자동완성을 써 주세요.' in app_text
           and '비밀번호는 보안상 앱에 저장되지 않아요. FTP 앱에서 직접 입력해 주세요.' in app_text)
     check('프런트: 비밀번호 입력칸·type=password 없음', 'type="password"' not in app_text and 'id="nasPassword' not in app_text and 'id="myNasPw' not in app_text)
-    check('styles.css: v1.7.6 NAS 시트·분리 카드 스타일',
+    check('styles.css: v1.7.9 NAS 시트·분리 카드 스타일',
           all(c in css_text for c in ['.nas-device-tabs', '.nas-device-tab', '.nas-panel', '.nas-info-row', '.nas-section-pc', '.nas-section-mobile']))
 
     # ---------------------------------------------------------------
@@ -106,7 +106,7 @@ def main():
     ip1, io1, if1 = p1['id'], o1['id'], f1['id']
 
     ping = env.call_raw('ping')
-    check('ping: version 1.7.6', ping['ok'] and ping['data']['version'] == '1.7.6', ping)
+    check('ping: version 1.7.9', ping['ok'] and ping['data']['version'] == '1.7.9', ping)
 
     # ---------------------------------------------------------------
     # ① 스키마 — 교역자 17열 · 빈 값 하위 호환 · 없던 헤더 자동 보충
@@ -350,7 +350,7 @@ def main():
     report = {'passed': passed, 'failed': failed, 'total': len(CHECKS), 'checks': CHECKS,
               'timings_ms': {'sync_ms': round(sync_ms, 1), 'my_nas_update_ms': round(upd_ms, 1)}}
     (ROOT / 'tests' / 'v175_report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
-    print(f'\n=== v1.7.6 백엔드 검증: {passed}/{len(CHECKS)} 통과, 실패 {failed} ===')
+    print(f'\n=== v1.7.9 백엔드 검증: {passed}/{len(CHECKS)} 통과, 실패 {failed} ===')
     return 0 if failed == 0 else 1
 
 

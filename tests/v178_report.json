@@ -4,12 +4,12 @@
   "total": 81,
   "checks": [
     {
-      "name": "서버 버전은 1.7.6 유지(이번 배포는 화면만 · gas-backend/Code.gs 변경 없음)",
+      "name": "서버 버전은 1.7.9 유지(이번 배포는 화면만 · gas-backend/Code.gs 변경 없음)",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "프런트 v1.7.8 · sw v16(church-task-talk-v16) · ?v=1.7.8 자산 · 앱 v1.7.8 표시",
+      "name": "프런트 v1.7.9 · sw v16(church-task-talk-v17) · ?v=1.7.9 자산 · 앱 v1.7.9 표시",
       "ok": true,
       "detail": ""
     },

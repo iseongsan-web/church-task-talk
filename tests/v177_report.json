@@ -4,12 +4,12 @@
   "total": 86,
   "checks": [
     {
-      "name": "서버 버전은 1.7.6 유지(이번 배포는 화면만 · Apps Script 안 건드림)",
+      "name": "서버 버전은 1.7.9 유지(이번 배포는 화면만 · Apps Script 안 건드림)",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "프런트 v1.7.8 · sw v16(church-task-talk-v16) · ?v=1.7.8 자산 · 앱 v1.7.8 표시",
+      "name": "프런트 v1.7.9 · sw v16(church-task-talk-v17) · ?v=1.7.9 자산 · 앱 v1.7.9 표시",
       "ok": true,
       "detail": ""
     },
@@ -49,12 +49,12 @@
       "detail": ""
     },
     {
-      "name": "app.js: v1.7.8 생성 함수 5개 존재(nasIsgnasUri·nasOpenPs1Script·buildNasSetupCmd·buildNasUninstallCmd·downloadTextFile)",
+      "name": "app.js: v1.7.9 생성 함수 5개 존재(nasIsgnasUri·nasOpenPs1Script·buildNasSetupCmd·buildNasUninstallCmd·downloadTextFile)",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "app.js: v1.7.8 액션 3개(open-nas-pc-proto·download-nas-setup·download-nas-uninstall)",
+      "name": "app.js: v1.7.9 액션 3개(open-nas-pc-proto·download-nas-setup·download-nas-uninstall)",
       "ok": true,
       "detail": ""
     },
@@ -89,7 +89,7 @@
       "detail": ""
     },
     {
-      "name": "styles.css: v1.7.8 1클릭 버튼·도우미·안내 스타일(.nas-oneclick-btn · .nas-oneclick-box · .nas-allow-note · .nas-setup-row · .nas-uninstall-link)",
+      "name": "styles.css: v1.7.9 1클릭 버튼·도우미·안내 스타일(.nas-oneclick-btn · .nas-oneclick-box · .nas-allow-note · .nas-setup-row · .nas-uninstall-link)",
       "ok": true,
       "detail": ""
     },
@@ -389,7 +389,7 @@
       "detail": ""
     },
     {
-      "name": "모의 백엔드 ping: version 1.7.6 (서버 그대로)",
+      "name": "모의 백엔드 ping: version 1.7.9 (서버 그대로)",
       "ok": true,
       "detail": ""
     },
@@ -435,7 +435,7 @@
     }
   ],
   "timings_ms": {
-    "sync_ms": 0.4
+    "sync_ms": 0.5
   },
   "generated": {
     "setup_len": 5098,

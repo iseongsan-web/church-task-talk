@@ -53,14 +53,14 @@ def main():
     app_text = (ROOT / 'app.js').read_text(encoding='utf-8')
     html_text = (ROOT / 'index.html').read_text(encoding='utf-8')
     sw_text = (ROOT / 'sw.js').read_text(encoding='utf-8')
-    check('서버 버전 v1.7.4', "VERSION: '1.7.6'" in code_text)
-    check('프런트 v1.7.1 · sw v8 · ?v=1.7.8 자산',
-          "var APP_VERSION = '1.7.8'" in app_text and "CACHE_NAME = 'church-task-talk-v16'" in sw_text
-          and "SW_VERSION = '1.7.8'" in sw_text and 'app.js?v=1.7.8' in html_text and '앱 v1.7.8' in html_text)
+    check('서버 버전 v1.7.4', "VERSION: '1.7.9'" in code_text)
+    check('프런트 v1.7.1 · sw v8 · ?v=1.7.9 자산',
+          "var APP_VERSION = '1.7.9'" in app_text and "CACHE_NAME = 'church-task-talk-v17'" in sw_text
+          and "SW_VERSION = '1.7.9'" in sw_text and 'app.js?v=1.7.9' in html_text and '앱 v1.7.9' in html_text)
     ip_re = re.compile(r'\b(?:192\.168|10\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}\b')
     for label, txt in (('Code.gs', code_text), ('app.js', app_text), ('index.html', html_text), ('sw.js', sw_text)):
         check(f'하드코딩 사설 IP 없음 ({label})', not ip_re.search(txt), ip_re.findall(txt)[:3])
-        check(f'NAS 주소/토큰 하드코딩 없음 ({label})', "nasPortalUrl: 'http" not in txt and "nasPortalUrl = 'http" not in txt and 'nas://' not in txt.replace('isgnas://', ''))   # v1.7.8: isgnas:// 프로토콜은 예외
+        check(f'NAS 주소/토큰 하드코딩 없음 ({label})', "nasPortalUrl: 'http" not in txt and "nasPortalUrl = 'http" not in txt and 'nas://' not in txt.replace('isgnas://', ''))   # v1.7.9: isgnas:// 프로토콜은 예외
     check('서버: normalizeNasUrl_ http/https 외 스킴 거부 로직', 'function normalizeNasUrl_' in code_text and "!/^https?:\\/\\/[^\\s]+$/i.test(s)" in code_text)
     check('프런트: 클라이언트 검증 nasUrlSafe + 동기 window.open(NAS)', 'function nasUrlSafe' in app_text and "window.open(url, '_blank', 'noopener,noreferrer')" in app_text)
     check('프런트: 공지 제목·본문 esc() 렌더(HTML 주입 방지)', "'<span class=\"notice-title\">' + esc(n.title)" in app_text and "esc(n.body)" in app_text)
@@ -91,7 +91,7 @@ def main():
     env.push.requests.clear()
 
     ping = env.call_raw('ping')
-    check('ping: version 1.7.6', ping['ok'] and ping['data']['version'] == '1.7.6', ping)
+    check('ping: version 1.7.9', ping['ok'] and ping['data']['version'] == '1.7.9', ping)
 
     # ---------------------------------------------------------------
     # ① 스키마: 채팅방 activeNoticeId 1열 추가 · 공지 시트 12열 · 하위 호환

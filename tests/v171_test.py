@@ -55,10 +55,10 @@ def main():
     html_text = (ROOT / 'index.html').read_text(encoding='utf-8')
     sw_text = (ROOT / 'sw.js').read_text(encoding='utf-8')
     css_text = (ROOT / 'styles.css').read_text(encoding='utf-8')
-    check('서버 버전 v1.7.4', "VERSION: '1.7.6'" in code_text)
-    check('프런트 v1.7.1 · sw v9 · ?v=1.7.8 자산',
-          "var APP_VERSION = '1.7.8'" in app_text and "CACHE_NAME = 'church-task-talk-v16'" in sw_text
-          and "SW_VERSION = '1.7.8'" in sw_text and 'app.js?v=1.7.8' in html_text and '앱 v1.7.8' in html_text)
+    check('서버 버전 v1.7.4', "VERSION: '1.7.9'" in code_text)
+    check('프런트 v1.7.1 · sw v9 · ?v=1.7.9 자산',
+          "var APP_VERSION = '1.7.9'" in app_text and "CACHE_NAME = 'church-task-talk-v17'" in sw_text
+          and "SW_VERSION = '1.7.9'" in sw_text and 'app.js?v=1.7.9' in html_text and '앱 v1.7.9' in html_text)
     ip_re = re.compile(r'\b(?:192\.168|10\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}\b')
     for label, txt in (('Code.gs', code_text), ('app.js', app_text), ('index.html', html_text), ('sw.js', sw_text), ('styles.css', css_text)):
         check(f'하드코딩 사설 IP 없음 ({label})', not ip_re.search(txt), ip_re.findall(txt)[:3])
@@ -109,7 +109,7 @@ def main():
     ip1, io1, if1 = p1['id'], o1['id'], f1['id']
 
     ping = env.call_raw('ping')
-    check('ping: version 1.7.6', ping['ok'] and ping['data']['version'] == '1.7.6', ping)
+    check('ping: version 1.7.9', ping['ok'] and ping['data']['version'] == '1.7.9', ping)
 
     # ---------------------------------------------------------------
     # ① 스키마 — 「교역자」 끝에 NAS 4열 추가 · 기존 11열 유지 · 하위 호환

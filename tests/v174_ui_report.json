@@ -162,12 +162,12 @@
   "timings_ms": {
     "empty_cache_photos": 4,
     "empty_cache_file_thumbs_calls": 1,
-    "cached_reload_click_to_all_photos_ms": 40.2,
+    "cached_reload_click_to_all_photos_ms": 40.1,
     "cached_reload_thumb_requests": 0,
-    "session_memory_reenter_photos_ms": 77.1,
+    "session_memory_reenter_photos_ms": 42.1,
     "simulated_assign_server_delay_ms": 2500,
-    "optimistic_assign_click_to_badge_ms": 27.8,
+    "optimistic_assign_click_to_badge_ms": 39.1,
     "tasks_tab_optimistic_visible_before_server": true,
-    "assign_click_to_server_confirmed_ms": 2543
+    "assign_click_to_server_confirmed_ms": 2553
   }
 }

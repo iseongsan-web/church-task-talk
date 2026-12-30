@@ -4,12 +4,12 @@
   "total": 35,
   "checks": [
     {
-      "name": "index.html: ?v=1.7.8 자산 · 앱 v1.7.8",
+      "name": "index.html: ?v=1.7.9 자산 · 앱 v1.7.9",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "sw.js: SW_VERSION 1.7.8 · CACHE_NAME church-task-talk-v16 · ?v=1.7.8 셸 · wt-auth-v1·wt-thumb-v1 보존 상수",
+      "name": "sw.js: SW_VERSION 1.7.9 · CACHE_NAME church-task-talk-v17 · ?v=1.7.9 셸 · wt-auth-v1·wt-thumb-v1 보존 상수",
       "ok": true,
       "detail": ""
     },
@@ -19,7 +19,7 @@
       "detail": ""
     },
     {
-      "name": "app.js: APP_VERSION 1.7.8 · 상수(wt-thumb-v1·150장·25MB·묶음 10장)",
+      "name": "app.js: APP_VERSION 1.7.9 · 상수(wt-thumb-v1·150장·25MB·묶음 10장)",
       "ok": true,
       "detail": ""
     },

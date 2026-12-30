@@ -36,6 +36,9 @@
  *    URL 자격증명(user:pass@)·javascript:/data:/vbscript:/file: 거부 · 비밀번호 필드는 어떤 이름이든 거부
  *  · v1.7.6: NAS 루트 UNC(\\192.168.0.x — 공유폴더 없이 서버만, 끝 \\ 선택) 허용 · 휴대폰 접속 주소에 http:// · https:// 허용(ipDISK 웹 등)
  *    (루트 UNC \\서버 도 \\서버\공유폴더 와 같은 UNC 규칙으로 저장·표시, http(s) 는 nasUrl 과 같은 자격증명 거부 규칙)
+ *  · v1.7.9: 요청별 시간 계측 meta.timings{lockWaitMs, readMs, writeMs, postLockMs, totalMs}(숫자만 — 토큰·본문·이름 없음) ·
+ *    요청 안에서 연 시트 객체 재사용(_sheetCache) · task.create 의 업무 ID 확인과 다음 빈 행을 한 번에(taskIdTakenAndNextRow_) ·
+ *    file.thumbs 항목별 예외 격리(한 장이 실패해도 나머지 썸네일은 정상 반환) · 시트 스키마 변경 없음
  *
  * 공개 저장소에 비밀값(토큰·시트 ID)을 두지 않습니다. 모든 설정은 ScriptProperties 에 저장됩니다.
  */
@@ -43,7 +46,7 @@
 var APP = {
   NAME: '인천성산교회 업무지시',
   CODE: 'church-task-talk',
-  VERSION: '1.7.6',
+  VERSION: '1.7.9',
   TIME_ZONE: 'Asia/Seoul',
   PUBLIC_URL: 'https://iseongsan-web.github.io/church-task-talk/',
   PUBLIC_ORIGIN: 'https://iseongsan-web.github.io',
@@ -946,8 +949,30 @@ var CRYPTO = (function () {
 
 var _ssCache = null;
 var _tableCache = {};
+var _sheetCache = {};     // v1.7.9: 이번 요청에서 연 시트 객체(이름→Sheet) — 같은 요청 안에서 getSheetByName 반복 호출을 막는다(handleApiRequest_ 에서 매 요청 비움)
 var _sheetChecked = {};   // 한 실행 안에서 시트 머리글 열 검사를 한 번만 한다(Sheets 호출 절감)
 var __dirtyExec = false;  // 이번 실행에서 이미 시트에 쓴 적이 있으면 스냅샷 캐시를 읽지/쓰지 않는다
+
+/* ---------- v1.7.9: 요청별 시간 계측 (_reqTiming → 응답 meta.timings) ----------
+ *  · 숫자만 담는다 — 토큰·메시지 본문·이름·주소 같은 개인정보는 하나도 넣지 않는다.
+ *  · lockWaitMs: 쓰기 요청이 스크립트 락을 기다린 시간(읽기 요청은 0)
+ *  · readMs / writeMs: 락을 잡고 본 작업을 하는 동안 시트에서 읽고 쓴 누적 시간(현재 실행 메모 캐시 적중은 0에 가깝다)
+ *  · postLockMs: 락을 놓은 뒤 미뤄 둔 푸시 발송·상태 기록을 처리한 시간
+ *  · totalMs: 요청이 들어와 응답을 만들기까지의 전체 시간 */
+var _reqTiming = null;
+function nowMs_() { return Date.now(); }
+function timingAdd_(field, ms) {
+  if (!_reqTiming || !(ms > 0)) return;
+  if (_reqTiming.phase === 'post' && field !== 'postLockMs') return;   // 락 해제 뒤 푸시 구간의 시트 접근은 readMs/writeMs 에 섞지 않는다
+  _reqTiming[field] = (_reqTiming[field] || 0) + ms;
+}
+function timingMeta_(tStart) {
+  var t = _reqTiming || {};
+  return { timings: {
+    lockWaitMs: Math.round(t.lockWaitMs || 0), readMs: Math.round(t.readMs || 0), writeMs: Math.round(t.writeMs || 0),
+    postLockMs: Math.round(t.postLockMs || 0), totalMs: Math.max(0, Math.round(nowMs_() - tStart))
+  } };
+}
 
 /* ---------- CacheService 90KB 청크 스냅샷 캐시 (항목당 100KB 제한 회피) ----------
  * CacheService 는 한 항목에 100KB까지만 저장할 수 있어서, 큰 문자열은 90,000자씩 잘라
@@ -1036,6 +1061,7 @@ function snapshotClear_(key) {
 /** 시트를 가져오고, 없으면 머리글까지 새로 만듭니다(업로드세션 등 나중에 추가된 시트 호환). 없던 열은 머리글만 덧붙입니다. */
 function sheetOf_(key) {
   var def = SHEETS[key];
+  if (_sheetCache[def.name]) return _sheetCache[def.name];   // v1.7.9: 이번 요청에서 이미 연 시트는 다시 열지 않는다
   var ss = ss_();
   var sh = ss.getSheetByName(def.name);
   if (!sh) {
@@ -1043,12 +1069,14 @@ function sheetOf_(key) {
     sh.getRange(1, 1, 1, def.cols.length).setValues([def.cols]);
     try { sh.setFrozenRows(1); } catch (e) { /* ignore */ }
     _sheetChecked[def.name] = true;
+    _sheetCache[def.name] = sh;
     return sh;
   }
   if (!_sheetChecked[def.name]) {
     ensureSheetColumns_(sh, def);
     _sheetChecked[def.name] = true;
   }
+  _sheetCache[def.name] = sh;
   return sh;
 }
 
@@ -1066,61 +1094,70 @@ function ensureSheetColumns_(sh, def) {
 
 function readTable_(key) {
   if (_tableCache[key]) return _tableCache[key];
-  var snap = snapshotGet_(key);
-  if (snap) { _tableCache[key] = snap; return snap; }
-  var def = SHEETS[key];
-  var sh = sheetOf_(key);
-  var rows = [];
-  if (sh && sh.getLastRow() >= 2) {
-    var values = sh.getRange(2, 1, sh.getLastRow() - 1, def.cols.length).getValues();
-    for (var i = 0; i < values.length; i++) {
-      var o = { _row: i + 2 };
-      var empty = true;
-      for (var c = 0; c < def.cols.length; c++) {
-        var v = values[i][c];
-        if (v instanceof Date) v = toIsoKst_(v);
-        if (v === null || v === undefined) v = '';
-        if (typeof v === 'string' && /^\s|\s$/.test(v) === false) { /* 그대로 */ }
-        o[def.cols[c]] = v;
-        if (v !== '') empty = false;
+  var tRead = nowMs_();
+  try {
+    var snap = snapshotGet_(key);
+    if (snap) { _tableCache[key] = snap; return snap; }
+    var def = SHEETS[key];
+    var sh = sheetOf_(key);
+    var rows = [];
+    if (sh && sh.getLastRow() >= 2) {
+      var values = sh.getRange(2, 1, sh.getLastRow() - 1, def.cols.length).getValues();
+      for (var i = 0; i < values.length; i++) {
+        var o = { _row: i + 2 };
+        var empty = true;
+        for (var c = 0; c < def.cols.length; c++) {
+          var v = values[i][c];
+          if (v instanceof Date) v = toIsoKst_(v);
+          if (v === null || v === undefined) v = '';
+          if (typeof v === 'string' && /^\s|\s$/.test(v) === false) { /* 그대로 */ }
+          o[def.cols[c]] = v;
+          if (v !== '') empty = false;
+        }
+        if (!empty) rows.push(o);
       }
-      if (!empty) rows.push(o);
     }
-  }
-  _tableCache[key] = rows;
-  snapshotPut_(key, rows);
-  return rows;
+    _tableCache[key] = rows;
+    snapshotPut_(key, rows);
+    return rows;
+  } finally { timingAdd_('readMs', nowMs_() - tRead); }
 }
 
 function appendRow_(key, obj) {
   __dirtyExec = true;
-  var def = SHEETS[key];
-  var sh = sheetOf_(key);
-  var row = def.cols.map(function (c) {
-    var v = obj[c];
-    return (v === undefined || v === null) ? '' : v;
-  });
-  sh.appendRow(row);
-  invalidate_(key);
-  try { obj._row = sh.getLastRow(); } catch (e) { /* ignore */ }
-  return obj;
+  var tWrite = nowMs_();
+  try {
+    var def = SHEETS[key];
+    var sh = sheetOf_(key);
+    var row = def.cols.map(function (c) {
+      var v = obj[c];
+      return (v === undefined || v === null) ? '' : v;
+    });
+    sh.appendRow(row);
+    invalidate_(key);
+    try { obj._row = sh.getLastRow(); } catch (e) { /* ignore */ }
+    return obj;
+  } finally { timingAdd_('writeMs', nowMs_() - tWrite); }
 }
 
 /** 여러 행을 startRow 부터 한 번의 setValues 로 쓴다(개별 appendRow 반복 대신). */
 function writeRowsAt_(key, startRow, objs) {
   if (!objs || !objs.length) return 0;
   __dirtyExec = true;
-  var def = SHEETS[key];
-  var sh = sheetOf_(key);
-  var matrix = objs.map(function (obj) {
-    return def.cols.map(function (c) {
-      var v = obj[c];
-      return (v === undefined || v === null) ? '' : v;
+  var tWrite = nowMs_();
+  try {
+    var def = SHEETS[key];
+    var sh = sheetOf_(key);
+    var matrix = objs.map(function (obj) {
+      return def.cols.map(function (c) {
+        var v = obj[c];
+        return (v === undefined || v === null) ? '' : v;
+      });
     });
-  });
-  sh.getRange(startRow, 1, matrix.length, def.cols.length).setValues(matrix);
-  invalidate_(key);
-  return objs.length;
+    sh.getRange(startRow, 1, matrix.length, def.cols.length).setValues(matrix);
+    invalidate_(key);
+    return objs.length;
+  } finally { timingAdd_('writeMs', nowMs_() - tWrite); }
 }
 
 /** 여러 행을 한 번에 덧붙인다(업무 생성처럼 대상자·알림이 여러 행일 때 시트 호출을 크게 줄인다). */
@@ -1134,41 +1171,54 @@ function appendRows_(key, objs) {
   return objs;
 }
 
-/** 업무 ID 충돌 확인 — 업무 시트의 ID 열만 읽는다(전체 표 읽기보다 가볍다). */
-function taskIdTaken_(taskId) {
-  var sh = sheetOf_('TASKS');
-  var last = sh.getLastRow();
-  if (last < 2) return false;
-  var vals = sh.getRange(2, 1, last - 1, 1).getValues();
-  for (var i = 0; i < vals.length; i++) if (String(vals[i][0]) === String(taskId)) return true;
-  return false;
+/** 업무 ID 충돌 확인 + 다음 빈 행 — 업무 시트의 ID 열만 읽는다(전체 표 읽기보다 가볍다).
+ *  v1.7.9: 마지막 행을 읽은 그 자리에서 다음 빈 행(last+1)을 함께 돌려줘, 새 업무를 쓸 때 시트를 다시 열거나 getLastRow 를 또 부르지 않는다. */
+function taskIdTakenAndNextRow_(taskId) {
+  var tRead = nowMs_();
+  try {
+    var sh = sheetOf_('TASKS');
+    var last = sh.getLastRow();
+    var taken = false;
+    if (last >= 2) {
+      var vals = sh.getRange(2, 1, last - 1, 1).getValues();
+      for (var i = 0; i < vals.length; i++) if (String(vals[i][0]) === String(taskId)) { taken = true; break; }
+    }
+    return { taken: taken, nextRow: last + 1 };
+  } finally { timingAdd_('readMs', nowMs_() - tRead); }
 }
+function taskIdTaken_(taskId) { return taskIdTakenAndNextRow_(taskId).taken; }
 
 function updateRow_(key, rowIndex, patch) {
   __dirtyExec = true;
-  var def = SHEETS[key];
-  var sh = sheetOf_(key);
-  var current = sh.getRange(rowIndex, 1, 1, def.cols.length).getValues()[0];
-  var merged = [];
-  for (var c = 0; c < def.cols.length; c++) {
-    var name = def.cols[c];
-    var v = Object.prototype.hasOwnProperty.call(patch, name) ? patch[name] : current[c];
-    merged.push(v === undefined || v === null ? '' : v);
-  }
-  sh.getRange(rowIndex, 1, 1, def.cols.length).setValues([merged]);
-  invalidate_(key);
-  return merged;
+  var tWrite = nowMs_();
+  try {
+    var def = SHEETS[key];
+    var sh = sheetOf_(key);
+    var current = sh.getRange(rowIndex, 1, 1, def.cols.length).getValues()[0];
+    var merged = [];
+    for (var c = 0; c < def.cols.length; c++) {
+      var name = def.cols[c];
+      var v = Object.prototype.hasOwnProperty.call(patch, name) ? patch[name] : current[c];
+      merged.push(v === undefined || v === null ? '' : v);
+    }
+    sh.getRange(rowIndex, 1, 1, def.cols.length).setValues([merged]);
+    invalidate_(key);
+    return merged;
+  } finally { timingAdd_('writeMs', nowMs_() - tWrite); }
 }
 
 function deleteRowsWhere_(key, predicate) {
   var rows = readTable_(key).filter(predicate);
   if (!rows.length) return 0;
   __dirtyExec = true;
-  var rowNums = rows.map(function (r) { return r._row; }).sort(function (a, b) { return b - a; });
-  var sh = sheetOf_(key);
-  for (var i = 0; i < rowNums.length; i++) sh.deleteRow(rowNums[i]);
-  invalidate_(key);
-  return rowNums.length;
+  var tWrite = nowMs_();
+  try {
+    var rowNums = rows.map(function (r) { return r._row; }).sort(function (a, b) { return b - a; });
+    var sh = sheetOf_(key);
+    for (var i = 0; i < rowNums.length; i++) sh.deleteRow(rowNums[i]);
+    invalidate_(key);
+    return rowNums.length;
+  } finally { timingAdd_('writeMs', nowMs_() - tWrite); }
 }
 
 function ensureSheetsIn_(ss) {
@@ -2665,10 +2715,13 @@ function apiTaskCreate_(me, req) {
   var nowIso = toIsoKst_(now);
   var info = kstInfo_(now);
   var stamp = 't' + info.y + pad2_(info.mo) + pad2_(info.d) + '-' + randomHex_(2);
-  while (taskIdTaken_(stamp)) stamp = 't' + info.y + pad2_(info.mo) + pad2_(info.d) + '-' + randomHex_(2);
+  var stampRow = taskIdTakenAndNextRow_(stamp);
+  while (stampRow.taken) { stamp = 't' + info.y + pad2_(info.mo) + pad2_(info.d) + '-' + randomHex_(2); stampRow = taskIdTakenAndNextRow_(stamp); }
   var task = { id: stamp, title: title, content: content, createdBy: me.id, createdAt: nowIso, updatedAt: nowIso, dueDate: dueDate, archived: 'N', archivedAt: '', category: category, originMessageId: '' };
   // 시트 쓰기는 시트마다 한 번의 setValues 로 묶는다(개별 appendRow 반복 제거 → 지시 보내기 속도 개선)
-  appendRows_('TASKS', [task]);
+  // v1.7.9: ID 확인(taskIdTakenAndNextRow_)이 읽은 다음 빈 행에 바로 쓴다 — appendRows_ 의 getLastRow 재호출 제거(동작 동일)
+  writeRowsAt_('TASKS', stampRow.nextRow, [task]);
+  task._row = stampRow.nextRow;
   var targetRows = targetIds.map(function (tid) {
     return { id: newId_('a', 5), taskId: task.id, memberId: tid, status: STATUS.UNREAD, assignedAt: nowIso, readAt: '', startedAt: '', doneAt: '' };
   });
@@ -3446,7 +3499,11 @@ function apiFileThumbs_(me, req) {
       out.push({ id: fid, ok: false, code: (e && e.code) || 'FORBIDDEN', error: (e && e.message) || '이 파일에 접근할 권한이 없습니다.' });
       continue;
     }
-    var item = buildFileThumbResult_(f, sz);
+    var item;
+    try { item = buildFileThumbResult_(f, sz); } catch (eItem) {
+      // v1.7.9: 예상 못 한 예외도 그 항목만 실패로 돌리고 배치의 나머지 사진은 정상 반환한다
+      item = { id: fid, ok: false, code: (eItem && eItem.code) || 'NO_THUMB', error: (eItem && eItem.message) || '사진 미리보기를 불러오지 못했습니다.' };
+    }
     if (item.ok) okCount++;
     out.push(item);
   }
@@ -4430,21 +4487,29 @@ function doPost(e) {
 function handleApiRequest_(request) {
   // 실행 단위 상태 초기화(테스트 환경은 한 컨텍스트에서 여러 요청을 연달아 실행하므로 매 요청 명시적으로 비운다)
   _tableCache = {};
+  _sheetCache = {};
   __dirtyExec = false;
   _lockHeld = false;
   _pushQueue = [];
+  // v1.7.9: 요청별 시간 계측 시작 — 응답의 meta.timings(숫자만)로 돌려준다
+  _reqTiming = { phase: 'main', lockWaitMs: 0, readMs: 0, writeMs: 0, postLockMs: 0 };
+  var tStart = nowMs_();
   var action = String((request && request.action) || '');
   if (action === 'ping') {
-    return jsonOutput_({ ok: true, data: { app: APP.CODE, name: APP.NAME, version: APP.VERSION, time: nowIso_(), timezone: APP.TIME_ZONE, setupDone: !!dbId_(), pushConfigured: pushConfigured_() } });
+    var pingMeta = timingMeta_(tStart);
+    _reqTiming = null;
+    return jsonOutput_({ ok: true, data: { app: APP.CODE, name: APP.NAME, version: APP.VERSION, time: nowIso_(), timezone: APP.TIME_ZONE, setupDone: !!dbId_(), pushConfigured: pushConfigured_() }, meta: pingMeta });
   }
   var entry = API_ACTIONS[action];
-  if (!entry) return jsonOutput_({ ok: false, code: 'UNKNOWN_ACTION', error: '알 수 없는 요청입니다: ' + action });
+  if (!entry) { _reqTiming = null; return jsonOutput_({ ok: false, code: 'UNKNOWN_ACTION', error: '알 수 없는 요청입니다: ' + action }); }
   var lock = null;
   var released = false;
   try {
     if (entry.write) {
       lock = LockService.getScriptLock();
-      try { lock.waitLock(20000); } catch (le) { throw appError_('서버가 다른 요청을 처리 중입니다. 잠시 후 다시 시도하세요.', 'BUSY'); }
+      var tLock = nowMs_();
+      try { lock.waitLock(20000); } catch (le) { _reqTiming.lockWaitMs += Math.max(0, nowMs_() - tLock); throw appError_('서버가 다른 요청을 처리 중입니다. 잠시 후 다시 시도하세요.', 'BUSY'); }
+      _reqTiming.lockWaitMs += Math.max(0, nowMs_() - tLock);
       _lockHeld = true;
     }
     var me = requireMember_(request.token);
@@ -4459,10 +4524,14 @@ function handleApiRequest_(request) {
       }
     }
     // 락을 먼저 풀고(또는 읽기 요청이면 그대로) 미뤄 둔 푸시를 보낸다 — 푸시 네트워크가 다른 요청을 막지 않게.
+    var tPost = nowMs_();
     if (lock) { try { lock.releaseLock(); } catch (e3) { /* ignore */ } lock = null; _lockHeld = false; released = true; }
     _lockHeld = false;
+    _reqTiming.phase = 'post';   // 락을 놓은 뒤 구간 — 여기서의 시트 접근은 postLockMs 로 따로 잰다
     try { drainPostLockPush_(); } catch (e4) { /* 푸시 실패는 5분 트리거가 재시도 */ }
-    return jsonOutput_({ ok: true, data: data });
+    _reqTiming.postLockMs += Math.max(0, nowMs_() - tPost);
+    _reqTiming.phase = 'main';
+    return jsonOutput_({ ok: true, data: data, meta: timingMeta_(tStart) });
   } catch (error) {
     // 오류 응답도 락을 푼 뒤 보낸다
     if (lock) { try { lock.releaseLock(); } catch (e3) { /* ignore */ } lock = null; }
@@ -4473,10 +4542,12 @@ function handleApiRequest_(request) {
     try { console.log('API 오류 [' + action + '] ' + code + ': ' + ((error && error.stack) || message)); } catch (e2) { /* ignore */ }
     var errOut = { ok: false, code: code, error: message };
     if (error && error.info) errOut.info = error.info;
+    errOut.meta = timingMeta_(tStart);
     return jsonOutput_(errOut);
   } finally {
     if (lock) { try { lock.releaseLock(); } catch (e3) { /* ignore */ } }
     _lockHeld = false;
+    _reqTiming = null;
   }
 }
 
@@ -4493,6 +4564,7 @@ function firstSetup() {
   setProp_('WT_DB_ID', ss.getId());
   _ssCache = ss;
   _tableCache = {};
+  _sheetCache = {};
   setSetting_('appName', APP.NAME);
   setSetting_('sharedDriveName', '인천성산교회 행정 파일 공용');
   setSetting_('driveFolderName', '업무지시_자료');

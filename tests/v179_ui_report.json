@@ -1,0 +1,95 @@
+{
+  "passed": 16,
+  "failed": 0,
+  "total": 16,
+  "checks": [
+    {
+      "name": "A1 채팅방 목록: rooms.list 응답을 붙잡아 둔 동안(1건 진행 중) focus·visibilitychange 여러 번에도 새 rooms.list 요청 0",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A2 응답을 풀면 다음 rooms.list 폴링이 이어서 나온다(요청 +1)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "B1 업무 목록 화면(대화방 닫힘): 4.6초 동안 task.poll 0건",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "B2 업무 대화방: task.poll 응답을 붙잡고 focus·visibilitychange 여러 번 → task.poll 요청은 1건(중복 0)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "B3 응답을 풀면 다음 task.poll 폴링이 이어서 나온다(요청 ≥2)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "B4 업무 대화방을 닫은 뒤 5초 동안 task.poll 0건(닫힌 업무는 폴링하지 않는다)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "C1 사진 14장 모두 data-loaded=1 · data:image/jpeg 썸네일",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "C2 빈 캐시: file.thumbs 2묶음(10+4) · 14장 전부 한 번씩(중복 0) · file.thumb 단건 0 · file.get 0",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "C3 화면 보이는(맨 아래 최신) 사진이 첫 묶음 맨 앞 — 첫 id 가 마지막 6장 중 하나 · 첫 3개 모두 최신 쪽 · 맨 위(가장 오래된) 사진은 묶음 뒤쪽",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "C4 채팅방: group.poll 응답을 붙잡고 focus·visibilitychange 여러 번 → group.poll 요청은 1건(중복 0)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "C5 응답을 풀면 다음 group.poll 이 이어서 나온다(요청 ≥2)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "D1 방을 나갔다 다시 들어와도 file.thumbs·file.thumb·file.get 요청 0건(메모리 캐시)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "D2 새로고침 뒤 같은 방: file.thumbs·file.thumb·file.get 요청 0건(wt-thumb-v1 캐시 복원)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "D3 wt-thumb-v1 에 14장 썸네일 키 저장(활성화 정리 뒤에도 남음) · sw v17 활성",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "E1 브라우저가 받은 API 응답 모두에 meta.timings 5키(숫자) — sync/group.get/group.poll/rooms.list/task.get/task.poll",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "E2 390px: 가로 넘침 0 · 콘솔·페이지 오류 0",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "timings": {
+    "first_batch_ids": [
+      "att1c2376ac3e",
+      "att2f4f596236",
+      "att8f58cb329c",
+      "atte44dbe9c13"
+    ]
+  }
+}

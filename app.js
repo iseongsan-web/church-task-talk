@@ -5,7 +5,7 @@
   /* =====================================================================
    * 0. 상수·상태
    * ===================================================================== */
-  var APP_VERSION = '1.7.8';   // index.html 의 ?v=1.7.8 · sw.js CACHE_NAME v16 · gas-backend APP.VERSION 은 1.7.6 유지(v1.7.8 은 화면만)
+  var APP_VERSION = '1.7.9';   // index.html 의 ?v=1.7.9 · sw.js CACHE_NAME v17 · gas-backend APP.VERSION 1.7.9(서버 타이밍 계측·시트 조회 캐시 포함이라 함께 배포)
   var SW_RELOAD_KEY = 'wt_sw_reloaded_at';
   var DEFAULT_API_URL = 'https://script.google.com/macros/s/AKfycbyX6-iEgmtZHEd11DFt9N85uL4x3GZJ6kAoGBKR3BKiogp_vKVE998UaboAuPJOOhae/exec';
   var LS_TOKEN = 'wt_token_v1';
@@ -79,6 +79,8 @@
     composeCreatedTaskId: '', composeResult: null, upload: null, uploadJob: null,
     uploadQueue: [], failedUploadJob: null, pendingUploads: [],
     group: freshGroupState(null), syncingGroup: false, syncingRooms: false,
+    /* v1.7.9: 진행 중인 읽기 폴링의 약속 — 같은 폴링이 겹치면 새 요청을 만들지 않고 이 약속을 그대로 돌려준다 */
+    syncPromise: null, taskPollPromise: null, groupPollPromise: null, roomsPollPromise: null, roomsLoadPromise: null,
     assign: null, assignBusy: false, optimisticAssigns: {}, assignInflight: {}, assignDrafts: {},
     notices: {}, noticeUi: { editor: null, historyRoomId: '', busy: false },
     outbox: [],
@@ -1593,6 +1595,8 @@
     state.uploadQueue = []; state.failedUploadJob = null; state.pendingUploads = [];
     state.group = freshGroupState(null); state.syncingGroup = false; state.assign = null; state.assignBusy = false;
     state.rooms = []; state.roomsLoaded = false; state.roomsLoading = false; state.activeRoomId = null; state.roomCreate = null; state.roomEdit = null; state.syncingRooms = false;
+    state.syncing = false; state.pollingTask = false;
+    state.syncPromise = null; state.taskPollPromise = null; state.groupPollPromise = null; state.roomsPollPromise = null; state.roomsLoadPromise = null;
     state.calendar = { year: 0, month: 0, selected: '', data: null, loading: false, error: '' };
     state.outbox = [];
     state.adminView = null; state.memberDetailId = null; state.memberEditId = null;
@@ -1632,6 +1636,8 @@
     state.uploadQueue = []; state.uploadJob = null; state.upload = null; state.failedUploadJob = null; state.pendingUploads = [];
     state.group = freshGroupState(null); state.rooms = []; state.roomsLoaded = false; state.activeRoomId = null;
     state.roomCreate = null; state.roomEdit = null;
+    state.syncing = false; state.pollingTask = false; state.syncingGroup = false; state.syncingRooms = false; state.roomsLoading = false;
+    state.syncPromise = null; state.taskPollPromise = null; state.groupPollPromise = null; state.roomsPollPromise = null; state.roomsLoadPromise = null;
     state.calendar = { year: 0, month: 0, selected: '', data: null, loading: false, error: '' };
     state.outbox = [];
     stopRoomPolling();
@@ -1704,8 +1710,9 @@
   function pollTick() {
     if (!state.loggedIn) { return; }
     if (document.hidden) {
-      if (Date.now() - (state.lastSyncAt || 0) >= SYNC_HIDDEN_MS) syncNow({ silent: true, badge: false, noRender: true }).then(scheduleNextTick, scheduleNextTick);
-      else scheduleNextTick();
+      // v1.7.9: 숨김 상태의 타이머는 이미 60초 간격(currentPollDelay)으로 잡혀 있다 — 직전 동기화 뒤 경과를 다시 재지 않고 그대로 한 번 동기화한다
+      // (응답이 끝난 뒤 마지막 동기화 시각이 갱신되어 60초가 몇 ms 모자라면 한 번을 거르고 120초 간격으로 밀리던 문제 수정)
+      syncNow({ silent: true, badge: false, noRender: true }).then(scheduleNextTick, scheduleNextTick);
       return;
     }
     if (state.overlayMode === 'task' && state.openTaskId) {
@@ -1737,26 +1744,32 @@
   }
   function stopRoomPolling() { if (state.taskTimer) { clearTimeout(state.taskTimer); state.taskTimer = null; } }
 
-  /* 업무 대화방 증분 폴링 — 읽기 전용 task.poll (서버는 락·시트 쓰기 없이 응답) */
+  /* 업무 대화방 증분 폴링 — 읽기 전용 task.poll (서버는 락·시트 쓰기 없이 응답)
+   * v1.7.9: ① 업무 대화방을 보고 있을 때만(닫힌 업무·다른 화면에서는 요청 0)
+   *          ② 같은 폴링이 진행 중이면 새 요청을 만들지 않고 그 약속을 그대로 돌려준다(중복 요청 0 · 다음 타이머는 응답 뒤로) */
   function pollTaskDetail() {
     var taskId = state.openTaskId;
-    if (!taskId || state.loadingTask || state.pollingTask || !state.taskDetail) return Promise.resolve();
+    if (state.overlayMode !== 'task' || !taskId || state.loadingTask || !state.taskDetail) return Promise.resolve();
+    if (state.taskPollPromise) return state.taskPollPromise;
     state.pollingTask = true;
-    return api('task.poll', { taskId: taskId, afterSeq: state.taskLastSeq, sinceData: state.dataVersion || '' }, { timeoutMs: 30000 }).then(function (data) {
-      state.pollingTask = false;
+    var p = api('task.poll', { taskId: taskId, afterSeq: state.taskLastSeq, sinceData: state.dataVersion || '' }, { timeoutMs: 30000 }).then(function (data) {
       state.lastSyncAt = Date.now();
       if (data && data.dataVersion) state.dataVersion = String(data.dataVersion);
       if (state.overlayMode !== 'task' || state.openTaskId !== taskId || !state.taskDetail) return;
       if (!data || data.unchanged) return;
       applyTaskPollData(state.taskDetail, data);
     }).catch(function (e) {
-      state.pollingTask = false;
       if (e && e.code === 'OUTSIDE_WORK_HOURS' && e.info) {
         state.outsideWorkHours = true; state.workHoursLabel = e.info.workHoursLabel || state.workHoursLabel; state.nextOpenAt = e.info.nextOpenAt || '';
         state.tasks = []; state.notifications = []; state.unreadNotif = 0;
         closeOverlay(); renderChrome(); renderMain();
       }
+    }).then(function () {
+      state.pollingTask = false;
+      if (state.taskPollPromise === p) state.taskPollPromise = null;
     });
+    state.taskPollPromise = p;
+    return p;
   }
 
   function applyTaskPollData(d, data) {
@@ -1781,27 +1794,32 @@
     if (state.sheetOpen) renderSheet();
   }
 
-  /* 채팅방 증분 폴링 — group.poll(roomId) (읽기 전용·변경 없으면 시트 미읽음) */
+  /* 채팅방 증분 폴링 — group.poll(roomId) (읽기 전용·변경 없으면 시트 미읽음)
+   * v1.7.9: 채팅방을 보고 있을 때만 폴링 · 진행 중이면 새 요청 없이 같은 약속을 돌려준다 */
   function pollGroup() {
     if (!state.loggedIn) return Promise.resolve();
+    if (state.view !== 'group' || state.overlayMode || !state.activeRoomId) return Promise.resolve();
     var rid = state.group.roomId || state.activeRoomId || GROUP_ID;
     if (!state.group.loaded) return syncNow({ silent: true, badge: false });
-    if (state.syncingGroup) return Promise.resolve();
+    if (state.groupPollPromise) return state.groupPollPromise;
     state.syncingGroup = true;
-    return api('group.poll', { roomId: rid, afterSeq: state.group.lastSeq, sinceData: state.dataVersion || '' }, { timeoutMs: 30000 }).then(function (data) {
-      state.syncingGroup = false;
+    var p = api('group.poll', { roomId: rid, afterSeq: state.group.lastSeq, sinceData: state.dataVersion || '' }, { timeoutMs: 30000 }).then(function (data) {
       state.lastSyncAt = Date.now();
       if (!data || state.activeRoomId !== rid) return;
       applyGroupPollData(data);
     }).catch(function (e) {
-      state.syncingGroup = false;
       if (e && e.code === 'OUTSIDE_WORK_HOURS' && e.info) {
         state.outsideWorkHours = true; state.workHoursLabel = e.info.workHoursLabel || state.workHoursLabel; state.nextOpenAt = e.info.nextOpenAt || '';
         state.tasks = []; state.notifications = []; state.unreadNotif = 0; state.group = freshGroupState(null); state.rooms = []; state.roomsLoaded = false; state.activeRoomId = null;
         renderChrome(); renderMain();
       } else if (e && e.code === 'AUTH') { handleAuthError(e); }
       else if (e && e.code === 'FORBIDDEN') { toast('이 채팅방에 접근할 수 없어요.'); leaveRoom(); }
+    }).then(function () {
+      state.syncingGroup = false;
+      if (state.groupPollPromise === p) state.groupPollPromise = null;
     });
+    state.groupPollPromise = p;
+    return p;
   }
 
   function applyGroupPollData(data) {
@@ -1880,12 +1898,13 @@
 
   function syncNow(opts) {
     opts = opts || {};
-    if (state.syncing || !state.token || !state.loggedIn) return Promise.resolve();
+    if (!state.token || !state.loggedIn) return Promise.resolve();
+    if (state.syncing) return state.syncPromise || Promise.resolve();   // v1.7.9: 진행 중인 sync 가 있으면 새 요청 없이 같은 약속을 돌려준다
     state.syncing = true;
     if (opts.badge !== false) setSyncBadge('동기화 중…');
     var payload = {};
     if (state.dataVersion) payload.since = state.dataVersion;   // 경량 sync — 바뀐 게 없으면 서버가 unchanged 만 돌려준다
-    return api('sync', payload).then(function (data) {
+    var p = api('sync', payload).then(function (data) {
       state.lastSyncAt = Date.now();
       if (data && data.unchanged) {
         // 바뀐 데이터 없음(시트를 읽지 않은 경량 응답) — 시간 정보·업무 시간 안내만 갱신
@@ -1923,7 +1942,12 @@
         renderChrome(); renderMain();
       }
       else if (!opts.silent) toast('동기화 실패: ' + e.message);
-    }).then(function () { state.syncing = false; setSyncBadge(''); });
+    }).then(function () {
+      state.syncing = false; setSyncBadge('');
+      if (state.syncPromise === p) state.syncPromise = null;
+    });
+    state.syncPromise = p;
+    return p;
   }
 
   /* 상단 새로고침 버튼 — 전체 sync 를 바로 받아 온다 */
@@ -2038,7 +2062,12 @@
     if (state.view === 'group' && state.activeRoomId) {
       renderGroupFoot();
       autoGrow($('groupInput'));
-      if (wasGroupRoom) hydrateAttImages();   // v1.7.4: 방을 그리자마자 썸네일(캐시 즉시·빈 캐시는 묶음 1회) — 폴링을 기다리지 않는다
+      if (wasGroupRoom) {
+        // v1.7.9: 새로 그린 방은 먼저 맨 아래로 옮긴 뒤 썸네일을 받는다 — hydrateAttImages 의 화면 보이는 사진 우선(attImgInView)이 맨 아래(지금 보는) 사진부터 담는다
+        var __roomSc = $('groupScroll');
+        if (__roomSc) { try { __roomSc.scrollTop = __roomSc.scrollHeight; } catch (eSc) { /* ignore */ } }
+        hydrateAttImages();   // v1.7.4: 방을 그리자마자 썸네일(캐시 즉시·빈 캐시는 묶음 1회) — 폴링을 기다리지 않는다
+      }
     }
     if (state.view === 'group' || state.view === 'tasks') renderUploadProgress();
     if (state.view === 'settings') refreshPushStatus();
@@ -2695,7 +2724,7 @@
   function loadRooms(opts) {
     opts = opts || {};
     if (!state.loggedIn) return Promise.resolve();
-    if (state.roomsLoading) return Promise.resolve();
+    if (state.roomsLoading) return state.roomsLoadPromise || Promise.resolve();   // v1.7.9: 이미 불러오는 중이면 같은 약속을 돌려준다
     if (!state.roomsLoaded) {
       var cachedRooms = readRoomsCache(state.token);
       if (cachedRooms && cachedRooms.length) {
@@ -2705,7 +2734,7 @@
       }
     }
     state.roomsLoading = true;
-    return api('rooms.list', {}).then(function (data) {
+    var p = api('rooms.list', {}).then(function (data) {
       state.roomsLoading = false;
       state.roomsLoaded = true;
       state.rooms = sortRoomsForView((data && data.rooms) || []);
@@ -2735,17 +2764,23 @@
       }
       if (e && e.code === 'AUTH') { handleAuthError(e); return; }
       if (!opts.silent) toast('채팅방 목록을 불러오지 못했습니다: ' + (e && e.message ? e.message : e));
+    }).then(function () {
+      state.roomsLoading = false;
+      if (state.roomsLoadPromise === p) state.roomsLoadPromise = null;
     });
+    state.roomsLoadPromise = p;
+    return p;
   }
 
-  /* 채팅방 목록 폴링 — rooms.list (읽기 전용) */
+  /* 채팅방 목록 폴링 — rooms.list (읽기 전용)
+   * v1.7.9: 채팅방 목록을 보고 있을 때만 폴링 · 진행 중이면 새 요청 없이 같은 약속을 돌려준다 */
   function pollRooms() {
     if (!state.loggedIn) return Promise.resolve();
-    if (state.syncingRooms) return Promise.resolve();
+    if (state.view !== 'group' || state.overlayMode || state.activeRoomId) return Promise.resolve();
+    if (state.roomsPollPromise) return state.roomsPollPromise;
     if (!state.roomsLoaded) return loadRooms({ silent: true });
     state.syncingRooms = true;
-    return api('rooms.list', {}, { timeoutMs: 30000 }).then(function (data) {
-      state.syncingRooms = false;
+    var p = api('rooms.list', {}, { timeoutMs: 30000 }).then(function (data) {
       state.lastSyncAt = Date.now();
       if (!data) return;
       var prev = state.rooms || [];
@@ -2770,13 +2805,17 @@
         updateTabBarOnly();
       } else updateTabBarOnly();
     }).catch(function (e) {
-      state.syncingRooms = false;
       if (e && e.code === 'OUTSIDE_WORK_HOURS' && e.info) {
         state.outsideWorkHours = true; state.workHoursLabel = e.info.workHoursLabel || state.workHoursLabel; state.nextOpenAt = e.info.nextOpenAt || '';
         state.rooms = []; state.roomsLoaded = false; state.tasks = []; state.notifications = []; state.unreadNotif = 0;
         renderChrome(); renderMain();
       } else if (e && e.code === 'AUTH') { handleAuthError(e); }
+    }).then(function () {
+      state.syncingRooms = false;
+      if (state.roomsPollPromise === p) state.roomsPollPromise = null;
     });
+    state.roomsPollPromise = p;
+    return p;
   }
 
   function roomPreviewText(r) {
@@ -3607,6 +3646,7 @@
       if (!main.classList.contains('main-group')) main.classList.add('main-group');
       main.innerHTML = renderGroupView();
       renderGroupFoot();
+      if (scrollBottom) { var sc0 = $('groupScroll'); if (sc0) { try { sc0.scrollTop = sc0.scrollHeight; } catch (eS0) { /* ignore */ } } }   // v1.7.9: 화면에 보이는 사진 우선을 위해 먼저 맨 아래로
       hydrateAttImages();
       scrollGroupToBottom(scrollBottom);
     }
@@ -3616,6 +3656,7 @@
   function scrollGroupToBottom(smooth) {
     var scroller = $('groupScroll');
     if (!scroller) return;
+    try { scroller.scrollTop = scroller.scrollHeight; } catch (e) { /* ignore */ }
     requestAnimationFrame(function () { try { scroller.scrollTop = scroller.scrollHeight; } catch (e) { /* ignore */ } });
   }
 
@@ -4396,7 +4437,12 @@
     if (strip) strip.innerHTML = renderStatusStripHtml();
     var scroller = $('chatScroll');
     if (scroller) {
+      var prevTop = scroller.scrollTop, prevHeight = scroller.scrollHeight;
+      var wasBottom = first || (prevHeight - prevTop - scroller.clientHeight < 140);
       scroller.innerHTML = renderMessagesHtml(d.messages);
+      // v1.7.9: 새로 그린 만큼 스크롤 위치를 먼저 되돌린다 — 맨 아래를 보고 있으면(처음 열 때 포함) 맨 아래로, 아니면 원래 위치로.
+      // 그래야 hydrateAttImages 의 화면 보이는 사진 우선(attImgInView)이 지금 보는 사진부터 받는다.
+      try { scroller.scrollTop = wasBottom ? scroller.scrollHeight : prevTop; } catch (eScRoom) { /* ignore */ }
       hydrateAttImages();
     }
     var foot = $('roomFoot');
@@ -4679,7 +4725,9 @@
     });
   }
   /* 묶음 썸네일 — 캐시에 없는 id 만 골라 file.thumbs 로 최대 10장씩 한 번에 받는다.
-   * 돌려주는 값: { [attId]: dataURL } (받은 것만). 실패한 id 는 없고, 호출부가 markThumbError 로 표시한다. */
+   * 돌려주는 값: { [attId]: dataURL } (받은 것만). 실패한 id 는 없고, 호출부가 markThumbError 로 표시한다.
+   * v1.7.9: ① 같은 사진이 이미 진행 중이면 새로 요청하지 않고 그 약속에 붙는다(동시 중복 id 0) — 대기자에게도 결과(onItem)를 알린다
+   *          ② 묶음 요청도 썸네일 동시 수(THUMB_CONCURRENCY=4)를 지킨다 ③ 한 장이 실패해도 그 항목만 실패로 돌리고 나머지는 정상 반환 */
   function ensureAttThumbs(ids, sz, onItem) {
     var size = normalizeThumbSz(sz);
     var uniq = [], seen = {};
@@ -4708,7 +4756,7 @@
           deferreds[id] = d;
           thumbInflight[k] = d.promise;
         });
-        requestThumbBatch(group, size).then(function (map) {
+        enqueueThumbTask(function () { return requestThumbBatch(group, size); }).then(function (map) {
           group.forEach(function (id) {
             var k = thumbKey(id, size);
             var item = map[String(id)] || { ok: false, code: 'NO_THUMB' };
@@ -4717,15 +4765,18 @@
             else if (item.code === 'FORBIDDEN' || item.code === 'NOT_FOUND') p = Promise.reject(makeErr(item.error || '사진을 불러오지 못했습니다.', item.code));
             else p = fallbackOriginalThumb(id, size);   // NO_THUMB 등 → 원본 폴백(10MB 초과는 TOO_LARGE → 드라이브 링크)
             // v1.7.4: 한 장이 끝나는 즉시 onItem 으로 화면에 반영(느린 원본 폴백이 빠른 사진 표시를 막지 않게)
-            p.then(function (url) {
+            p = p.then(function (url) {
               if (thumbInflight[k] === deferreds[id].promise) delete thumbInflight[k];
               deferreds[id].resolve(url);
               notify(id, url);
+              return url;
             }, function (err) {
               if (thumbInflight[k] === deferreds[id].promise) delete thumbInflight[k];
               deferreds[id].reject(err);
               notify(id, '', err);
+              throw err;
             });
+            p.catch(function () { /* 개별 실패는 deferred 로 호출부에 전달 */ });
           });
         }, function (err) {
           group.forEach(function (id) {
@@ -4740,7 +4791,11 @@
         if (out[id]) return Promise.resolve();
         var p = thumbInflight[thumbKey(id, size)];
         if (!p) return Promise.resolve();
-        return p.then(function (url) { out[id] = url; }, function () { /* 실패는 개별 표시 */ });
+        if (deferreds[id]) {   // 이 호출이 직접 요청한 사진 — 결과는 위에서 onItem 으로 알린다
+          return p.then(function (url) { out[id] = url; }, function () { /* 실패는 개별 표시 */ });
+        }
+        // 다른 호출(단건 ensureAttThumb·앞선 묶음)이 이미 요청한 사진 — 그 약속에 붙어 결과를 이 호출의 onItem 으로도 알린다
+        return p.then(function (url) { out[id] = url; notify(id, url); }, function (err) { notify(id, '', err); });
       });
       return Promise.all(waits).then(function () { return out; });
     });
@@ -4778,10 +4833,24 @@
       }
     }
   }
-  /* 화면의 사진 말풍선들: 메모리 캐시는 즉시(0ms), 나머지는 영구 캐시 확인 뒤 안 받은 것만 한 번에 묶어서 받는다 */
+  /* v1.7.9: 지금 화면(스크롤 영역 ∩ 뷰포트)에 걸쳐 있는 사진인지 — 보이는 사진을 묶음 앞에 둔다 */
+  function attImgInView(img) {
+    try {
+      if (!img || !img.getBoundingClientRect) return false;
+      var r = img.getBoundingClientRect();
+      var sc = img.closest ? img.closest('#chatScroll, #groupScroll') : null;
+      var sr = sc && sc.getBoundingClientRect ? sc.getBoundingClientRect() : null;
+      var top = sr ? Math.max(sr.top, 0) : 0;
+      var vh = (typeof window !== 'undefined' && window.innerHeight) ? window.innerHeight : (sr ? sr.bottom : 0);
+      var bottom = sr ? Math.min(sr.bottom, vh) : vh;
+      return r.bottom > top && r.top < bottom;
+    } catch (e) { return false; }
+  }
+  /* 화면의 사진 말풍선들: 메모리 캐시는 즉시(0ms), 나머지는 영구 캐시 확인 뒤 안 받은 것만 한 번에 묶어서 받는다
+   * v1.7.9: 지금 화면에 보이는 사진을 앞에 두고 묶음 10장을 채운다(위쪽 옛 메시지 사진은 뒤로) */
   function hydrateAttImages() {
     var imgs = document.querySelectorAll('#chatScroll img.att-img, #groupScroll img.att-img, #overlay img.att-img, #main img.att-img');
-    var needIds = [], seen = {};
+    var needIds = [], seen = {}, needOn = {};
     for (var i = 0; i < imgs.length; i++) {
       var img = imgs[i];
       if (img.getAttribute('data-loaded') === '1') continue;
@@ -4792,11 +4861,13 @@
       if (cached) { applyThumbToImg(img, cached); continue; }
       img.setAttribute('data-loaded', 'loading');
       if (!seen[id]) { seen[id] = true; needIds.push(id); }
+      if (!needOn[id] && attImgInView(img)) needOn[id] = true;
     }
     if (!needIds.length) return;
+    var ordered = needIds.filter(function (id) { return needOn[id]; }).concat(needIds.filter(function (id) { return !needOn[id]; }));
     hydrateThumbCacheFromStorage().then(function () {
       var stillNeed = [];
-      needIds.forEach(function (id) {
+      ordered.forEach(function (id) {
         var cached = thumbCache[thumbKey(id, THUMB_SZ_SMALL)] || thumbCache[String(id)];
         if (cached) applyThumbToImgs(id, cached);
         else stillNeed.push(id);
@@ -4807,7 +4878,7 @@
         else markThumbError(id);
       });
     }).catch(function () {
-      needIds.forEach(function (id) {
+      ordered.forEach(function (id) {
         var cached = thumbCache[thumbKey(id, THUMB_SZ_SMALL)] || thumbCache[String(id)];
         if (cached) applyThumbToImgs(id, cached);
         else markThumbError(id);

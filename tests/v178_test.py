@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""v1.7.8 검증 — 윈도우 isgnas://open/?path= 슬래시 정규형 수정 + open_nas.ps1 견고화.
+"""v1.7.9 검증 — 윈도우 isgnas://open/?path= 슬래시 정규형 수정 + open_nas.ps1 견고화.
 
 실제 Windows 브라우저에서 「윈도우 탐색기로 열기 ↗」 클릭 시 브라우저가 사용자 정의 스킴 주소를
 isgnas://open/?path=... 로 정규화해 전달했는데 v1.7.7 open_nas.ps1 은 isgnas://open?path= 접두사만
 허용해 「This is not an isgnas:// link…」 메시지가 떴다. 이 시험은 그 수정을 검증한다.
 
- · 정적: 프런트 v1.7.8 · sw v16(church-task-talk-v16) · ?v=1.7.8 자산 · 서버 1.7.6 유지 · wt-auth-v1·wt-thumb-v1 보존
+ · 정적: 프런트 v1.7.9 · sw v16(church-task-talk-v17) · ?v=1.7.9 자산 · 서버 1.7.9 유지 · wt-auth-v1·wt-thumb-v1 보존
  · JS(QuickJS): nasIsgnasUri 가 정규형 isgnas://open/?path=... 생성 · 클릭 핸들러 검사도 같은 정규형
  · SeongsanNAS_Setup.cmd: base64 → open_nas.ps1 바이트 일치 · HKCU 등록 · shell\\open\\command 의 "%1" 인용 유지
  · open_nas.ps1:
@@ -55,11 +55,11 @@ def main():
     # ---------------------------------------------------------------
     # ⓪ 정적 — 버전·수정 지점
     # ---------------------------------------------------------------
-    check('서버 버전은 1.7.6 유지(이번 배포는 화면만 · gas-backend/Code.gs 변경 없음)', "VERSION: '1.7.6'" in code_text)
-    check('프런트 v1.7.8 · sw v16(church-task-talk-v16) · ?v=1.7.8 자산 · 앱 v1.7.8 표시',
-          "var APP_VERSION = '1.7.8'" in app_text and "CACHE_NAME = 'church-task-talk-v16'" in sw_text
-          and "SW_VERSION = '1.7.8'" in sw_text and 'app.js?v=1.7.8' in html_text and 'styles.css?v=1.7.8' in html_text
-          and 'manifest.json?v=1.7.8' in html_text and '앱 v1.7.8' in html_text and './app.js?v=1.7.8' in sw_text)
+    check('서버 버전은 1.7.9 유지(이번 배포는 화면만 · gas-backend/Code.gs 변경 없음)', "VERSION: '1.7.9'" in code_text)
+    check('프런트 v1.7.9 · sw v16(church-task-talk-v17) · ?v=1.7.9 자산 · 앱 v1.7.9 표시',
+          "var APP_VERSION = '1.7.9'" in app_text and "CACHE_NAME = 'church-task-talk-v17'" in sw_text
+          and "SW_VERSION = '1.7.9'" in sw_text and 'app.js?v=1.7.9' in html_text and 'styles.css?v=1.7.9' in html_text
+          and 'manifest.json?v=1.7.9' in html_text and '앱 v1.7.9' in html_text and './app.js?v=1.7.9' in sw_text)
     check('sw.js: wt-auth-v1·wt-thumb-v1 보존 상수 유지(activate 정리에서 제외)',
           "AUTH_CACHE_NAME = 'wt-auth-v1'" in sw_text and "THUMB_CACHE_NAME = 'wt-thumb-v1'" in sw_text
           and 'k !== AUTH_CACHE_NAME && k !== THUMB_CACHE_NAME' in sw_text)
@@ -343,7 +343,7 @@ def main():
     report = {'passed': passed, 'failed': failed, 'total': len(CHECKS), 'checks': CHECKS,
               'generated': {'setup_len': len(setup), 'ps1_len': len(ps1), 'b64_lines': len(b64_lines)}}
     (HERE / 'v178_report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
-    print(f'\n=== v1.7.8 검증: {passed}/{len(CHECKS)} 통과, 실패 {failed} ===')
+    print(f'\n=== v1.7.9 검증: {passed}/{len(CHECKS)} 통과, 실패 {failed} ===')
     return 0 if failed == 0 else 1
 
 
