@@ -4,27 +4,27 @@
   "total": 39,
   "checks": [
     {
-      "name": "index.html: ?v=1.7.7 자산·앱 v1.7.7",
+      "name": "index.html: ?v=1.7.8 자산·앱 v1.7.8",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "sw.js: v15 캐시·SW_VERSION 1.7.7·?v=1.7.7 셸·wt-auth-v1·wt-thumb-v1 보존",
+      "name": "sw.js: v16 캐시·SW_VERSION 1.7.8·?v=1.7.8 셸·wt-auth-v1·wt-thumb-v1 보존",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "app.js: v1.7.7 isgnas 1클릭·1회 연결 도우미 함수·액션",
+      "name": "app.js: v1.7.8 isgnas 1클릭·1회 연결 도우미 함수·액션",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "styles.css: v1.7.7 1클릭 버튼 스타일",
+      "name": "styles.css: v1.7.8 1클릭 버튼 스타일",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "PC 1280: 상단 v1.7.7 · 헤더 NAS ↗ 표시",
+      "name": "PC 1280: 상단 v1.7.8 · 헤더 NAS ↗ 표시",
       "ok": true,
       "detail": ""
     },
@@ -34,7 +34,7 @@
       "detail": ""
     },
     {
-      "name": "PC 시트: 「윈도우 탐색기로 열기 ↗」 앵커(#nasPcOpenBtn) · href=isgnas://open?path=%5C%5C192.168.0.43",
+      "name": "PC 시트: 「윈도우 탐색기로 열기 ↗」 앵커(#nasPcOpenBtn) · href=isgnas://open/?path=%5C%5C192.168.0.43",
       "ok": true,
       "detail": ""
     },
@@ -99,7 +99,7 @@
       "detail": ""
     },
     {
-      "name": "Setup.cmd: base64 페이로드 → open_nas.ps1 — isgnas://open?path= 만 허용 · UNC 정규식 · explorer.exe 실행",
+      "name": "Setup.cmd: base64 페이로드 → open_nas.ps1 — isgnas://open/?path= · isgnas://open?path= 둘 다 허용 · UNC 정규식 · explorer.exe 실행",
       "ok": true,
       "detail": ""
     },
@@ -124,7 +124,7 @@
       "detail": ""
     },
     {
-      "name": "한글 공유폴더 \\\\192.168.0.43\\교회자료 → href=isgnas://open?path=%5C%5C192.168.0.43%5C%EA%B5%90%ED%9A%8C%EC%9E%90%EB%A3%8C",
+      "name": "한글 공유폴더 \\\\192.168.0.43\\교회자료 → href=isgnas://open/?path=%5C%5C192.168.0.43%5C%EA%B5%90%ED%9A%8C%EC%9E%90%EB%A3%8C",
       "ok": true,
       "detail": ""
     },
@@ -139,7 +139,7 @@
       "detail": ""
     },
     {
-      "name": "공백 폴더 \\\\192.168.0.43\\공유 폴더 → href=isgnas://open?path=%5C%5C192.168.0.43%5C%EA%B3%B5%EC%9C%A0%20%ED%8F%B4%EB%8D%94",
+      "name": "공백 폴더 \\\\192.168.0.43\\공유 폴더 → href=isgnas://open/?path=%5C%5C192.168.0.43%5C%EA%B3%B5%EC%9C%A0%20%ED%8F%B4%EB%8D%94",
       "ok": true,
       "detail": ""
     },
@@ -154,7 +154,7 @@
       "detail": ""
     },
     {
-      "name": "모바일 390: 상단 v1.7.7 · 헤더 NAS ↗ 표시",
+      "name": "모바일 390: 상단 v1.7.8 · 헤더 NAS ↗ 표시",
       "ok": true,
       "detail": ""
     },
@@ -174,7 +174,7 @@
       "detail": ""
     },
     {
-      "name": "모바일 PC 탭: 「윈도우 탐색기로 열기 ↗」 앵커(href=isgnas://open?path=%5C%5C192.168.0.43) · 다운로드 버튼 · 가로 넘침 없음",
+      "name": "모바일 PC 탭: 「윈도우 탐색기로 열기 ↗」 앵커(href=isgnas://open/?path=%5C%5C192.168.0.43) · 다운로드 버튼 · 가로 넘침 없음",
       "ok": true,
       "detail": ""
     },
@@ -200,8 +200,8 @@
     }
   ],
   "timings_ms": {
-    "pc_modal_open_ms": 1,
-    "setup_download_bytes": 4407,
+    "pc_modal_open_ms": 1.4,
+    "setup_download_bytes": 5098,
     "mobile_modal_open_ms": 1
   }
 }

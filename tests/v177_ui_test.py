@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""v1.7.7 UI 검증 — 윈도우 탐색기 1클릭 열기(isgnas://) · 1회 연결 도우미 다운로드 · 연결 해제.
+"""v1.7.8 UI 검증 — 윈도우 탐색기 1클릭 열기(isgnas://) · 1회 연결 도우미 다운로드 · 연결 해제.
 
  · PC 1280×800 (공통 기본값 \\\\192.168.0.43):
-    NAS ↗ → PC 내부 접속망 시트 — 「윈도우 탐색기로 열기 ↗」 앵커(href=isgnas://open?path=%5C%5C192.168.0.43)가
+    NAS ↗ → PC 내부 접속망 시트 — 「윈도우 탐색기로 열기 ↗」 앵커(href=isgnas://open/?path=%5C%5C192.168.0.43)가
     시트 폭을 채우는 큰 노란 버튼(높이 ≥44 · 글자 ≥15px)이고, 「경로 복사·.bat·Win+R」 보조 상자보다 앞에 있다 ·
     클릭 → 토스트(탐색기로 여는 중…) · 페이지 이동·JS 오류 없음 ·
     「1회 연결 도우미 다운로드」 → SeongsanNAS_Setup.cmd 다운로드(내용: ASCII · HKCU · URL Protocol · base64→open_nas.ps1 · 교회 IP 없음) ·
     「연결 해제」 → SeongsanNAS_Uninstall.cmd 다운로드(reg delete HKCU · rmdir SeongsanNAS) · 기존 경로 복사·.bat·Win+R·루트 안내 유지
  · PC 1280×800 (한글 공유폴더 \\\\192.168.0.43\\교회자료 · 공백 폴더 \\\\192.168.0.43\\공유 폴더):
-    href=isgnas://open?path=%5C%5C192.168.0.43%5C%EA%B5%90%ED%9A%8C%EC%9E%90%EB%A3%8C / …%5C%EA%B3%B5%EC%9C%A0%20%ED%8F%B4%EB%8D%94
+    href=isgnas://open/?path=%5C%5C192.168.0.43%5C%EA%B5%90%ED%9A%8C%EC%9E%90%EB%A3%8C / …%5C%EA%B3%B5%EC%9C%A0%20%ED%8F%B4%EB%8D%94
  · PC 주소가 http(s) 웹 주소일 때는 기존 「열기 ↗」(window.open) 그대로 — isgnas 앵커 없음
  · 모바일 390×844: NAS ↗ → 휴대폰 접속(http://iseongsan7.ipdisk.co.kr) 시트 그대로 · 「열기 ↗」 window.open · isgnas 앵커 없음 ·
     PC 탭으로 전환하면 1클릭 버튼 표시 · 가로 넘침 없음
@@ -72,16 +72,16 @@ def main():
     sw_text = (ROOT / 'sw.js').read_text(encoding='utf-8')
     app_text = (ROOT / 'app.js').read_text(encoding='utf-8')
     css_text = (ROOT / 'styles.css').read_text(encoding='utf-8')
-    check('index.html: ?v=1.7.7 자산·앱 v1.7.7',
-          'app.js?v=1.7.7' in html_text and 'styles.css?v=1.7.7' in html_text and 'manifest.json?v=1.7.7' in html_text and '앱 v1.7.7' in html_text)
-    check('sw.js: v15 캐시·SW_VERSION 1.7.7·?v=1.7.7 셸·wt-auth-v1·wt-thumb-v1 보존',
-          "CACHE_NAME = 'church-task-talk-v15'" in sw_text and "SW_VERSION = '1.7.7'" in sw_text and './app.js?v=1.7.7' in sw_text
+    check('index.html: ?v=1.7.8 자산·앱 v1.7.8',
+          'app.js?v=1.7.8' in html_text and 'styles.css?v=1.7.8' in html_text and 'manifest.json?v=1.7.8' in html_text and '앱 v1.7.8' in html_text)
+    check('sw.js: v16 캐시·SW_VERSION 1.7.8·?v=1.7.8 셸·wt-auth-v1·wt-thumb-v1 보존',
+          "CACHE_NAME = 'church-task-talk-v16'" in sw_text and "SW_VERSION = '1.7.8'" in sw_text and './app.js?v=1.7.8' in sw_text
           and "AUTH_CACHE_NAME = 'wt-auth-v1'" in sw_text and "THUMB_CACHE_NAME = 'wt-thumb-v1'" in sw_text)
-    check('app.js: v1.7.7 isgnas 1클릭·1회 연결 도우미 함수·액션',
-          "var APP_VERSION = '1.7.7'" in app_text and 'function nasIsgnasUri' in app_text and 'function nasOpenPs1Script' in app_text
+    check('app.js: v1.7.8 isgnas 1클릭·1회 연결 도우미 함수·액션',
+          "var APP_VERSION = '1.7.8'" in app_text and 'function nasIsgnasUri' in app_text and 'function nasOpenPs1Script' in app_text
           and 'function buildNasSetupCmd' in app_text and 'function buildNasUninstallCmd' in app_text
           and "case 'open-nas-pc-proto'" in app_text and "case 'download-nas-setup'" in app_text and "case 'download-nas-uninstall'" in app_text)
-    check('styles.css: v1.7.7 1클릭 버튼 스타일', '.nas-oneclick-btn' in css_text and '.nas-oneclick-box' in css_text and '.nas-allow-note' in css_text)
+    check('styles.css: v1.7.8 1클릭 버튼 스타일', '.nas-oneclick-btn' in css_text and '.nas-oneclick-box' in css_text and '.nas-allow-note' in css_text)
 
     server = start_server()
     env = T.Env()
@@ -167,7 +167,7 @@ def main():
         pc.set_default_timeout(30000)
         pc.goto(BASE + '#token=' + tp1)
         pc.wait_for_selector('.rooms-view .room-item[data-room-id="group"]')
-        check('PC 1280: 상단 v1.7.7 · 헤더 NAS ↗ 표시', pc.inner_text('#topbarVer').strip() == 'v1.7.7' and pc.is_visible('#topBarNas'), pc.inner_text('#topBar'))
+        check('PC 1280: 상단 v1.7.8 · 헤더 NAS ↗ 표시', pc.inner_text('#topbarVer').strip() == 'v1.7.8' and pc.is_visible('#topBarNas'), pc.inner_text('#topBar'))
 
         op = sync_open_ms(pc, '#topBarNas', "document.getElementById('nasPcPanel')")
         TIMINGS['pc_modal_open_ms'] = op['ms']
@@ -187,8 +187,8 @@ def main():
                      beforeFallback: !!(fb && (el.compareDocumentPosition(fb) & Node.DOCUMENT_POSITION_FOLLOWING)),
                      copyBtn: !!document.getElementById('nasPcCopyBtn'), batBtn: !!document.getElementById('nasPcBatCopyBtn') };
         })()""")
-        check('PC 시트: 「윈도우 탐색기로 열기 ↗」 앵커(#nasPcOpenBtn) · href=isgnas://open?path=%5C%5C192.168.0.43',
-              btn and btn['tag'] == 'A' and btn['href'] == 'isgnas://open?path=%5C%5C192.168.0.43'
+        check('PC 시트: 「윈도우 탐색기로 열기 ↗」 앵커(#nasPcOpenBtn) · href=isgnas://open/?path=%5C%5C192.168.0.43',
+              btn and btn['tag'] == 'A' and btn['href'] == 'isgnas://open/?path=%5C%5C192.168.0.43'
               and btn['action'] == 'open-nas-pc-proto' and '윈도우 탐색기로 열기' in btn['text'], btn)
         check('PC 시트: 1클릭 버튼이 눈에 띄는 큰 노란 버튼(높이 ≥44px · 글자 ≥15px · 굵게 · 시트 폭 꽉 채움 · 노란 배경 #FEE500)',
               btn and btn['h'] >= 44 and btn['fs'] >= 15 and btn['fw'] >= 700 and btn['w'] >= btn['panelW'] * 0.9
@@ -242,8 +242,8 @@ def main():
               'HKLM' not in setup_text and 'runas' not in setup_text.lower() and 'cmdkey' not in setup_text
               and 'net use' not in setup_text and '192.168' not in setup_text and 'iseongsan' not in setup_text)
         setup_ps1 = setup_payload_to_ps1(setup_text)
-        check('Setup.cmd: base64 페이로드 → open_nas.ps1 — isgnas://open?path= 만 허용 · UNC 정규식 · explorer.exe 실행',
-              "$prefix = 'isgnas://open?path='" in setup_ps1 and 'UnescapeDataString' in setup_ps1
+        check('Setup.cmd: base64 페이로드 → open_nas.ps1 — isgnas://open/?path= · isgnas://open?path= 둘 다 허용 · UNC 정규식 · explorer.exe 실행',
+              "$u -notmatch '^isgnas://open/?\\?([^#]*&)?path='" in setup_ps1 and 'UnescapeDataString' in setup_ps1
               and '^\\\\\\\\[A-Za-z0-9._-]+' in setup_ps1 and "Join-Path $env:SystemRoot 'explorer.exe'" in setup_ps1
               and 'System.Diagnostics.ProcessStartInfo' in setup_ps1 and 'Invoke-Expression' not in setup_ps1)
 
@@ -290,8 +290,8 @@ def main():
         pc2.locator('#topBarNas').click()
         pc2.wait_for_selector('#nasPcPanel')
         href_kor = pc2.get_attribute('#nasPcOpenBtn', 'href')
-        check('한글 공유폴더 \\\\192.168.0.43\\교회자료 → href=isgnas://open?path=%5C%5C192.168.0.43%5C%EA%B5%90%ED%9A%8C%EC%9E%90%EB%A3%8C',
-              href_kor == 'isgnas://open?path=%5C%5C192.168.0.43%5C%EA%B5%90%ED%9A%8C%EC%9E%90%EB%A3%8C', href_kor)
+        check('한글 공유폴더 \\\\192.168.0.43\\교회자료 → href=isgnas://open/?path=%5C%5C192.168.0.43%5C%EA%B5%90%ED%9A%8C%EC%9E%90%EB%A3%8C',
+              href_kor == 'isgnas://open/?path=%5C%5C192.168.0.43%5C%EA%B5%90%ED%9A%8C%EC%9E%90%EB%A3%8C', href_kor)
         check('한글 공유폴더: 경로 표시 그대로 · 개인 지정 배지 · 다운로드 버튼 표시',
               pc2.inner_text('#nasPcPathText') == '\\\\192.168.0.43\\교회자료' and '개인 지정' in pc2.inner_text('#nasPcPanel')
               and pc2.is_visible('#nasSetupDownloadBtn'), pc2.inner_text('#nasPcPanel')[:200])
@@ -309,8 +309,8 @@ def main():
         pc2.locator('#topBarNas').click()
         pc2.wait_for_selector('#nasPcPanel')
         href_space = pc2.get_attribute('#nasPcOpenBtn', 'href')
-        check('공백 폴더 \\\\192.168.0.43\\공유 폴더 → href=isgnas://open?path=%5C%5C192.168.0.43%5C%EA%B3%B5%EC%9C%A0%20%ED%8F%B4%EB%8D%94',
-              href_space == 'isgnas://open?path=%5C%5C192.168.0.43%5C%EA%B3%B5%EC%9C%A0%20%ED%8F%B4%EB%8D%94', href_space)
+        check('공백 폴더 \\\\192.168.0.43\\공유 폴더 → href=isgnas://open/?path=%5C%5C192.168.0.43%5C%EA%B3%B5%EC%9C%A0%20%ED%8F%B4%EB%8D%94',
+              href_space == 'isgnas://open/?path=%5C%5C192.168.0.43%5C%EA%B3%B5%EC%9C%A0%20%ED%8F%B4%EB%8D%94', href_space)
         pc2.locator('#sheetWrap .sheet-title [data-action="close-sheet"]').click()
         pc2.wait_for_function("document.getElementById('sheetWrap').classList.contains('hidden')", timeout=3000)
 
@@ -342,7 +342,7 @@ def main():
         mob.set_default_timeout(30000)
         mob.goto(BASE + '#token=' + tp1)
         mob.wait_for_selector('.rooms-view .room-item[data-room-id="group"]')
-        check('모바일 390: 상단 v1.7.7 · 헤더 NAS ↗ 표시', mob.inner_text('#topbarVer').strip() == 'v1.7.7' and mob.is_visible('#topBarNas'))
+        check('모바일 390: 상단 v1.7.8 · 헤더 NAS ↗ 표시', mob.inner_text('#topbarVer').strip() == 'v1.7.8' and mob.is_visible('#topBarNas'))
         op = sync_open_ms(mob, '#topBarNas', "document.getElementById('nasMobilePanel')")
         TIMINGS['mobile_modal_open_ms'] = op['ms']
         mob.wait_for_selector('#nasMobilePanel')
@@ -361,8 +361,8 @@ def main():
         mob.wait_for_selector('#nasPcPanel')
         mob_href = mob.get_attribute('#nasPcOpenBtn', 'href')
         ov = mob.evaluate("({doc: document.documentElement.scrollWidth, sheet: document.getElementById('sheet').scrollWidth, sc: document.getElementById('sheet').clientWidth})")
-        check('모바일 PC 탭: 「윈도우 탐색기로 열기 ↗」 앵커(href=isgnas://open?path=%5C%5C192.168.0.43) · 다운로드 버튼 · 가로 넘침 없음',
-              mob_href == 'isgnas://open?path=%5C%5C192.168.0.43' and mob.is_visible('#nasSetupDownloadBtn')
+        check('모바일 PC 탭: 「윈도우 탐색기로 열기 ↗」 앵커(href=isgnas://open/?path=%5C%5C192.168.0.43) · 다운로드 버튼 · 가로 넘침 없음',
+              mob_href == 'isgnas://open/?path=%5C%5C192.168.0.43' and mob.is_visible('#nasSetupDownloadBtn')
               and ov['doc'] <= 390 and ov['sheet'] <= ov['sc'] + 1, (mob_href, ov))
         mob.evaluate("var t=document.getElementById('toast'); if(t){t.classList.add('hidden'); t.textContent='';}")
         mob.wait_for_timeout(120)
@@ -385,7 +385,7 @@ def main():
     report = {'passed': passed, 'failed': failed, 'total': len(CHECKS), 'checks': CHECKS, 'timings_ms': TIMINGS}
     (ROOT / 'tests' / 'v177_ui_report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
     print('\n[타이밍 ms] ' + json.dumps(TIMINGS, ensure_ascii=False))
-    print(f'\n=== v1.7.7 UI 결과: {passed}/{len(CHECKS)} 통과, 실패 {failed} ===')
+    print(f'\n=== v1.7.8 UI 결과: {passed}/{len(CHECKS)} 통과, 실패 {failed} ===')
     return 0 if failed == 0 else 1
 
 

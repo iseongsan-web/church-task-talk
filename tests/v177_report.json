@@ -9,7 +9,7 @@
       "detail": ""
     },
     {
-      "name": "프런트 v1.7.7 · sw v15(church-task-talk-v15) · ?v=1.7.7 자산 · 앱 v1.7.7 표시",
+      "name": "프런트 v1.7.8 · sw v16(church-task-talk-v16) · ?v=1.7.8 자산 · 앱 v1.7.8 표시",
       "ok": true,
       "detail": ""
     },
@@ -49,12 +49,12 @@
       "detail": ""
     },
     {
-      "name": "app.js: v1.7.7 생성 함수 5개 존재(nasIsgnasUri·nasOpenPs1Script·buildNasSetupCmd·buildNasUninstallCmd·downloadTextFile)",
+      "name": "app.js: v1.7.8 생성 함수 5개 존재(nasIsgnasUri·nasOpenPs1Script·buildNasSetupCmd·buildNasUninstallCmd·downloadTextFile)",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "app.js: v1.7.7 액션 3개(open-nas-pc-proto·download-nas-setup·download-nas-uninstall)",
+      "name": "app.js: v1.7.8 액션 3개(open-nas-pc-proto·download-nas-setup·download-nas-uninstall)",
       "ok": true,
       "detail": ""
     },
@@ -89,17 +89,17 @@
       "detail": ""
     },
     {
-      "name": "styles.css: v1.7.7 1클릭 버튼·도우미·안내 스타일(.nas-oneclick-btn · .nas-oneclick-box · .nas-allow-note · .nas-setup-row · .nas-uninstall-link)",
+      "name": "styles.css: v1.7.8 1클릭 버튼·도우미·안내 스타일(.nas-oneclick-btn · .nas-oneclick-box · .nas-allow-note · .nas-setup-row · .nas-uninstall-link)",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "nasIsgnasUri(\\\\192.168.0.43) = isgnas://open?path=%5C%5C192.168.0.43",
+      "name": "nasIsgnasUri(\\\\192.168.0.43) = isgnas://open/?path=%5C%5C192.168.0.43",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "nasIsgnasUri(\\\\192.168.0.43\\교회자료) = isgnas://open?path=%5C%5C192.168.0.43%5C%EA%B5%90%ED%9A%8C%EC%9E%90%EB%A3%8C",
+      "name": "nasIsgnasUri(\\\\192.168.0.43\\교회자료) = isgnas://open/?path=%5C%5C192.168.0.43%5C%EA%B5%90%ED%9A%8C%EC%9E%90%EB%A3%8C",
       "ok": true,
       "detail": ""
     },
@@ -204,7 +204,7 @@
       "detail": ""
     },
     {
-      "name": "ps1: isgnas://open?path= 접두사만 허용(OrdinalIgnoreCase) · UnescapeDataString 로 디코드",
+      "name": "ps1: isgnas://open/?path= (브라우저 정규형) · isgnas://open?path= 둘 다 허용(정규식 · 대소문자 무시) · (?:(?:\\?)|&)path= 값 추출 → UnescapeDataString 디코드",
       "ok": true,
       "detail": ""
     },
@@ -399,7 +399,7 @@
       "detail": ""
     },
     {
-      "name": "저장된 myNas.pcPath → nasIsgnasUri → isgnas://open?path=%5C%5C192.168.0.43%5C%EA%B5%90%ED%9A%8C%EC%9E%90%EB%A3%8C",
+      "name": "저장된 myNas.pcPath → nasIsgnasUri → isgnas://open/?path=%5C%5C192.168.0.43%5C%EA%B5%90%ED%9A%8C%EC%9E%90%EB%A3%8C",
       "ok": true,
       "detail": ""
     },
@@ -435,11 +435,11 @@
     }
   ],
   "timings_ms": {
-    "sync_ms": 0.5
+    "sync_ms": 0.4
   },
   "generated": {
-    "setup_len": 4407,
-    "ps1_len": 2086,
-    "b64_lines": 6
+    "setup_len": 5098,
+    "ps1_len": 2599,
+    "b64_lines": 7
   }
 }

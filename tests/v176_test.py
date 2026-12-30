@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """v1.7.6 백엔드 검증 — NAS 루트 UNC(\\\\192.168.0.43) · 휴대폰 http(s) 주소 허용.
- · 정적: 버전 1.7.6 · sw v14 · ?v=1.7.7 자산 · wt-auth-v1·wt-thumb-v1 보존 · 사설 IP·주소 하드코딩 없음 · 새 함수/요소
+ · 정적: 버전 1.7.6 · sw v14 · ?v=1.7.8 자산 · wt-auth-v1·wt-thumb-v1 보존 · 사설 IP·주소 하드코딩 없음 · 새 함수/요소
  · PC 경로(nasPcPath): 루트 UNC \\\\192.168.0.43(끝 \\ 선택 → 정리) · \\\\서버\\공유폴더\\하위 허용, javascript:/data:/vbscript:/file:/ftp: 거부
  · 휴대폰 접속 주소(nasMobileFtpUrl): http:// · https:// 허용(그대로 저장) · ftp/ftps/sftp·호스트 → ftp:// 정규화 유지 · 자격증명 포함 URL 거부
  · 비밀번호 필드(어떤 이름이든) 거부 · 관리자 공통 기본값(루트 UNC · http) · 본인 덮어쓰기 · 비관리자 격리 · 차단('N')
@@ -53,9 +53,9 @@ def main():
     sw_text = (ROOT / 'sw.js').read_text(encoding='utf-8')
     css_text = (ROOT / 'styles.css').read_text(encoding='utf-8')
     check('서버 버전 v1.7.6', "VERSION: '1.7.6'" in code_text)
-    check('프런트 v1.7.7 · sw v14 · ?v=1.7.7 자산',
-          "var APP_VERSION = '1.7.7'" in app_text and "CACHE_NAME = 'church-task-talk-v15'" in sw_text
-          and "SW_VERSION = '1.7.7'" in sw_text and 'app.js?v=1.7.7' in html_text and '앱 v1.7.7' in html_text)
+    check('프런트 v1.7.8 · sw v14 · ?v=1.7.8 자산',
+          "var APP_VERSION = '1.7.8'" in app_text and "CACHE_NAME = 'church-task-talk-v16'" in sw_text
+          and "SW_VERSION = '1.7.8'" in sw_text and 'app.js?v=1.7.8' in html_text and '앱 v1.7.8' in html_text)
     check('sw.js: wt-auth-v1·wt-thumb-v1 캐시 보존 상수 유지(activate 정리에서 제외)',
           "AUTH_CACHE_NAME = 'wt-auth-v1'" in sw_text and "THUMB_CACHE_NAME = 'wt-thumb-v1'" in sw_text
           and 'k !== AUTH_CACHE_NAME && k !== THUMB_CACHE_NAME' in sw_text)

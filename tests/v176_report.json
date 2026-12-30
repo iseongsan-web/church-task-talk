@@ -9,7 +9,7 @@
       "detail": ""
     },
     {
-      "name": "프런트 v1.7.7 · sw v14 · ?v=1.7.7 자산",
+      "name": "프런트 v1.7.8 · sw v14 · ?v=1.7.8 자산",
       "ok": true,
       "detail": ""
     },
@@ -615,7 +615,7 @@
     }
   ],
   "timings_ms": {
-    "sync_ms": 0.36,
-    "my_nas_update_ms": 0.19
+    "sync_ms": 0.39,
+    "my_nas_update_ms": 0.22
   }
 }

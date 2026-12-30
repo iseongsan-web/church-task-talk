@@ -1,0 +1,417 @@
+{
+  "passed": 81,
+  "failed": 0,
+  "total": 81,
+  "checks": [
+    {
+      "name": "서버 버전은 1.7.6 유지(이번 배포는 화면만 · gas-backend/Code.gs 변경 없음)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "프런트 v1.7.8 · sw v16(church-task-talk-v16) · ?v=1.7.8 자산 · 앱 v1.7.8 표시",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "sw.js: wt-auth-v1·wt-thumb-v1 보존 상수 유지(activate 정리에서 제외)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "app.js: nasIsgnasUri 가 정규형 isgnas://open/?path= 를 만든다(return 'isgnas://open/?path=' + encodeURIComponent)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "app.js: 「윈도우 탐색기로 열기」 액션의 data-uri 검사도 isgnas://open/?path= 정규형",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "하드코딩 사설 IP 없음 (Code.gs)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "하드코딩 사설 IP 없음 (app.js)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "하드코딩 사설 IP 없음 (index.html)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "하드코딩 사설 IP 없음 (sw.js)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "nasIsgnasUri(\\\\192.168.0.43) = isgnas://open/?path=%5C%5C192.168.0.43 (슬래시 정규형)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "nasIsgnasUri(\\\\192.168.0.43\\교회자료) = isgnas://open/?path=%5C%5C192.168.0.43%5C%EA%B5%90%ED%9A%8C%EC%9E%90%EB%A3%8C",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "nasIsgnasUri(\\\\192.168.0.43\\공유 폴더) — 공백 %20 · 한글 UTF-8",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "nasIsgnasUri 하위 경로(\\\\192.168.0.43\\업무자료\\2026년\\주간) · smb:// 변환 모두 isgnas://open/?path= 정규형",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "nasIsgnasUri: http(s)·빈 값·로컬 드라이브는 isgnas URI 를 만들지 않는다",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "URI 는 순수 ASCII · & · \" 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "setup cmd 는 입력과 무관하게 항상 같은 파일(교회 IP·경로 없음) · 순수 ASCII · CRLF",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Setup.cmd: base64 페이로드를 풀면 open_nas.ps1 과 바이트 그대로 일치(UTF-8 안전)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Setup.cmd: shell\\open\\command = powershell.exe … -File \"<LOCALAPPDATA>\\SeongsanNAS\\open_nas.ps1\" \"%1\" (리터럴 따옴표 · %1 안 삼켜짐)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Setup.cmd: HKCU 만(관리자 권한 없음) · URL Protocol · URL:Seongsan NAS Explorer Launcher",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "ps1: 순수 ASCII · CRLF · param([Parameter(Position=0)][string]$Uri) 유지",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "ps1: 스킴 정규식 ^isgnas://open/?\\?([^#]*&)?path= — 슬래시 있음(브라우저 정규형)·없음(v1.7.7 형) 둘 다 허용",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "ps1: path 값은 취약한 부분 문자열 자르기($u.Substring($prefix.Length)) 대신 (?:\\?|&)path=([^&#]+) 정규식으로 추출",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "ps1: UnescapeDataString 으로 디코드 ([string]$Matches[1])",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "ps1: 앞뒤 공백·따옴표(\" … \" · ' … ') 제거 — 브라우저/셸이 인용부호를 붙여 넘겨도 통과",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "ps1: param $Uri 가 비면 $args[0] 도 받는다(-File 인자 전달 방식 차이 대비)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "ps1: 거부 시 받은 원문(raw)을 last_error.txt 에 남긴다 — $raw = $u · 최대 300자 · 'raw: ' 줄",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "ps1: 거부 메시지 문구 유지(사용자가 v1.7.7 에서 본 문구 · 이제는 진짜 isgnas 가 아닌 링크에만)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "ps1: PowerShell 5.1 호환 — 코드(문자열·주석 제외)에 ?? · && · || · ? 삼항 · ::new( 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "ps1: 문자열 보간 실행 없음(Invoke-Expression · iex · cmd /c · & explorer 없음)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "ps1: explorer.exe 는 SystemRoot 경로 · ProcessStartInfo(UseShellExecute=$false) · 인자 \"…\" 로만 전달",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "ps1: 끝 백슬래시·슬래시 정리 · 제어문자 거부 · .. 거부 · UNC 허용 정규식 유지",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "ps1: 비밀번호·자격증명 저장 코드 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "ps1 에서 뽑은 정규식: 스킴 ^isgnas://open/?\\?([^#]*&)?path= · 파라미터 (?:\\?|&)path=([^&#]+)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "필수 허용: isgnas://open?path=%5C%5C192.168.0.43 → explorer 에 \"\\\\192.168.0.43\" 전달",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "필수 허용: isgnas://open/?path=%5C%5C192.168.0.43 → explorer 에 \"\\\\192.168.0.43\" 전달",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "필수 허용: isgnas://open/?path=%5C%5C192.168.0.43%5C%EA%B5%90%ED%9A%8C%EC%9E%90%EB%A3%8C → explorer 에 \"\\\\192.168.0.43\\교회자료\" 전달",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "필수 허용: \"isgnas://open/?path=%5C%5C192.168.0.43\" → explorer 에 \"\\\\192.168.0.43\" 전달",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "필수 허용: isgnas://open/?foo=bar&path=%5C%5C192.168.0.43 → explorer 에 \"\\\\192.168.0.43\" 전달",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "허용: 'isgnas://open/?path=%5C%5C192.168.0.43' → \"\\\\192.168.0.43\"",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "허용:   isgnas://open/?path=%5C%5C192.168.0.43   → \"\\\\192.168.0.43\"",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "허용:   \"isgnas://open/?path=%5C%5C192.168.0.43\"   → \"\\\\192.168.0.43\"",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "허용: ISGNAS://OPEN/?PATH=%5C%5C192.168.0.43 → \"\\\\192.168.0.43\"",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "허용: isgnas://open?foo=bar&path=%5C%5C192.168.0.43 → \"\\\\192.168.0.43\"",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "허용: isgnas://open/?a=1&b=2&path=%5C%5C192.168.0.43%5C%EC%97%85%EB%AC%B4 → \"\\\\192.168.0.43\\업무\"",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "허용: isgnas://open/?path=%5C%5C192.168.0.43%5C → \"\\\\192.168.0.43\"",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "허용: isgnas://open/?path=%5C%5C192.168.0.43%5C/ → \"\\\\192.168.0.43\"",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "허용: isgnas://open/?path=%5C%5C192.168.0.43%5C%EA%B5%90%ED%9A%8C%EC%9E%90%EB%A3%8C%5C/ → \"\\\\192.168.0.43\\교회자료\"",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "허용: isgnas://open/?path=\\\\192.168.0.43\\교회자료 → \"\\\\192.168.0.43\\교회자료\"",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "허용: isgnas://open/?path=%5C%5C192.168.0.43%5C%EA%B3%B5%EC%9C%A0%20%ED%8F%B4%EB%8D%94 → \"\\\\192.168.0.43\\공유 폴더\"",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "앱 생성 URI 통과(uri_root): isgnas://open/?path=%5C%5C192.168.0.43",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "앱 생성 URI 통과(uri_share): isgnas://open/?path=%5C%5C192.168.0.43%5C%EA%B5%90%ED%9A%8C%EC%9E%90%EB%A3%8C",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "앱 생성 URI 통과(uri_space): isgnas://open/?path=%5C%5C192.168.0.43%5C%EA%B3%B5%EC%9C%A0%20%ED%8F%B4%EB%8D%94",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "앱 생성 URI 통과(uri_sub): isgnas://open/?path=%5C%5C192.168.0.43%5C%EC%97%85%EB%AC%B4%EC%9E%90%EB%A3%8C%5C2026%EB%85%84%5C%EC%A3%BC%EA%B0%84",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "앱 생성 URI 통과(uri_smb): isgnas://open/?path=%5C%5C192.168.0.43%5C%EC%97%85%EB%AC%B4%EC%9E%90%EB%A3%8C",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "거부(prefix): 'http://iseongsan7.ipdisk.co.kr'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "거부(prefix): 'isgnas://open?pathx=%5C%5Cserver'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "거부(prefix): 'isgnas://open/?pathx=%5C%5Cserver'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "거부(prefix): 'isgnas://open/?foo=%5C%5Cserver'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "거부(prefix): 'isgnas://open/'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "거부(prefix): ''",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "거부(prefix): '\"isgnas://open/?path=%5C%5Cserver\"x'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "거부(no-path): 'isgnas://open/?path='",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "거부(no-path): 'isgnas://open/?path=&x=1'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "거부(len/trav): 'isgnas://open/?path=%5C%5Cserver%5C..%5Cx'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "거부(len/trav): 'isgnas://open/?path=%5C%5Cserver%5Cshare%5C..'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "거부(ctrl): 'isgnas://open/?path=%5C%5Cserver%5Cx%0A'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "거부(allowlist): 'isgnas://open/?path=C%3A%5CWindows'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "거부(allowlist): 'isgnas://open/?path=%5C%5Cserver%5Cshare%26calc.exe'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "거부(allowlist): 'isgnas://open/?path=%5C%5Cserver%5Cshare%7Ccalc'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "거부(allowlist): 'isgnas://open/?path=%5C%5Cserver%2Fshare'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "거부(len/trav): 'isgnas://open/?path=%5C%5C'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "거부(allowlist): 'isgnas://open/?path=%5C%5Cserver%5Cshare%22x'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "거부(allowlist): 'isgnas://open/?path=%5C%5Cserver%5Cshare%3Bx'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "거부 로그: 받은 원문이 raw 에 그대로 남는다(다음에 무엇이 오든 1초 안에 원인 확인)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "거부 로그: isgnas 가 아닌 인자도 raw 에 그대로 남는다(prefix 거부)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "거부 로그: 인용부호는 정리된 뒤의 원문이 남는다",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "거부 로그: 아주 긴 입력은 300자 + \"...\" 로 잘라 기록(파일 비대화 방지)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Uninstall.cmd: 순수 ASCII · HKCU\\Software\\Classes\\isgnas 삭제 · %LOCALAPPDATA%\\SeongsanNAS 삭제",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "저장된 myNas.pcPath(\\\\192.168.0.43\\교회자료) → isgnas://open/?path=%5C%5C192.168.0.43%5C%EA%B5%90%ED%9A%8C%EC%9E%90%EB%A3%8C",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "그 URI 를 ps1 규칙이 허용 → explorer 에 \\\\192.168.0.43\\교회자료 전달",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "브라우저 정규형 그대로(슬래시 포함)도 같은 폴더로 열림",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "generated": {
+    "setup_len": 5098,
+    "ps1_len": 2599,
+    "b64_lines": 7
+  }
+}

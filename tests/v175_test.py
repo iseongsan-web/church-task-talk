@@ -59,9 +59,9 @@ def main():
     sw_text = (ROOT / 'sw.js').read_text(encoding='utf-8')
     css_text = (ROOT / 'styles.css').read_text(encoding='utf-8')
     check('서버 버전 v1.7.6', "VERSION: '1.7.6'" in code_text)
-    check('프런트 v1.7.7 · sw v13 · ?v=1.7.7 자산',
-          "var APP_VERSION = '1.7.7'" in app_text and "CACHE_NAME = 'church-task-talk-v15'" in sw_text
-          and "SW_VERSION = '1.7.7'" in sw_text and 'app.js?v=1.7.7' in html_text and '앱 v1.7.7' in html_text)
+    check('프런트 v1.7.8 · sw v13 · ?v=1.7.8 자산',
+          "var APP_VERSION = '1.7.8'" in app_text and "CACHE_NAME = 'church-task-talk-v16'" in sw_text
+          and "SW_VERSION = '1.7.8'" in sw_text and 'app.js?v=1.7.8' in html_text and '앱 v1.7.8' in html_text)
     check('sw.js: wt-auth-v1·wt-thumb-v1 캐시 보존 상수 유지(activate 정리에서 제외)',
           "AUTH_CACHE_NAME = 'wt-auth-v1'" in sw_text and "THUMB_CACHE_NAME = 'wt-thumb-v1'" in sw_text
           and 'k !== AUTH_CACHE_NAME && k !== THUMB_CACHE_NAME' in sw_text)

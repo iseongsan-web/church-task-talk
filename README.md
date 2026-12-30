@@ -45,6 +45,15 @@
 | **알림함** | 앱 안 알림 목록(읽음 처리), 앱을 열고 있을 때도 새 알림을 로컬 알림으로 표시(웹 푸시 미지원 브라우저의 대체) |
 | **관리자** | 교역자·직원 추가(이름·직군·직분·관리자 권한)·초대 링크 복사·카톡용 문구·링크 재발급·정보(이름/직군/직분) 수정·비활성화·완전 삭제, 예배 시간 억제 구간 편집, 자료 폴더 이름 변경, VAPID/릴레이 상태 보기 |
 
+## v1.7.8 변경 사항
+
+| 기능 | 내용 |
+| --- | --- |
+| **isgnas://open/?path= 슬래시 정규형 (v1.7.8)** | 실제 Windows 브라우저에서 「윈도우 탐색기로 열기 ↗」 를 누르면 사용자 정의 스킴 주소가 **`isgnas://open/?path=…`**(open 뒤에 `/`)로 정규화되어 전달되는데, v1.7.7 `open_nas.ps1` 은 `isgnas://open?path=` 접두사만 허용해 「This is not an isgnas:// link…」 오류가 났습니다. 앱이 처음부터 정규형 **`isgnas://open/?path=<encodeURIComponent(UNC)>`** 를 만들고(`nasIsgnasUri` · 클릭 핸들러 `data-uri` 검사도 같이), `open_nas.ps1` 은 **`^isgnas://open/?\?([^#]*&)?path=`** 정규식으로 슬래시 있음/없음 둘 다(대소문자 무시) 받습니다. 예: `\\192.168.0.43\교회자료` → `isgnas://open/?path=%5C%5C192.168.0.43%5C%EA%B5%90%ED%9A%8C%EC%9E%90%EB%A3%8C` |
+| **open_nas.ps1 견고화 (v1.7.8)** | path 값은 부분 문자열 자르기 대신 **`(?:\?|&)path=([^&#]+)`** 로 뽑아 `[System.Uri]::UnescapeDataString` 로 디코드합니다(다른 쿼리 파라미터가 앞에 있어도 동작). 앞뒤 공백·따옴표(`" … "` · `' … '`) 제거, `$Uri` 가 비면 `$args[0]` 도 수용, 끝 `\`·`/` 정리 · 제어문자·`..`·비-UNC 거부 규칙은 그대로입니다. 거부·오류 때는 **받은 원문(raw · 최대 300자)을 `%LOCALAPPDATA%\SeongsanNAS\last_error.txt`** 에 남겨 다음에 무엇이 오든 1초 안에 원인을 볼 수 있습니다 |
+| **도우미 한 번 더 실행 안내 (v1.7.8)** | v1.7.7 도우미를 이미 설치한 PC 는 `%LOCALAPPDATA%\SeongsanNAS\open_nas.ps1` 이 예전 것이라, PC `NAS ↗` 시트에 「이전 버전에서 도우미를 이미 받았다면, 이번 버전에서 「⬇ 1회 연결 도우미 다운로드」를 한 번 더 받아 실행해 주세요」 안내를 추가했습니다(레지스트리 등록은 그대로, 파일만 새 버전으로 덮어씀) |
+| **화면만 배포 (v1.7.8)** | `app.js` `APP_VERSION 1.7.8` · `index.html` `?v=1.7.8` · `sw.js` `SW_VERSION 1.7.8` · `CACHE_NAME church-task-talk-v16`(`wt-auth-v1` · `wt-thumb-v1` 보존). **`gas-backend/Code.gs` 변경 없음 — 서버 1.7.6(Apps Script 버전 14) 그대로**, GitHub Pages `main` 만 배포. 전체 시험 **2,030/2,030 통과**(v178 81 + v177 86 + v177 UI 39 포함) |
+
 ## v1.7.7 변경 사항
 
 | 기능 | 내용 |
@@ -298,6 +307,7 @@ python3 tests/v176_test.py          # v1.7.6 백엔드 122개 확인(루트 UNC 
 python3 tests/v176_ui_test.py       # v1.7.6 UI 40개 확인(PC 루트 UNC 시트 · 모바일 http 시트 「열기 ↗」 · 설정 덮어쓰기 · 인라인 오류 · 관리자 편집 · <100ms)
 python3 tests/v177_test.py          # v1.7.7 검증 86개 확인(isgnas:// URI · SeongsanNAS_Setup.cmd ASCII·HKCU·base64→open_nas.ps1 · PS 5.1·UNC 허용/거부 규칙 재현 · Uninstall.cmd · 서버 1.7.6 유지)
 python3 tests/v177_ui_test.py       # v1.7.7 UI 39개 확인(PC 1클릭 버튼·도우미 다운로드 2종·한글/공백 폴더 URI·http 열기 유지·모바일 그대로·오류 0)
+python3 tests/v178_test.py          # v1.7.8 검증 81개 확인(isgnas://open/?path= 슬래시 정규형 · path 파라미터 추출 · 따옴표/공백 정리 · $args[0] · 거부 raw 로그 · 필수 허용 5사례·허용 11·거부 19 재현)
 python3 tests/backup_test.py        # NAS 백업 스크립트 38개 확인(정적 검사 + 규칙 미러 시뮬레이션)
 python3 tests/rooms_test.py         # 다중 채팅방 백엔드 97개 확인(채팅방 시트·rooms.list/create/update·1:1 중복 방지·멤버 전용 격리·푸시 수신자·task.assign·보관·정렬·안 읽음·근무시간)
 python3 tests/rooms_ui_test.py      # 다중 채팅방·일정·행정도우미 UI 58개 확인(6탭 390px·목록·만들기 시트 프리셋·1:1·방 설정·배정 미리 선택·알림 딥링크·월간 달력·흰색 불투명 시트·데스크톱 1280, 스크린샷 rooms-01~05)
@@ -313,4 +323,4 @@ python3 tests/calendar_test.py      # 일정·행정도우미 백엔드 29개 �
 - 선택된 파일 목록은 `max-height` 스크롤 영역에 **총 N개 · 용량** 요약과 **전체 비우기** 버튼과 함께 표시됩니다. 10MB를 넘는 파일은 칩에 **드라이브 직접** 배지가 붙고, 전송 시 브라우저가 공유드라이브로 직접 청크 업로드합니다.
 - 전송 중에는 진행 바와 `파일 3/12 · 42% · 공유드라이브 직접 업로드 중` 상태가 표시되고, 업로드 중 탭을 닫으려 하면 브라우저가 이탈 경고(`beforeunload`)를 띄웁니다. 중간에 실패하면 「남은 파일 다시 시도」 버튼으로 멈춘 파일부터 이어서 올립니다(이미 만들어진 업무·메시지에 그대로 붙음).
 - 업무 상세 대화방의 댓글 입력 영역(`.composer`)에도 파일을 끌어다 놓을 수 있습니다.
-- v1.5.0 부터 앱 핵심 파일은 **network-first** 라 새 배포가 바로 반영됩니다. 그래도 `index.html` 의 자산 쿼리(`?v=1.7.7`)와 `sw.js` 의 `CACHE_NAME`(`church-task-talk-v15`), `app.js` 의 `APP_VERSION` 은 함께 올립니다. `gas-backend/Code.gs` 의 `APP.VERSION` 은 서버 변경이 있을 때만 올립니다(v1.7.7 은 화면만 배포 — 서버 1.7.6 유지).
+- v1.5.0 부터 앱 핵심 파일은 **network-first** 라 새 배포가 바로 반영됩니다. 그래도 `index.html` 의 자산 쿼리(`?v=1.7.8`)와 `sw.js` 의 `CACHE_NAME`(`church-task-talk-v16`), `app.js` 의 `APP_VERSION` 은 함께 올립니다. `gas-backend/Code.gs` 의 `APP.VERSION` 은 서버 변경이 있을 때만 올립니다(v1.7.7·v1.7.8 은 화면만 배포 — 서버 1.7.6 유지).

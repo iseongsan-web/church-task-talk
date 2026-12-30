@@ -5,7 +5,7 @@
   /* =====================================================================
    * 0. 상수·상태
    * ===================================================================== */
-  var APP_VERSION = '1.7.7';   // index.html 의 ?v=1.7.7 · sw.js CACHE_NAME v15 · gas-backend APP.VERSION 은 1.7.6 유지(v1.7.7 은 화면만)
+  var APP_VERSION = '1.7.8';   // index.html 의 ?v=1.7.8 · sw.js CACHE_NAME v16 · gas-backend APP.VERSION 은 1.7.6 유지(v1.7.8 은 화면만)
   var SW_RELOAD_KEY = 'wt_sw_reloaded_at';
   var DEFAULT_API_URL = 'https://script.google.com/macros/s/AKfycbyX6-iEgmtZHEd11DFt9N85uL4x3GZJ6kAoGBKR3BKiogp_vKVE998UaboAuPJOOhae/exec';
   var LS_TOKEN = 'wt_token_v1';
@@ -624,16 +624,19 @@
     lines.push('start "" "' + win + '"');
     return lines.join('\r\n');
   }
-  /* v1.7.7: isgnas:// 프로토콜 URI — UNC(\\서버 또는 \\서버\공유폴더)만 · path= 는 encodeURIComponent(경로) */
+  /* v1.7.8: isgnas:// 프로토콜 URI — UNC(\\서버 또는 \\서버\공유폴더)만 · path= 는 encodeURIComponent(경로)
+   *  · 브라우저(Chromium)는 사용자 정의 스킴 주소를 정규화하며 open 뒤에 `/` 를 넣는다(v1.7.7 의 isgnas://open?path=
+   *    은 실제 Windows 브라우저에서 isgnas://open/?path= 로 전달됨) → 처음부터 정규형인 isgnas://open/?path= 를 만든다. */
   function nasIsgnasUri(win) {
     var w = nasPcWindowsPath(win);
     if (w.indexOf('\\\\') !== 0 || w.length < 3) return '';
-    return 'isgnas://open?path=' + encodeURIComponent(w);
+    return 'isgnas://open/?path=' + encodeURIComponent(w);
   }
-  /* v1.7.7: 1회 연결 도우미가 설치하는 PowerShell 실행기(open_nas.ps1).
-   *  · 순수 ASCII(한글 공유폴더는 %1 의 URL 인코딩을 UnescapeDataString 으로 풀어서 처리)
-   *  · PowerShell 5.1 호환 문법만 사용(?? · && · 삼항연산자 없음)
-   *  · isgnas://open?path= 만 허용 → URL 디코드 → 제어문자 · .. · 비-UNC 거부 → ProcessStartInfo 로 explorer.exe 실행(문자열 보간 없음)
+  /* v1.7.8: 1회 연결 도우미가 설치하는 PowerShell 실행기(open_nas.ps1).
+   *  · 순수 ASCII · PowerShell 5.1 호환 문법만 사용(?? · && · || · 삼항연산자 없음)
+   *  · isgnas://open/?path= (브라우저 정규형) 과 isgnas://open?path= 둘 다 허용(대소문자 무시 · 앞뒤 공백·따옴표 제거)
+   *  · path 값은 (?:\?|&)path=([^&#]+) 로 뽑아 UnescapeDataString 으로 디코드 → 제어문자 · .. · 비-UNC 거부
+   *  · 거부·오류 때 받은 원문(raw, 최대 300자)을 %LOCALAPPDATA%\SeongsanNAS\last_error.txt 에 남긴다
    *  · 비밀번호·자격증명 저장 없음 · 관리자 권한 불필요 · 서버 주소 하드코딩 없음 */
   function nasOpenPs1Script() {
     var L = [
@@ -641,13 +644,15 @@
       '# No admin rights are needed and no password or credential is stored here.',
       'param([Parameter(Position=0)][string]$Uri = \'\')',
       '$ErrorActionPreference = \'Stop\'',
-      '$prefix = \'isgnas://open?path=\'',
       '$dir = Join-Path $env:LOCALAPPDATA \'SeongsanNAS\'',
+      '$raw = \'\'',
       '',
       'function Stop-WithMessage([string]$message) {',
       '    try {',
       '        if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }',
-      '        Set-Content -LiteralPath (Join-Path $dir \'last_error.txt\') -Value ((Get-Date -Format \'yyyy-MM-dd HH:mm:ss\') + \' \' + $message) -Encoding UTF8',
+      '        $lines = @((Get-Date -Format \'yyyy-MM-dd HH:mm:ss\') + \' \' + $message)',
+      '        if ($raw) { $lines += (\'raw: \' + $raw) }',
+      '        Set-Content -LiteralPath (Join-Path $dir \'last_error.txt\') -Value $lines -Encoding UTF8',
       '    } catch { }',
       '    try {',
       '        Add-Type -AssemblyName PresentationFramework',
@@ -658,13 +663,20 @@
       '',
       'try {',
       '    $u = [string]$Uri',
-      '    if ($u.Length -le $prefix.Length -or -not $u.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) {',
+      '    if ([string]::IsNullOrWhiteSpace($u) -and $args.Count -gt 0) { $u = [string]$args[0] }',
+      '    $u = $u.Trim()',
+      '    while ($u.Length -ge 2 -and (($u[0] -eq [char]34 -and $u[$u.Length - 1] -eq [char]34) -or ($u[0] -eq [char]39 -and $u[$u.Length - 1] -eq [char]39))) {',
+      '        $u = $u.Substring(1, $u.Length - 2).Trim()',
+      '    }',
+      '    $raw = $u',
+      '    if ($raw.Length -gt 300) { $raw = $raw.Substring(0, 300) + \'...\' }',
+      '    if ($u -notmatch \'^isgnas://open/?\\?([^#]*&)?path=\') {',
       '        Stop-WithMessage \'This is not an isgnas:// link. Open the NAS with the Explorer button in the task app.\'',
       '    }',
-      '    $enc = $u.Substring($prefix.Length)',
-      '    $path = [System.Uri]::UnescapeDataString($enc)',
+      '    if ($u -notmatch \'(?:\\?|&)path=([^&#]+)\') { Stop-WithMessage \'The isgnas:// link has no path= value.\' }',
+      '    $path = [System.Uri]::UnescapeDataString([string]$Matches[1])',
       '    if ($path -match \'[\\x00-\\x1f\\x7f]\') { Stop-WithMessage \'The NAS path contains control characters.\' }',
-      '    $path = $path.TrimEnd([char]92)',
+      '    $path = $path.TrimEnd([char[]]@([char]92, [char]47))',
       '    if ($path.Length -lt 3 -or $path -match \'\\\\\\.\\.(\\\\|$)\') { Stop-WithMessage \'The NAS path contains ".." and was rejected.\' }',
       '    $rx = \'^\\\\\\\\[A-Za-z0-9._-]+(?:\\\\[^\\\\/:*?"<>|&;$()`\'\'{}\\r\\n]+)*$\'',
       '    if ($path -notmatch $rx) { Stop-WithMessage \'Only a UNC path (\\\\server or \\\\server\\share) can be opened.\' }',
@@ -826,7 +838,7 @@
         '<div class="field-label">PC 내부 접속망 경로 <span class="hint">Windows 탐색기에서 열 폴더</span></div>' +
         '<div class="nas-smb-path nas-pc-path" id="nasPcPathText">' + esc(win) + '</div>' +
         (protoUri ? '<a class="btn btn-yellow btn-block nas-oneclick-btn" id="nasPcOpenBtn" href="' + esc(protoUri) + '" data-action="open-nas-pc-proto" data-uri="' + esc(protoUri) + '" role="button">윈도우 탐색기로 열기 ↗</a>' : '') +
-        '<p class="nas-oneclick-note" id="nasPcOneclickNote">처음 딱 1번만 <b>「1회 연결 도우미」</b>를 실행하면 그 다음부터 이 버튼으로 탐색기가 바로 열려요.<br><span class="nas-sec-tag">관리자 권한 불필요 · 비밀번호 저장 없음</span></p>' +
+        '<p class="nas-oneclick-note" id="nasPcOneclickNote">처음 딱 1번만 <b>「1회 연결 도우미」</b>를 실행하면 그 다음부터 이 버튼으로 탐색기가 바로 열려요.<br><span class="nas-sec-tag">관리자 권한 불필요 · 비밀번호 저장 없음</span><br><span class="nas-rerun-hint" id="nasPcRerunHint">이전 버전에서 도우미를 이미 받았다면, 이번 버전에서 <b>「⬇ 1회 연결 도우미 다운로드」</b>를 한 번 더 받아 실행해 주세요. 설치된 실행기가 새 버전으로 바뀝니다.</span></p>' +
         '<div class="row nas-setup-row">' +
         '<button type="button" class="btn btn-soft btn-sm" id="nasSetupDownloadBtn" data-action="download-nas-setup">⬇ 1회 연결 도우미 다운로드</button>' +
         '<button type="button" class="btn btn-ghost btn-sm nas-uninstall-link" id="nasUninstallDownloadBtn" data-action="download-nas-uninstall">연결 해제</button>' +
@@ -6945,8 +6957,8 @@
         break;
       }
       case 'open-nas-pc-proto': {
-        // v1.7.7: <a href="isgnas://open?path=..."> 의 기본 이동을 그대로 둔다(브라우저가 연결 도우미 실행 · preventDefault 금지).
-        if (String(t.getAttribute('data-uri') || '').indexOf('isgnas://open?path=') !== 0) break;
+        // v1.7.8: <a href="isgnas://open/?path=..."> 의 기본 이동을 그대로 둔다(브라우저가 연결 도우미 실행 · preventDefault 금지).
+        if (String(t.getAttribute('data-uri') || '').indexOf('isgnas://open/?path=') !== 0) break;
         toast('탐색기로 여는 중… 처음이면 「1회 연결 도우미」를 먼저 실행해 주세요.', 3200);
         break;
       }

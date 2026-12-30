@@ -65,13 +65,13 @@ def main():
     sw_text = (ROOT / 'sw.js').read_text(encoding='utf-8')
     app_text = (ROOT / 'app.js').read_text(encoding='utf-8')
     css_text = (ROOT / 'styles.css').read_text(encoding='utf-8')
-    check('index.html: ?v=1.7.7 자산·앱 v1.7.7',
-          'app.js?v=1.7.7' in html_text and 'styles.css?v=1.7.7' in html_text and 'manifest.json?v=1.7.7' in html_text and '앱 v1.7.7' in html_text)
-    check('sw.js: v14 캐시·SW_VERSION 1.7.7·?v=1.7.7 셸·wt-auth-v1·wt-thumb-v1 보존',
-          "CACHE_NAME = 'church-task-talk-v15'" in sw_text and "SW_VERSION = '1.7.7'" in sw_text and './app.js?v=1.7.7' in sw_text
+    check('index.html: ?v=1.7.8 자산·앱 v1.7.8',
+          'app.js?v=1.7.8' in html_text and 'styles.css?v=1.7.8' in html_text and 'manifest.json?v=1.7.8' in html_text and '앱 v1.7.8' in html_text)
+    check('sw.js: v14 캐시·SW_VERSION 1.7.8·?v=1.7.8 셸·wt-auth-v1·wt-thumb-v1 보존',
+          "CACHE_NAME = 'church-task-talk-v16'" in sw_text and "SW_VERSION = '1.7.8'" in sw_text and './app.js?v=1.7.8' in sw_text
           and "AUTH_CACHE_NAME = 'wt-auth-v1'" in sw_text and "THUMB_CACHE_NAME = 'wt-thumb-v1'" in sw_text)
     check('app.js: v1.7.6 루트 UNC·http 헬퍼·인라인 오류·열기 액션',
-          "var APP_VERSION = '1.7.7'" in app_text and 'function nasPcIsRootUnc' in app_text and 'function nasMobileIsWebUrl' in app_text
+          "var APP_VERSION = '1.7.8'" in app_text and 'function nasPcIsRootUnc' in app_text and 'function nasMobileIsWebUrl' in app_text
           and "case 'open-nas-mobile-url'" in app_text and 'function setNasFormError' in app_text and 'function setAdminNasError' in app_text)
     check('styles.css: v1.7.6 .form-error 인라인 오류 스타일', '.form-error' in css_text and '.form-error[hidden]' in css_text)
 
@@ -141,7 +141,7 @@ def main():
         pc.set_default_timeout(30000)
         pc.goto(BASE + '#token=' + tp1)
         pc.wait_for_selector('.rooms-view .room-item[data-room-id="group"]')
-        check('PC 1280: 상단 v1.7.7 · 헤더 NAS ↗ 표시(공통 기본값 있음)', pc.inner_text('#topbarVer').strip() == 'v1.7.7' and pc.is_visible('#topBarNas'), pc.inner_text('#topBar'))
+        check('PC 1280: 상단 v1.7.8 · 헤더 NAS ↗ 표시(공통 기본값 있음)', pc.inner_text('#topbarVer').strip() == 'v1.7.8' and pc.is_visible('#topBarNas'), pc.inner_text('#topBar'))
 
         op = sync_open_ms(pc, '#topBarNas', "document.getElementById('nasPcPanel')")
         TIMINGS['pc_modal_open_ms'] = op['ms']
@@ -191,7 +191,7 @@ def main():
         mob.set_default_timeout(30000)
         mob.goto(BASE + '#token=' + tp1)
         mob.wait_for_selector('.rooms-view .room-item[data-room-id="group"]')
-        check('모바일 390: 상단 v1.7.7 · 헤더 NAS ↗ 표시', mob.inner_text('#topbarVer').strip() == 'v1.7.7' and mob.is_visible('#topBarNas'))
+        check('모바일 390: 상단 v1.7.8 · 헤더 NAS ↗ 표시', mob.inner_text('#topbarVer').strip() == 'v1.7.8' and mob.is_visible('#topBarNas'))
 
         op = sync_open_ms(mob, '#topBarNas', "document.getElementById('nasMobilePanel')")
         TIMINGS['mobile_modal_open_ms'] = op['ms']

@@ -890,6 +890,9 @@ a.att-open-drive { color: #1e4eb5; font-weight: 800; font-size: 11.5px; text-dec
 .nas-oneclick-note { margin: 8px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--ink-2); word-break: keep-all; }
 .nas-oneclick-note b { font-weight: 800; color: var(--ink); }
 .nas-sec-tag { display: inline-block; margin-top: 3px; font-size: 11px; font-weight: 700; color: #146c33; background: #dcf2e3; border-radius: 999px; padding: 2px 7px; }
+/* v1.7.8: 예전 도우미(open_nas.ps1 v1.7.7)를 이미 설치한 PC — 이번 버전에서 한 번 더 받아 실행하라는 안내 */
+.nas-rerun-hint { display: block; margin-top: 4px; font-size: 11.5px; line-height: 1.5; color: var(--ink-2); }
+.nas-rerun-hint b { font-weight: 800; color: var(--ink); }
 .nas-setup-row { gap: 6px; margin-top: 8px; flex-wrap: wrap; align-items: center; }
 .nas-setup-row .btn { flex: 0 0 auto; }
 .nas-uninstall-link { font-size: 11.5px; color: var(--sub); padding-left: 8px; padding-right: 8px; text-decoration: underline; }
