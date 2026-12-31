@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""v1.8.0 UI 검증 — PC 내부망(내부 접속망)·모바일 FTP 분리 NAS 시트, 설정 두 칸, 관리자 멤버별 편집.
+"""v1.8.1 UI 검증 — PC 내부망(내부 접속망)·모바일 FTP 분리 NAS 시트, 설정 두 칸, 관리자 멤버별 편집.
  · PC 1280×800: NAS ↗ → PC 내부 접속망 시트(UNC 경로·복사·.bat 명령·Win+R 안내·<100ms)
    · http(s) PC 주소면 「열기 ↗」 동작(window.open) · smb:// 는 UNC 로 변환 표시
  · 모바일 390×844: NAS ↗ → 휴대폰 FTP 시트(FTP 주소·포트·폴더 경로·아이디 각각 1탭 복사·FTP 앱으로 열기·<100ms)
@@ -65,15 +65,15 @@ def main():
     sw_text = (ROOT / 'sw.js').read_text(encoding='utf-8')
     app_text = (ROOT / 'app.js').read_text(encoding='utf-8')
     css_text = (ROOT / 'styles.css').read_text(encoding='utf-8')
-    check('index.html: ?v=1.8.0 자산·앱 v1.8.0',
-          'app.js?v=1.8.0' in html_text and 'styles.css?v=1.8.0' in html_text and 'manifest.json?v=1.8.0' in html_text and '앱 v1.8.0' in html_text)
-    check('sw.js: v13 캐시·SW_VERSION 1.8.0·?v=1.8.0 셸·wt-auth-v1·wt-thumb-v1 보존',
-          "CACHE_NAME = 'church-task-talk-v18'" in sw_text and "SW_VERSION = '1.8.0'" in sw_text and './app.js?v=1.8.0' in sw_text
+    check('index.html: ?v=1.8.1 자산·앱 v1.8.1',
+          'app.js?v=1.8.1' in html_text and 'styles.css?v=1.8.1' in html_text and 'manifest.json?v=1.8.1' in html_text and '앱 v1.8.1' in html_text)
+    check('sw.js: v13 캐시·SW_VERSION 1.8.1·?v=1.8.1 셸·wt-auth-v1·wt-thumb-v1 보존',
+          "CACHE_NAME = 'church-task-talk-v19'" in sw_text and "SW_VERSION = '1.8.1'" in sw_text and './app.js?v=1.8.1' in sw_text
           and "AUTH_CACHE_NAME = 'wt-auth-v1'" in sw_text and "THUMB_CACHE_NAME = 'wt-thumb-v1'" in sw_text)
-    check('app.js: v1.8.0 분리 NAS 함수·기기 판별·PC/FTP 패널',
-          "var APP_VERSION = '1.8.0'" in app_text and 'function renderNasPcPanel' in app_text and 'function renderNasMobilePanel' in app_text
+    check('app.js: v1.8.1 분리 NAS 함수·기기 판별·PC/FTP 패널',
+          "var APP_VERSION = '1.8.1'" in app_text and 'function renderNasPcPanel' in app_text and 'function renderNasMobilePanel' in app_text
           and 'function isMobileNasDevice' in app_text and 'function parseNasFtpUrl' in app_text and 'function nasPcBatSnippet' in app_text)
-    check('styles.css: v1.8.0 NAS 탭·패널·행 스타일', '.nas-device-tabs' in css_text and '.nas-info-row' in css_text and '.nas-section-pc' in css_text)
+    check('styles.css: v1.8.1 NAS 탭·패널·행 스타일', '.nas-device-tabs' in css_text and '.nas-info-row' in css_text and '.nas-section-pc' in css_text)
 
     server = start_server()
     env = T.Env()
@@ -144,7 +144,7 @@ def main():
         pc.set_default_timeout(30000)
         pc.goto(BASE + '#token=' + tp1)
         pc.wait_for_selector('.rooms-view .room-item[data-room-id="group"]')
-        check('PC 1280: 상단 v1.8.0 · 헤더 NAS ↗ 버튼 표시', pc.inner_text('#topbarVer').strip() == 'v1.8.0' and pc.is_visible('#topBarNas'), pc.inner_text('#topBar'))
+        check('PC 1280: 상단 v1.8.1 · 헤더 NAS ↗ 버튼 표시', pc.inner_text('#topbarVer').strip() == 'v1.8.1' and pc.is_visible('#topBarNas'), pc.inner_text('#topBar'))
 
         op = sync_open_ms(pc, '#topBarNas', "document.getElementById('nasPcPanel')")
         TIMINGS['pc_modal_open_ms'] = op['ms']
@@ -230,7 +230,7 @@ def main():
         mob.set_default_timeout(30000)
         mob.goto(BASE + '#token=' + tp1)
         mob.wait_for_selector('.rooms-view .room-item[data-room-id="group"]')
-        check('모바일 390: 상단 v1.8.0 · 헤더 NAS ↗ 표시', mob.inner_text('#topbarVer').strip() == 'v1.8.0' and mob.is_visible('#topBarNas'))
+        check('모바일 390: 상단 v1.8.1 · 헤더 NAS ↗ 표시', mob.inner_text('#topbarVer').strip() == 'v1.8.1' and mob.is_visible('#topBarNas'))
 
         op = sync_open_ms(mob, '#topBarNas', "document.getElementById('nasMobilePanel')")
         TIMINGS['mobile_modal_open_ms'] = op['ms']
@@ -450,7 +450,7 @@ def main():
     report = {'passed': passed, 'failed': failed, 'total': len(CHECKS), 'checks': CHECKS, 'timings_ms': TIMINGS}
     (ROOT / 'tests' / 'v175_ui_report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
     print('\n[타이밍 ms] ' + json.dumps(TIMINGS, ensure_ascii=False))
-    print(f'\n=== v1.8.0 UI 결과: {passed}/{len(CHECKS)} 통과, 실패 {failed} ===')
+    print(f'\n=== v1.8.1 UI 결과: {passed}/{len(CHECKS)} 통과, 실패 {failed} ===')
     return 0 if failed == 0 else 1
 
 

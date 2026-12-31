@@ -4,27 +4,27 @@
   "total": 39,
   "checks": [
     {
-      "name": "index.html: ?v=1.8.0 자산·앱 v1.8.0",
+      "name": "index.html: ?v=1.8.1 자산·앱 v1.8.1",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "sw.js: v16 캐시·SW_VERSION 1.8.0·?v=1.8.0 셸·wt-auth-v1·wt-thumb-v1 보존",
+      "name": "sw.js: v16 캐시·SW_VERSION 1.8.1·?v=1.8.1 셸·wt-auth-v1·wt-thumb-v1 보존",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "app.js: v1.8.0 isgnas 1클릭·1회 연결 도우미 함수·액션",
+      "name": "app.js: v1.8.1 isgnas 1클릭·1회 연결 도우미 함수·액션",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "styles.css: v1.8.0 1클릭 버튼 스타일",
+      "name": "styles.css: v1.8.1 1클릭 버튼 스타일",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "PC 1280: 상단 v1.8.0 · 헤더 NAS ↗ 표시",
+      "name": "PC 1280: 상단 v1.8.1 · 헤더 NAS ↗ 표시",
       "ok": true,
       "detail": ""
     },
@@ -154,7 +154,7 @@
       "detail": ""
     },
     {
-      "name": "모바일 390: 상단 v1.8.0 · 헤더 NAS ↗ 표시",
+      "name": "모바일 390: 상단 v1.8.1 · 헤더 NAS ↗ 표시",
       "ok": true,
       "detail": ""
     },
@@ -202,6 +202,6 @@
   "timings_ms": {
     "pc_modal_open_ms": 1.5,
     "setup_download_bytes": 5098,
-    "mobile_modal_open_ms": 1.1
+    "mobile_modal_open_ms": 1.3
   }
 }

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""v1.8.0 UI 검증 — 실제 브라우저(Playwright 390×844)에서 폴링 중복 방지·썸네일 묶음·캐시 확인.
+"""v1.8.1 UI 검증 — 실제 브라우저(Playwright 390×844)에서 폴링 중복 방지·썸네일 묶음·캐시 확인.
 
- · 정적: index.html ?v=1.8.0 · sw.js church-task-talk-v18 · app.js APP_VERSION 1.8.0 · 폴링 약속·가드·attImgInView
+ · 정적: index.html ?v=1.8.1 · sw.js church-task-talk-v19 · app.js APP_VERSION 1.8.1 · 폴링 약속·가드·attImgInView
  · A. 채팅방 목록(rooms.list): 응답을 붙잡아 둔 동안 focus·visibilitychange 를 여러 번 보내도 rooms.list 요청은 1건(진행 중이면 새 요청 0)
       → 응답을 풀면 다음 폴링이 이어서 나온다
  · B. 업무 대화방(task.poll): 열려 있는 동안 응답을 붙잡고 focus·visibilitychange → task.poll 1건 · 응답 풀면 다음 폴링 이어짐
@@ -104,7 +104,7 @@ def main():
     task = env.ok('task.create', admin_token, title='주보 접기 확인', content='이번 주 주보를 접어 주세요.', targetIds=[p1['id']], clientMsgId='v179ui-task-1')
 
     # 전체 채팅방: 글 1개 + 사진 14장을 각각 다른 메시지로 (화면에 다 안 들어가는 길이 — 맨 아래 사진이 화면에 보인다)
-    env.ok('group.post', admin_token, body='v1.8.0 사진 14장 시험 — 아래 사진부터 보여야 합니다.', attachments=[], clientMsgId='v179ui-seed-0')
+    env.ok('group.post', admin_token, body='v1.8.1 사진 14장 시험 — 아래 사진부터 보여야 합니다.', attachments=[], clientMsgId='v179ui-seed-0')
     palette = [(220, 80, 80), (80, 160, 220), (90, 190, 120), (230, 170, 60), (180, 90, 200), (60, 200, 200), (200, 120, 60)]
     photo_atts = []
     for i in range(14):
@@ -365,7 +365,7 @@ def main():
     failed = len(CHECKS) - passed
     report = {'passed': passed, 'failed': failed, 'total': len(CHECKS), 'checks': CHECKS, 'timings': TIMINGS}
     (ROOT / 'tests' / 'v179_ui_report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
-    print(f'\n=== v1.8.0 UI 결과: {passed}/{len(CHECKS)} 통과, 실패 {failed} ===')
+    print(f'\n=== v1.8.1 UI 결과: {passed}/{len(CHECKS)} 통과, 실패 {failed} ===')
     try:
         server.shutdown()
     except Exception:  # noqa

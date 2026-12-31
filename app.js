@@ -5,7 +5,7 @@
   /* =====================================================================
    * 0. 상수·상태
    * ===================================================================== */
-  var APP_VERSION = '1.8.0';   // index.html 의 ?v=1.8.0 · sw.js CACHE_NAME v18 · gas-backend APP.VERSION 1.8.0(업무일지·교적 연동 1차 MVP 포함이라 함께 배포)
+  var APP_VERSION = '1.8.1';   // index.html 의 ?v=1.8.1 · sw.js CACHE_NAME v19 · gas-backend APP.VERSION 1.8.1(일지 담당 부서·교구 설정 포함이라 함께 배포)
   var SW_RELOAD_KEY = 'wt_sw_reloaded_at';
   var DEFAULT_API_URL = 'https://script.google.com/macros/s/AKfycbyX6-iEgmtZHEd11DFt9N85uL4x3GZJ6kAoGBKR3BKiogp_vKVE998UaboAuPJOOhae/exec';
   var LS_TOKEN = 'wt_token_v1';

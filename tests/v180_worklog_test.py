@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""v1.8.0 업무일지·교적 연동 1차 MVP 검증 — 가상(더미) 데이터만 사용합니다.
+"""v1.8.1 업무일지·교적 연동 1차 MVP 검증 — 가상(더미) 데이터만 사용합니다.
 
 AI 회의실 5대 엣지 케이스 + 2026-12-31 사용자 확정 정책 4가지:
   ① 동명이인 오선택·수정(REASSIGN_MEMBER — 옛 연결·이력 취소, 새 연결·이력, 감사 기록, 상세 이동)
@@ -84,8 +84,8 @@ def main():
     # =================================================================
     # ⓪ 정적 — 버전·정책 상수·기존 스키마 불변
     # =================================================================
-    check("Code.gs: WORKLOG_VERSION '1.8.0' · 서버 APP.VERSION 1.8.0 (v1.8.0 라이브 배포)",
-          "var WORKLOG_VERSION = '1.8.0';" in code_text and "VERSION: '1.8.0'" in code_text and "WORKLOG_VERSION: '1.8.0'" in code_text)
+    check("Code.gs: WORKLOG_VERSION '1.8.0'(모듈 버전 유지) · 서버 APP.VERSION 1.8.1",
+          "var WORKLOG_VERSION = '1.8.0';" in code_text and "VERSION: '1.8.1'" in code_text and "WORKLOG_VERSION: '1.8.0'" in code_text)
     check("정책 3: 보존 기간 상수 RETENTION_YEARS 3 · RETENTION_DAYS 1095",
           'RETENTION_YEARS: 3' in code_text and 'RETENTION_DAYS: 1095' in code_text and 'APPROVED_EDIT_KEEPS_APPROVAL: true' in code_text)
     check("정책 1: 과거 이력 허용 역할 PAST_HISTORY_ROLES = ['담임목사','행정목사'] · name 키 금지(NAME_AS_KEY: false)",
@@ -104,12 +104,12 @@ def main():
           schema == expected_schema and 'var WORKLOG_SHEETS = {' in code_text, schema)
     acts = ['worklog.list', 'worklog.get', 'worklog.saveDraft', 'worklog.submit', 'worklog.update', 'worklog.delete',
             'worklog.reassignMember', 'worklog.audit.list', 'member.search', 'pastoral.history', 'pastoral.detail.get']
-    check("API_ACTIONS 에 v1.8.0 API 11종 등록",
+    check("API_ACTIONS 에 v1.8.1 API 11종 등록",
           all(("'%s':" % a) in code_text for a in acts), [a for a in acts if ("'%s':" % a) not in code_text])
     check("CacheService 스냅샷 캐시 우회: 업무일지 표는 wlRead_ 만 사용(snapshotPut_/cachePutBig_ 미호출)",
           'function wlRead_(key)' in code_text and 'snapshotPut_(key, rows)' not in code_text.split('var WORKLOG_SHEETS = {', 1)[1].split('var API_ACTIONS = {', 1)[0])
-    check("README: v1.8.0 1차 MVP 절 · 보존 3년(1095일) · 상담 상세 제한 저장소 · 정책 4가지 문서화",
-          '## v1.8.0' in readme and 'RETENTION_DAYS = 1095' in readme and 'WORKLOG_RESTRICTED_DB_ID' in readme
+    check("README: v1.8.1 1차 MVP 절 · 보존 3년(1095일) · 상담 상세 제한 저장소 · 정책 4가지 문서화",
+          '## v1.8.1' in readme and 'RETENTION_DAYS = 1095' in readme and 'WORKLOG_RESTRICTED_DB_ID' in readme
           and '담임목사' in readme and '행정목사' in readme and 'approval_preserved' in readme and 'member_id' in readme)
 
     env = T.Env()
@@ -642,7 +642,7 @@ def main():
     failed = len(CHECKS) - passed
     report = {'passed': passed, 'failed': failed, 'total': len(CHECKS), 'checks': CHECKS}
     (HERE / 'v180_worklog_report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
-    print(f'\n=== v1.8.0 업무일지·교적 검증: {passed}/{len(CHECKS)} 통과, 실패 {failed} ===')
+    print(f'\n=== v1.8.1 업무일지·교적 검증: {passed}/{len(CHECKS)} 통과, 실패 {failed} ===')
     return 0 if failed == 0 else 1
 
 

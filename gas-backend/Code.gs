@@ -45,14 +45,19 @@
  *    API worklog.list/get/saveDraft/submit/update/delete/reassignMember/audit.list · member.search · pastoral.history/detail.get ·
  *    교적 member_id 서버 발급 불변 PK · 이동 전 과거 이력은 담임목사·행정목사만 · 결재 유지 · 보존 3년(1095일)
  *
+ *  · v1.8.1 (2026-12-31 라이브 배포 · Apps Script 버전 17): 일지 담당 부서·교구 설정 — 관리자 일지권한(SCOPES) 편집 UI/API
+ *    (worklog.scopes.list·update · SCOPE_UPDATE before/after 감사 · 수식 주입 거부 · 교역자 공통 라벨 경고) ·
+ *    본인 표시 담당 부서·교구(profile.assignment.get·update · 일지표시설정 시트 · 권한 필드/타인 FORBIDDEN · SCOPES 불변) ·
+ *    시트 스키마 변경 없음(새 시트 일지표시설정은 지연 생성)
+ *
  * 공개 저장소에 비밀값(토큰·시트 ID)을 두지 않습니다. 모든 설정은 ScriptProperties 에 저장됩니다.
  */
 
 var APP = {
   NAME: '인천성산교회 업무지시',
   CODE: 'church-task-talk',
-  VERSION: '1.8.0',
-  WORKLOG_VERSION: '1.8.0',   // v1.8.0 업무일지·교적 연동(1차 MVP · 라이브 배포 2026-12-31 · 앱 버전과 함께 1.8.0)
+  VERSION: '1.8.1',
+  WORKLOG_VERSION: '1.8.0',   // v1.8.0 업무일지·교적 연동(1차 MVP · 라이브 배포 2026-12-31 · 모듈 버전 1.8.0 유지)
   TIME_ZONE: 'Asia/Seoul',
   PUBLIC_URL: 'https://iseongsan-web.github.io/church-task-talk/',
   PUBLIC_ORIGIN: 'https://iseongsan-web.github.io',

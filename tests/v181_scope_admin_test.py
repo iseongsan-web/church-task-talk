@@ -86,8 +86,8 @@ def main():
     check("정적: README v1.8.1 절 — 엔드포인트·일지표시설정 시트·배포(Apps Script v17·main)·표시 이름은 권한 아님",
           '## v1.8.1' in readme and 'worklog.scopes.list' in readme and 'worklog.scopes.update' in readme
           and 'profile.assignment.update' in readme and '일지표시설정' in readme and 'Apps Script 버전 17' in readme)
-    check("버전은 아직 1.8.0 유지(배포 때 1.8.1 · sw v19 · 서버 1.8.1 로 올린다)",
-          "var APP_VERSION = '1.8.0';" in app_text and "VERSION: '1.8.0'" in code_text and "const CACHE_NAME = 'church-task-talk-v18';" in (ROOT / 'sw.js').read_text(encoding='utf-8'))
+    check("배포 버전 1.8.1 · sw v19(church-task-talk-v19) · 서버 1.8.1",
+          "var APP_VERSION = '1.8.1';" in app_text and "VERSION: '1.8.1'" in code_text and "const CACHE_NAME = 'church-task-talk-v19';" in (ROOT / 'sw.js').read_text(encoding='utf-8'))
 
     env = T.Env()
     T.set_kst(env, datetime.fromisoformat('2026-12-31T10:00:00+09:00'))   # 목 10:00 (업무 시간)

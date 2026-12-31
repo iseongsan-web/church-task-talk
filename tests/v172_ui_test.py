@@ -171,14 +171,14 @@ def main():
     html_text = (ROOT / 'index.html').read_text(encoding='utf-8')
     sw_text = (ROOT / 'sw.js').read_text(encoding='utf-8')
     app_text = (ROOT / 'app.js').read_text(encoding='utf-8')
-    check('index.html: ?v=1.8.0 자산 · 앱 v1.8.0 · bootView·connBanner',
-          'app.js?v=1.8.0' in html_text and 'styles.css?v=1.8.0' in html_text and 'manifest.json?v=1.8.0' in html_text
-          and '앱 v1.8.0' in html_text and 'id="bootView"' in html_text and 'id="connBanner"' in html_text)
-    check('sw.js: v10 캐시 · SW_VERSION 1.8.0 · wt-auth-v1 보존 · push prefs',
-          "CACHE_NAME = 'church-task-talk-v18'" in sw_text and "SW_VERSION = '1.8.0'" in sw_text
+    check('index.html: ?v=1.8.1 자산 · 앱 v1.8.1 · bootView·connBanner',
+          'app.js?v=1.8.1' in html_text and 'styles.css?v=1.8.1' in html_text and 'manifest.json?v=1.8.1' in html_text
+          and '앱 v1.8.1' in html_text and 'id="bootView"' in html_text and 'id="connBanner"' in html_text)
+    check('sw.js: v10 캐시 · SW_VERSION 1.8.1 · wt-auth-v1 보존 · push prefs',
+          "CACHE_NAME = 'church-task-talk-v19'" in sw_text and "SW_VERSION = '1.8.1'" in sw_text
           and "AUTH_CACHE_NAME = 'wt-auth-v1'" in sw_text and 'function readNotifyPrefs()' in sw_text)
     check('app.js: v1.7.4 토큰 미러 · AUTH 확인 · 소리·진동 함수',
-          "var APP_VERSION = '1.8.0'" in app_text and 'function persistToken(token)' in app_text and 'function confirmAuthOnce(token)' in app_text
+          "var APP_VERSION = '1.8.1'" in app_text and 'function persistToken(token)' in app_text and 'function confirmAuthOnce(token)' in app_text
           and 'function notifyFeedback()' in app_text and 'function renderNotifyFeedbackCard()' in app_text)
 
     # ---------- 환경 준비 (화 10:00 업무 시간) ----------

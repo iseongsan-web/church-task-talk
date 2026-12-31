@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""v1.8.0 업무일지·교적 UI 검증 — 실제 브라우저(Playwright 390×844) · 가상(더미) 데이터만 사용.
+"""v1.8.1 업무일지·교적 UI 검증 — 실제 브라우저(Playwright 390×844) · 가상(더미) 데이터만 사용.
 
  · 정적: 메모리 전용(state.worklog) — 업무일지 코드에 localStorage/sessionStorage/indexedDB/caches 쓰기 0 · writeCache/applySnapshot 에 worklog 없음
  · 상단 「일지」 진입 · 하단 6탭 불변 · 목록(임시저장/제출됨 배지·member_id pill)
@@ -426,7 +426,7 @@ def main():
     failed = len(CHECKS) - passed
     report = {'passed': passed, 'failed': failed, 'total': len(CHECKS), 'checks': CHECKS}
     (ROOT / 'tests' / 'v180_worklog_ui_report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
-    print(f'\n=== v1.8.0 업무일지 UI 결과: {passed}/{len(CHECKS)} 통과, 실패 {failed} ===')
+    print(f'\n=== v1.8.1 업무일지 UI 결과: {passed}/{len(CHECKS)} 통과, 실패 {failed} ===')
     try:
         server.shutdown()
     except Exception:  # noqa

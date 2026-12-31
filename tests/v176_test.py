@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""v1.8.0 백엔드 검증 — NAS 루트 UNC(\\\\192.168.0.43) · 휴대폰 http(s) 주소 허용.
- · 정적: 버전 1.8.0 · sw v14 · ?v=1.8.0 자산 · wt-auth-v1·wt-thumb-v1 보존 · 사설 IP·주소 하드코딩 없음 · 새 함수/요소
+"""v1.8.1 백엔드 검증 — NAS 루트 UNC(\\\\192.168.0.43) · 휴대폰 http(s) 주소 허용.
+ · 정적: 버전 1.8.1 · sw v14 · ?v=1.8.1 자산 · wt-auth-v1·wt-thumb-v1 보존 · 사설 IP·주소 하드코딩 없음 · 새 함수/요소
  · PC 경로(nasPcPath): 루트 UNC \\\\192.168.0.43(끝 \\ 선택 → 정리) · \\\\서버\\공유폴더\\하위 허용, javascript:/data:/vbscript:/file:/ftp: 거부
  · 휴대폰 접속 주소(nasMobileFtpUrl): http:// · https:// 허용(그대로 저장) · ftp/ftps/sftp·호스트 → ftp:// 정규화 유지 · 자격증명 포함 URL 거부
  · 비밀번호 필드(어떤 이름이든) 거부 · 관리자 공통 기본값(루트 UNC · http) · 본인 덮어쓰기 · 비관리자 격리 · 차단('N')
@@ -52,10 +52,10 @@ def main():
     html_text = (ROOT / 'index.html').read_text(encoding='utf-8')
     sw_text = (ROOT / 'sw.js').read_text(encoding='utf-8')
     css_text = (ROOT / 'styles.css').read_text(encoding='utf-8')
-    check('서버 버전 v1.8.0', "VERSION: '1.8.0'" in code_text)
-    check('프런트 v1.8.0 · sw v14 · ?v=1.8.0 자산',
-          "var APP_VERSION = '1.8.0'" in app_text and "CACHE_NAME = 'church-task-talk-v18'" in sw_text
-          and "SW_VERSION = '1.8.0'" in sw_text and 'app.js?v=1.8.0' in html_text and '앱 v1.8.0' in html_text)
+    check('서버 버전 v1.8.1', "VERSION: '1.8.1'" in code_text)
+    check('프런트 v1.8.1 · sw v14 · ?v=1.8.1 자산',
+          "var APP_VERSION = '1.8.1'" in app_text and "CACHE_NAME = 'church-task-talk-v19'" in sw_text
+          and "SW_VERSION = '1.8.1'" in sw_text and 'app.js?v=1.8.1' in html_text and '앱 v1.8.1' in html_text)
     check('sw.js: wt-auth-v1·wt-thumb-v1 캐시 보존 상수 유지(activate 정리에서 제외)',
           "AUTH_CACHE_NAME = 'wt-auth-v1'" in sw_text and "THUMB_CACHE_NAME = 'wt-thumb-v1'" in sw_text
           and 'k !== AUTH_CACHE_NAME && k !== THUMB_CACHE_NAME' in sw_text)
@@ -79,7 +79,7 @@ def main():
     check('프런트: 오류 문구에 루트 UNC·http 안내',
           'PC 내부 접속망 주소는 \\\\\\\\서버 · \\\\\\\\서버\\\\공유폴더 · smb:// · http:// · https:// 형식만' in app_text
           and '휴대폰 접속 주소는 http:// · https:// · ftp:// · ftps:// · sftp:// 또는' in app_text)
-    check('styles.css: v1.8.0 인라인 오류(.form-error) 스타일', '.form-error' in css_text and '.form-error[hidden]' in css_text)
+    check('styles.css: v1.8.1 인라인 오류(.form-error) 스타일', '.form-error' in css_text and '.form-error[hidden]' in css_text)
 
     # ---------------------------------------------------------------
     # 준비
@@ -96,7 +96,7 @@ def main():
     tp1, to1, ip1, io1 = p1['token'], o1['token'], p1['id'], o1['id']
 
     ping = env.call_raw('ping')
-    check('ping: version 1.8.0', ping['ok'] and ping['data']['version'] == '1.8.0', ping)
+    check('ping: version 1.8.1', ping['ok'] and ping['data']['version'] == '1.8.1', ping)
 
     # ---------------------------------------------------------------
     # ① 루트 UNC(\\192.168.0.43) — PC 내부 접속망 주소
@@ -284,7 +284,7 @@ def main():
     report = {'passed': passed, 'failed': failed, 'total': len(CHECKS), 'checks': CHECKS,
               'timings_ms': {'sync_ms': round(sync_ms, 2), 'my_nas_update_ms': round(upd_ms, 2)}}
     (HERE / 'v176_report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
-    print(f'\n=== v1.8.0 백엔드 검증: {passed}/{len(CHECKS)} 통과, 실패 {failed} ===')
+    print(f'\n=== v1.8.1 백엔드 검증: {passed}/{len(CHECKS)} 통과, 실패 {failed} ===')
     return 0 if failed == 0 else 1
 
 

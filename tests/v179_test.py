@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""v1.8.0 검증 — 로컬 최적화·계측·문서정리 (AI 회의실 Top 5 중 코드 4개).
+"""v1.8.1 검증 — 로컬 최적화·계측·문서정리 (AI 회의실 Top 5 중 코드 4개).
 
- · 정적: 프런트 v1.8.0 · sw v17(church-task-talk-v18) · ?v=1.8.0 자산 · 서버 1.8.0 · wt-auth-v1·wt-thumb-v1 보존
+ · 정적: 프런트 v1.8.1 · sw v17(church-task-talk-v19) · ?v=1.8.1 자산 · 서버 1.8.1 · wt-auth-v1·wt-thumb-v1 보존
  · 건드리지 않은 것: 삼중 토큰 저장(persistToken·hydrateToken·confirmAuthOnce) · isgnas:// 도우미 · 시트 스키마(0열) · 락/푸시 구조
  · 프런트(QuickJS 에 app.js 함수 그대로 실행 — 가짜 api·타이머·document):
      - 폴링 중복 방지: pollTaskDetail·pollGroup·pollRooms·syncNow·loadRooms 가 진행 중이면 새 요청 없이 같은 약속을 돌려준다
@@ -237,16 +237,16 @@ def main():
     # =====================================================================
     # ⓪ 정적 — 버전·보존 항목·새 코드 지점
     # =====================================================================
-    check("프런트 v1.8.0 · sw v17(church-task-talk-v18) · ?v=1.8.0 자산 · 앱 v1.8.0 표시",
-          "var APP_VERSION = '1.8.0'" in app_text and "CACHE_NAME = 'church-task-talk-v18'" in sw_text
-          and "SW_VERSION = '1.8.0'" in sw_text and 'app.js?v=1.8.0' in html_text and 'styles.css?v=1.8.0' in html_text
-          and 'manifest.json?v=1.8.0' in html_text and '앱 v1.8.0' in html_text and './app.js?v=1.8.0' in sw_text)
+    check("프런트 v1.8.1 · sw v17(church-task-talk-v19) · ?v=1.8.1 자산 · 앱 v1.8.1 표시",
+          "var APP_VERSION = '1.8.1'" in app_text and "CACHE_NAME = 'church-task-talk-v19'" in sw_text
+          and "SW_VERSION = '1.8.1'" in sw_text and 'app.js?v=1.8.1' in html_text and 'styles.css?v=1.8.1' in html_text
+          and 'manifest.json?v=1.8.1' in html_text and '앱 v1.8.1' in html_text and './app.js?v=1.8.1' in sw_text)
     check("sw.js: wt-auth-v1·wt-thumb-v1 보존 상수 유지(activate 정리에서 제외)",
           "AUTH_CACHE_NAME = 'wt-auth-v1'" in sw_text and "THUMB_CACHE_NAME = 'wt-thumb-v1'" in sw_text
           and 'k !== AUTH_CACHE_NAME && k !== THUMB_CACHE_NAME' in sw_text)
     check("app.js: THUMB_CACHE_NAME wt-thumb-v1 유지(캐시 격리 이름 안 바뀜)",
           "var THUMB_CACHE_NAME = 'wt-thumb-v1'" in app_text and "var AUTH_CACHE_NAME = 'wt-auth-v1'" in app_text)
-    check("Code.gs: 서버 버전 1.8.0", "VERSION: '1.8.0'" in code_text)
+    check("Code.gs: 서버 버전 1.8.1", "VERSION: '1.8.1'" in code_text)
 
     # 건드리지 않은 것 — 삼중 토큰 저장 · isgnas:// 도우미
     check("보존: 삼중 토큰 저장 함수 그대로(persistToken·hydrateToken·confirmAuthOnce·clearTokenEverywhere·getPendingToken)",
@@ -320,12 +320,12 @@ def main():
     # =====================================================================
     # ① README 정합성
     # =====================================================================
-    sec1 = readme[readme.index('## 1. 기능'):readme.index('## v1.8.0 변경 사항')]
+    sec1 = readme[readme.index('## 1. 기능'):readme.index('## v1.8.1 변경 사항')]
     check("README 1장: 구버전 표기 제거(church-task-talk-v7 · ?v=1.6.0 · v1.6.0 표시 · **8초**마다 폴링(숨김 상태 60초))",
           'church-task-talk-v7' not in sec1 and '?v=1.6.0' not in sec1 and '`v1.6.0` 표시' not in sec1
           and '**8초**마다 폴링(숨김 상태 60초)' not in sec1)
-    check("README 1장: 실제 v1.8.0 표기(church-task-talk-v18 · ?v=1.8.0 · v1.8.0 표시) · 폴링 4/8/60초",
-          'church-task-talk-v18' in sec1 and '?v=1.8.0' in sec1 and '`v1.8.0` 표시' in sec1
+    check("README 1장: 실제 v1.8.1 표기(church-task-talk-v19 · ?v=1.8.1 · v1.8.1 표시) · 폴링 4/8/60초",
+          'church-task-talk-v19' in sec1 and '?v=1.8.1' in sec1 and '`v1.8.1` 표시' in sec1
           and '포커스 4초 / 비포커스 8초 / 숨김 60초' in sec1)
     check("README: UNC 오타 수정 — `\\\\192.168.x.x\\공유폴더`(단일 백슬래시 `\\192.168.x.x\\공유폴더` 없음)",
           '`\\\\192.168.x.x\\공유폴더`' in readme and '`\\192.168.x.x\\공유폴더`' not in readme)
@@ -337,13 +337,13 @@ def main():
           and 'ops/nas-weekly-backup/' in readme and 'backup.manifest' in readme and '빠진 파일 0개' in readme)
     check("README: 평문 HTTP/FTP NAS 주의(자격증명 거부 · 민감한 파일 금지 · HTTPS/VPN 권장) 가독성 있게 명시",
           '평문 HTTP/FTP NAS 사용 시 주의' in readme and '자격증명' in readme and '민감한 파일' in readme and 'WireGuard VPN' in readme)
-    check("README: v1.8.0 변경 사항 절 + 배포 안내(서버 1.8.0 → Apps Script 새 버전 16 + GitHub Pages main)",
-          '## v1.8.0 변경 사항' in readme and 'Apps Script 새 버전(16) 재배포 필요' in readme
-          and 'CACHE_NAME church-task-talk-v18' in readme and 'APP_VERSION 1.8.0' in readme)
+    check("README: v1.8.1 변경 사항 절 + 배포 안내(서버 1.8.1 → Apps Script 새 버전 16 + GitHub Pages main)",
+          '## v1.8.1 변경 사항' in readme and 'Apps Script 새 버전(16) 재배포 필요' in readme
+          and 'CACHE_NAME church-task-talk-v19' in readme and 'APP_VERSION 1.8.1' in readme)
     tail10 = readme[readme.index('## 10. 파일 첨부'):]
-    check("README §10 말미: 자산 쿼리 ?v=1.8.0 · CACHE_NAME v18 · 서버 1.8.0 안내(옛 1.7.8/v16 표기 제거)",
-          '`?v=1.8.0`' in tail10 and '`church-task-talk-v18`' in tail10 and '`?v=1.7.8`' not in tail10
-          and '`church-task-talk-v16`' not in tail10 and '서버 1.8.0' in tail10)
+    check("README §10 말미: 자산 쿼리 ?v=1.8.1 · CACHE_NAME v19 · 서버 1.8.1 안내(옛 1.7.8/v16 표기 제거)",
+          '`?v=1.8.1`' in tail10 and '`church-task-talk-v19`' in tail10 and '`?v=1.7.8`' not in tail10
+          and '`church-task-talk-v16`' not in tail10 and '서버 1.8.1' in tail10)
 
     # =====================================================================
     # ② 프런트 폴링 (QuickJS — app.js 함수 그대로)
@@ -409,7 +409,7 @@ __r1 = pollRooms(); __r2 = pollRooms(); __sameR = (__r1 === __r2);""")
     ctx.eval("""__resetState(); state.token = 'tok'; state.dataVersion = '';
 __s1 = syncNow({ silent: true, badge: false }); __s2 = syncNow({ silent: true, badge: false }); __sameS = (__s1 === __s2);""")
     check("syncNow: 진행 중이면 같은 약속(sync 1건)", jsn(ctx, '__callsOf("sync")') == [{}] and ctx.eval('__sameS') is True and ctx.eval('state.syncing') is True)
-    ctx.eval("__resolveApi('sync', { unchanged: true, dataVersion: 'd5', serverTime: 't', version: '1.8.0', outsideWorkHours: false });")
+    ctx.eval("__resolveApi('sync', { unchanged: true, dataVersion: 'd5', serverTime: 't', version: '1.8.1', outsideWorkHours: false });")
     ok = drain(ctx, 'state.syncPromise === null')
     check("syncNow: 응답(unchanged) 뒤 약속 비움 · syncing false", ok and ctx.eval('state.syncing') is False)
 
@@ -433,7 +433,7 @@ scheduleNextTick(); __ht1 = __timerList(); __fireNextTimer();""")
     check("숨김: 타이머 60초 → 울리면(마지막 동기화 10ms 전이어도) 바로 sync 1건(120초로 밀리지 않음)",
           jsn(ctx, '__ht1') == [60000] and jsn(ctx, '__callActions()') == ['sync'] and len(jsn(ctx, '__callsOf("group.poll")')) == 0,
           (jsn(ctx, '__ht1'), jsn(ctx, '__callActions()')))
-    ctx.eval("__resolveApi('sync', { unchanged: true, dataVersion: 'd7', serverTime: 't', version: '1.8.0', outsideWorkHours: false });")
+    ctx.eval("__resolveApi('sync', { unchanged: true, dataVersion: 'd7', serverTime: 't', version: '1.8.1', outsideWorkHours: false });")
     ok = drain(ctx, 'state.syncing === false && __timers.length === 1')
     check("숨김: 응답 뒤 다음 타이머도 60초 · 숨김 중에는 group.poll 을 하지 않는다", ok and jsn(ctx, '__timerList()') == [60000] and len(jsn(ctx, '__callsOf("group.poll")')) == 0, jsn(ctx, '__timerList()'))
 
@@ -445,7 +445,7 @@ state.dataVersion = 'd8'; state.lastSyncAt = __now - 10; scheduleNextTick(); __f
           jsn(ctx, '__resumeCalls') == ['sync', 'group.poll'] and jsn(ctx, '__callsOf("group.poll")')[0]['afterSeq'] == 5, jsn(ctx, '__calls'))
     ctx.eval("__resolveApi('group.poll', { unchanged: false, lastSeq: 8, dataVersion: 'd9', messages: [], readSeq: 8 });")
     okg = drain(ctx, 'state.groupPollPromise === null')
-    ctx.eval("__resolveApi('sync', { unchanged: true, dataVersion: 'd10', serverTime: 't', version: '1.8.0', outsideWorkHours: false });")
+    ctx.eval("__resolveApi('sync', { unchanged: true, dataVersion: 'd10', serverTime: 't', version: '1.8.1', outsideWorkHours: false });")
     oks = drain(ctx, 'state.syncing === false && __timers.length >= 1')
     check("복귀: group.poll 응답 반영(applyGroup:8) · 이어서 타이머가 포커스 간격 4000ms 로 복귀",
           okg and oks and 'applyGroup:8' in jsn(ctx, '__log') and 4000 in jsn(ctx, '__timerList()'), (jsn(ctx, '__log'), jsn(ctx, '__timerList()')))
@@ -626,8 +626,8 @@ ensureAttThumbs(__ids5, 512, function () {});""")
 
     # --- ping ---
     ping = env.call_raw('ping')
-    ptim = (ping.get('data') or {}).get('version') == '1.8.0' and ((ping.get('meta') or {}).get('timings') or {})
-    check("ping: version 1.8.0 · meta.timings 5키(쓰기 아님 → lockWaitMs 0)", isinstance(ptim, dict) and ptim.get('lockWaitMs') == 0
+    ptim = (ping.get('data') or {}).get('version') == '1.8.1' and ((ping.get('meta') or {}).get('timings') or {})
+    check("ping: version 1.8.1 · meta.timings 5키(쓰기 아님 → lockWaitMs 0)", isinstance(ptim, dict) and ptim.get('lockWaitMs') == 0
           and sorted(ptim.keys()) == ['lockWaitMs', 'postLockMs', 'readMs', 'totalMs', 'writeMs'], (ping.get('data', {}).get('version'), ptim))
 
     # --- 알 수 없는 action ---
@@ -675,7 +675,7 @@ ensureAttThumbs(__ids5, 512, function () {});""")
                 return r['driveId']
         raise AssertionError('FILES row not found ' + att_id)
 
-    gmsg = env.ok('group.post', tp1, body='v1.8.0 썸네일 격리 시험', attachments=[], clientMsgId='v179-th-msg')['messageId']
+    gmsg = env.ok('group.post', tp1, body='v1.8.1 썸네일 격리 시험', attachments=[], clientMsgId='v179-th-msg')['messageId']
 
     def upload_image(token, name, thumb=True):
         att = env.ok('upload.simple', token, taskId='group', messageId=gmsg,
@@ -728,7 +728,7 @@ ensureAttThumbs(__ids5, 512, function () {});""")
     report = {'passed': passed, 'failed': failed, 'total': len(CHECKS), 'checks': CHECKS,
               'generated': {'timestamp': datetime.now().isoformat(timespec='seconds')}}
     (HERE / 'v179_report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
-    print(f'\n=== v1.8.0 검증: {passed}/{len(CHECKS)} 통과, 실패 {failed} ===')
+    print(f'\n=== v1.8.1 검증: {passed}/{len(CHECKS)} 통과, 실패 {failed} ===')
     return 0 if failed == 0 else 1
 
 

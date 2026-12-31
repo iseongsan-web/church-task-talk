@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""v1.8.0 검증 — 윈도우 탐색기 1클릭 열기(isgnas://) + 1회 연결 도우미(SeongsanNAS_Setup.cmd).
+"""v1.8.1 검증 — 윈도우 탐색기 1클릭 열기(isgnas://) + 1회 연결 도우미(SeongsanNAS_Setup.cmd).
 
- · 정적: 프런트 v1.8.0 · sw v16(church-task-talk-v18) · ?v=1.8.0 자산 · 서버는 1.8.0 유지(화면만 배포) · wt-auth-v1·wt-thumb-v1 보존
+ · 정적: 프런트 v1.8.1 · sw v16(church-task-talk-v19) · ?v=1.8.1 자산 · 서버는 1.8.1 유지(화면만 배포) · wt-auth-v1·wt-thumb-v1 보존
  · 정적: 사설 IP·NAS 주소 하드코딩 없음 · isgnas:// 프로토콜(UNC 만) · 관리자 권한(RunAs·HKLM) 없음 · 비밀번호 저장(cmdkey·net use·savecred) 없음
  · JS(QuickJS 로 app.js 의 생성 함수 그대로 실행):
     - nasIsgnasUri: \\\\192.168.0.43 → isgnas://open/?path=%5C%5C192.168.0.43
@@ -15,7 +15,7 @@
     - open_nas.ps1(페이로드): 순수 ASCII · PowerShell 5.1 호환(?? · && · || · ::new · 삼항 없음) · isgnas://open/?path= 만 허용
       · UnescapeDataString → 제어문자·..·비-UNC 거부(같은 규칙을 파이썬 re 로 재현해 허용/거부 목록 확인) · ProcessStartInfo 로 explorer.exe 실행(문자열 보간 없음)
     - SeongsanNAS_Uninstall.cmd: HKCU\\Software\\Classes\\isgnas 삭제 + %LOCALAPPDATA%\\SeongsanNAS 삭제 · ASCII · 관리자 권한 없음
- · 백엔드(모의): 서버 버전 1.8.0 그대로 · 공유폴더에 한글 \\\\192.168.0.43\\교회자료 저장 → myNas.pcPath → isgnas URI 인코딩까지 연결
+ · 백엔드(모의): 서버 버전 1.8.1 그대로 · 공유폴더에 한글 \\\\192.168.0.43\\교회자료 저장 → myNas.pcPath → isgnas URI 인코딩까지 연결
 
 사용: python3 tests/v177_test.py
 결과: tests/v177_report.json
@@ -51,7 +51,7 @@ BTOA_POLY = ("function btoa(s){var c='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnop
 
 
 def load_app_fns(app_text):
-    """app.js 에서 v1.8.0 생성 함수 묶음(nasPcWindowsPath … downloadTextFile)을 떼어 QuickJS 로 실행한다."""
+    """app.js 에서 v1.8.1 생성 함수 묶음(nasPcWindowsPath … downloadTextFile)을 떼어 QuickJS 로 실행한다."""
     a = app_text.index('  function nasPcWindowsPath(pc) {')
     b = app_text.index('  /* FTP URL 파싱')
     block = app_text[a:b]
@@ -132,11 +132,11 @@ def main():
     # ---------------------------------------------------------------
     # ⓪ 정적 — 버전·자산·하드코딩·새 요소
     # ---------------------------------------------------------------
-    check('서버 버전은 1.8.0 유지(이번 배포는 화면만 · Apps Script 안 건드림)', "VERSION: '1.8.0'" in code_text)
-    check('프런트 v1.8.0 · sw v16(church-task-talk-v18) · ?v=1.8.0 자산 · 앱 v1.8.0 표시',
-          "var APP_VERSION = '1.8.0'" in app_text and "CACHE_NAME = 'church-task-talk-v18'" in sw_text
-          and "SW_VERSION = '1.8.0'" in sw_text and 'app.js?v=1.8.0' in html_text and 'styles.css?v=1.8.0' in html_text
-          and 'manifest.json?v=1.8.0' in html_text and '앱 v1.8.0' in html_text and './app.js?v=1.8.0' in sw_text)
+    check('서버 버전은 1.8.1 유지(이번 배포는 화면만 · Apps Script 안 건드림)', "VERSION: '1.8.1'" in code_text)
+    check('프런트 v1.8.1 · sw v16(church-task-talk-v19) · ?v=1.8.1 자산 · 앱 v1.8.1 표시',
+          "var APP_VERSION = '1.8.1'" in app_text and "CACHE_NAME = 'church-task-talk-v19'" in sw_text
+          and "SW_VERSION = '1.8.1'" in sw_text and 'app.js?v=1.8.1' in html_text and 'styles.css?v=1.8.1' in html_text
+          and 'manifest.json?v=1.8.1' in html_text and '앱 v1.8.1' in html_text and './app.js?v=1.8.1' in sw_text)
     check('sw.js: wt-auth-v1·wt-thumb-v1 보존 상수 유지(activate 정리에서 제외)',
           "AUTH_CACHE_NAME = 'wt-auth-v1'" in sw_text and "THUMB_CACHE_NAME = 'wt-thumb-v1'" in sw_text
           and 'k !== AUTH_CACHE_NAME && k !== THUMB_CACHE_NAME' in sw_text)
@@ -145,10 +145,10 @@ def main():
         check(f'하드코딩 사설 IP 없음 ({label})', not ip_re.search(txt), ip_re.findall(txt)[:3])
     check('app.js: 기본 NAS 주소 하드코딩 없음(설정 시트 값만 사용)',
           "nasPortalUrl: 'http" not in app_text and "nasDefaultPcPath: '" not in app_text and "nasDefaultPcPath = 'http" not in app_text)
-    check('app.js: v1.8.0 생성 함수 5개 존재(nasIsgnasUri·nasOpenPs1Script·buildNasSetupCmd·buildNasUninstallCmd·downloadTextFile)',
+    check('app.js: v1.8.1 생성 함수 5개 존재(nasIsgnasUri·nasOpenPs1Script·buildNasSetupCmd·buildNasUninstallCmd·downloadTextFile)',
           all(k in app_text for k in ['function nasIsgnasUri(', 'function nasOpenPs1Script()', 'function buildNasSetupCmd()',
                                       'function buildNasUninstallCmd()', 'function downloadTextFile(']))
-    check('app.js: v1.8.0 액션 3개(open-nas-pc-proto·download-nas-setup·download-nas-uninstall)',
+    check('app.js: v1.8.1 액션 3개(open-nas-pc-proto·download-nas-setup·download-nas-uninstall)',
           all(k in app_text for k in ["case 'open-nas-pc-proto':", "case 'download-nas-setup':", "case 'download-nas-uninstall':"]))
     check('app.js: PC 패널 — isgnas 앵커(nasPcOpenBtn · href · data-action=open-nas-pc-proto) · 1회 연결 도우미 다운로드 · 연결 해제',
           'id="nasPcOpenBtn" href="' in app_text and 'data-action="open-nas-pc-proto"' in app_text
@@ -167,7 +167,7 @@ def main():
           and "case 'open-nas-pc-url':" in app_text and "window.open(url, '_blank', 'noopener,noreferrer')" in app_text)
     check('app.js: 「윈도우 탐색기로 열기」 액션은 preventDefault 없이 앵커 기본 이동(브라우저가 연결 도우미 실행)',
           "case 'open-nas-pc-proto': {" in app_text and "if (String(t.getAttribute('data-uri') || '').indexOf('isgnas://open/?path=') !== 0) break;" in app_text)
-    check('styles.css: v1.8.0 1클릭 버튼·도우미·안내 스타일(.nas-oneclick-btn · .nas-oneclick-box · .nas-allow-note · .nas-setup-row · .nas-uninstall-link)',
+    check('styles.css: v1.8.1 1클릭 버튼·도우미·안내 스타일(.nas-oneclick-btn · .nas-oneclick-box · .nas-allow-note · .nas-setup-row · .nas-uninstall-link)',
           all(k in css_text for k in ['.nas-oneclick-btn', '.nas-oneclick-box', '.nas-allow-note', '.nas-setup-row', '.nas-uninstall-link', '.nas-sec-tag']))
 
     # ---------------------------------------------------------------
@@ -396,7 +396,7 @@ def main():
           and 'Removed the Seongsan NAS Explorer link (isgnas://).' in uninstall and 'pause' in uninstall and 'exit /b 0' in uninstall)
 
     # ---------------------------------------------------------------
-    # ⑤ 백엔드(모의) — 서버는 1.8.0 그대로 · 한글 공유폴더 저장 → isgnas URI 연결
+    # ⑤ 백엔드(모의) — 서버는 1.8.1 그대로 · 한글 공유폴더 저장 → isgnas URI 연결
     # ---------------------------------------------------------------
     env = T.Env()
     T.set_kst(env, datetime.fromisoformat('2026-12-30T10:00:00+09:00'))
@@ -410,7 +410,7 @@ def main():
     tp1 = p1['token']
 
     ping = env.call_raw('ping')
-    check('모의 백엔드 ping: version 1.8.0 (서버 그대로)', ping['ok'] and ping['data']['version'] == '1.8.0', ping)
+    check('모의 백엔드 ping: version 1.8.1 (서버 그대로)', ping['ok'] and ping['data']['version'] == '1.8.1', ping)
     r_kor = env.ok('settings.myNas.update', tp1, nasPcPath=BS * 2 + '192.168.0.43' + BS + '교회자료')
     my = r_kor['myNas']
     check('한글 공유폴더 \\\\192.168.0.43\\교회자료 저장 → myNas.pcPath 그대로 · pcPathSource=own · enabled=true',
@@ -452,7 +452,7 @@ def main():
     report = {'passed': passed, 'failed': failed, 'total': len(CHECKS), 'checks': CHECKS,
               'timings_ms': {'sync_ms': sync_ms}, 'generated': {'setup_len': len(setup), 'ps1_len': len(ps1), 'b64_lines': len(b64_lines)}}
     (HERE / 'v177_report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
-    print(f'\n=== v1.8.0 검증: {passed}/{len(CHECKS)} 통과, 실패 {failed} ===')
+    print(f'\n=== v1.8.1 검증: {passed}/{len(CHECKS)} 통과, 실패 {failed} ===')
     return 0 if failed == 0 else 1
 
 

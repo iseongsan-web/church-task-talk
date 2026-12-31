@@ -4,7 +4,7 @@
   "total": 93,
   "checks": [
     {
-      "name": "Code.gs: WORKLOG_VERSION '1.8.0' · 서버 APP.VERSION 1.8.0 (v1.8.0 라이브 배포)",
+      "name": "Code.gs: WORKLOG_VERSION '1.8.0'(모듈 버전 유지) · 서버 APP.VERSION 1.8.1",
       "ok": true,
       "detail": ""
     },
@@ -29,7 +29,7 @@
       "detail": ""
     },
     {
-      "name": "API_ACTIONS 에 v1.8.0 API 11종 등록",
+      "name": "API_ACTIONS 에 v1.8.1 API 11종 등록",
       "ok": true,
       "detail": ""
     },
@@ -39,7 +39,7 @@
       "detail": ""
     },
     {
-      "name": "README: v1.8.0 1차 MVP 절 · 보존 3년(1095일) · 상담 상세 제한 저장소 · 정책 4가지 문서화",
+      "name": "README: v1.8.1 1차 MVP 절 · 보존 3년(1095일) · 상담 상세 제한 저장소 · 정책 4가지 문서화",
       "ok": true,
       "detail": ""
     },

@@ -33,7 +33,7 @@
 | **유동 근무 (v1.6.0)** | 업무 시간 **화~토 09:30~17:30 · 주일 08:00~20:00 (월 휴무)**. 관리직원은 기본 **유동**(`설정.facilityFlexHours='Y'` — 업무 시간과 무관하게 언제든 사용, 알림도 즉시), 교역자·사무직원은 공통 시간. 직원 정보 수정에서 개인별 `교역자.flexHours`(`''` 자동 / `'Y'` 유동 / `'N'` 공통)로 따로 정할 수 있고, 유동 근무자는 설정 화면에 「유동 근무시간」 배지가 붙습니다 |
 | **속도·동시성 (v1.6.0)** | 캐시 최우선 렌더링 + **낙관적 UI**(`메시지.clientMsgId` 멱등: 임시 말풍선 → 서버 ID 교체, 실패 시 빨간 말풍선 + 「다시 보내기」/아웃박스). 폴링은 `document.hasFocus()` 기준 **포커스 4초 / 비포커스 8초 / 숨김 60초**. 읽기 API(`group.poll`·`task.poll`·`upload.list`·`upload.resume`·`sync`)는 `LockService` 없이 동작(`task.poll` 은 쓰기 0 — 열람 확인 처리 없음), `CacheService` 90KB 청크 스냅샷 캐시(`cachePutBig_`/`cacheGetBig_`), 웹 푸시 발송은 락 **밖**으로 옮기고 상태 기록만 짧게 다시 잠급니다 |
 | **백그라운드 업로드 큐 (v1.6.0)** | 대화방·단체창에서는 전송 버튼을 누르면 메시지가 먼저 나가고 파일은 큐로 올라갑니다 — 업로드 중에도 계속 채팅·다른 메시지 전송 가능, 상단 전역 배지 `📎 업로드 N건 · P%`, 실패한 파일만 「남은 파일 다시 시도」. 50MB 이하 파일은 IndexedDB(`wt_uploads_v1`)에 Blob 을 저장해 새로고침 후 자동 복원, 큰 파일은 `upload.list`/`upload.resume` 으로 재선택 안내 배너. 7일 지난 pending 세션은 자동 `expired` 정리(정원 누수 방지) |
-| **자동 업데이트·버전 표시 (v1.5.0)** | Service Worker `church-task-talk-v18`(v1.8.0) — 앱 핵심 파일(HTML·JS·CSS·manifest)은 **network-first**(오프라인일 때만 캐시)라 배포 즉시 최신 화면을 받습니다. `register('./sw.js', {updateViaCache:'none'})`, 페이지 진입·화면 복귀(`visibilitychange`)마다 `reg.update()`, 새 워커 활성화(`controllerchange`) 시 **한 번 자동 새로고침**(30초 가드·업로드 중 보류). 자산 URL `?v=1.8.0`, 상단·설정·새 업무 화면·관리자 시스템 정보에 `v1.8.0` 표시. v1.6.0 알림(`view:'group'`) 클릭은 `?view=group&roomId=<방 id>` 로 그 채팅방을 바로 엽니다(`sw.js` `notificationclick` → `openGroup` + `roomId`) |
+| **자동 업데이트·버전 표시 (v1.5.0)** | Service Worker `church-task-talk-v19`(v1.8.1) — 앱 핵심 파일(HTML·JS·CSS·manifest)은 **network-first**(오프라인일 때만 캐시)라 배포 즉시 최신 화면을 받습니다. `register('./sw.js', {updateViaCache:'none'})`, 페이지 진입·화면 복귀(`visibilitychange`)마다 `reg.update()`, 새 워커 활성화(`controllerchange`) 시 **한 번 자동 새로고침**(30초 가드·업로드 중 보류). 자산 URL `?v=1.8.1`, 상단·설정·새 업무 화면·관리자 시스템 정보에 `v1.8.1` 표시. v1.6.0 알림(`view:'group'`) 클릭은 `?view=group&roomId=<방 id>` 로 그 채팅방을 바로 엽니다(`sw.js` `notificationclick` → `openGroup` + `roomId`) |
 | **빠른 지시 보내기 (v1.5.0)** | `task.create` 가 시트별 **한 번의 setValues**(대상자·메시지·알림 배치)로 쓰고, 응답에 목록 요약(`task`)과 대화방 상세(`detail`)를 함께 돌려줍니다 → 프런트가 `task.get`·전체 `sync` 재호출 없이 대화방을 바로 열고 목록에 끼워 넣습니다. 버튼 즉시 「지시 보내는 중…」·비활성(중복 클릭 1회), 실패 시 작성 화면 유지 |
 | **경량 동기화 (v1.5.0)** | `CacheService`+ScriptProperties `WT_DATA_VERSION` — 모든 쓰기 성공 시 버전을 올리고, `sync` 에 `since=<버전>` 을 보내면 바뀐 게 없을 때 시트를 읽지 않고 `{unchanged:true, dataVersion}` 만 즉시 돌려줍니다. 폴링 간격은 `document.hasFocus()` 기준 **포커스 4초 / 비포커스 8초 / 숨김 60초**(v1.7.9: 같은 폴링이 진행 중이면 새 요청 없이 그 응답을 기다리고, 업무 대화방·채팅방을 보고 있지 않을 때는 그 폴링을 하지 않음), 창 포커스·인터넷 복귀·화면 복귀 시 즉시 동기화, 상단 **↻ 새로고침** 버튼 |
 | **계정 전환 가드 (v1.5.0)** | 이미 다른 계정으로 로그인된 기기에서 `#token=` 초대 링크를 열면 **「지금 [김은혜] 계정으로 로그인되어 있습니다. [박준호] 계정으로 전환할까요?」** 확인 창을 띄우고, 취소하면 기존 세션 유지(잘못된 링크도 로그아웃하지 않음) |
@@ -55,7 +55,7 @@
 | **정책 4가지 (v1.8.0)** | ① 교구·속회 이동 전(과거) 목회이력은 담임목사·행정목사만 ② 결재 완료된 일지 수정 시 기존 결재 유지(`approval_preserved: true`) · `version` +1 · 사유 필수 ③ 감사로그·백업 보존 3년(1095일) ④ `member_id` 불변 PK — 이름으로 대체·자동 매칭하지 않음 |
 | **배포 (v1.8.0)** | `gas-backend/Code.gs` 서버 1.8.0 → **Apps Script 새 버전(16) 재배포 필요** + GitHub Pages `main`. `app.js` `APP_VERSION 1.8.0` · `index.html` `?v=1.8.0` · `sw.js` `SW_VERSION 1.8.0` · `CACHE_NAME church-task-talk-v18`(`wt-auth-v1` · `wt-thumb-v1` 보존). 새 시트는 지연 생성(기존 12개 시트 스키마 0열 변경). 전체 시험 **2,245/2,245 통과**(v180 93 + v180 UI 29 포함) |
 
-## v1.8.1 변경 사항 (draft · `feat/worklog-scope-admin` — 아직 배포 안 함)
+## v1.8.1 변경 사항
 
 > 사용자 요청: **「담당 부서 교구는 수정이 가능하도록 설정할 수 있게해줘」** · **「내 정보에서 담당 부서 교구 를 입력하도록 해줘」**
 
@@ -66,7 +66,7 @@
 | **본인: 설정 → 내 정보 `담당 부서 · 교구` (`profile.assignment.get` · `profile.assignment.update`)** | 로그인한 누구나 `내 정보` 바로 아래 카드(`#myAssignmentCard` · `#myDeptInput` · `#myParishInput`)에서 **업무일지에 표시될 담당 부서·교구 이름**을 저장합니다. 새 격리 시트 **`일지표시설정`**(WORKLOG_SHEETS.PROFILE: user_id·display_dept·display_parish·updated_at·updated_by)에만 저장하며 기존 12개 시트(교역자 17열 포함)는 그대로입니다. 비워 두면 일지권한의 첫 값(또는 직군)으로 보입니다. 안내 문구: `성도 검색·열람 권한은 관리자가 「일지 담당 부서·교구 설정」에서 확정합니다.` |
 | **표시 이름은 권한이 아니다(중요)** | `profile.assignment.update` 는 **본인 행의 표시 이름 두 개만** 바꿉니다. 요청에 권한 필드(`view_all`·`view_past_history`·`grand_parishes`·`parishes`·`cells`·`depts`·`delegated_member_ids`·`scope` 등)나 다른 사람 지정(`userId`·`memberId`·`user_id`·`member_id`·`targetId`·`id`)이 하나라도 있으면 `FORBIDDEN` 으로 거부하고 `DENY` 감사로그를 남깁니다. 일지권한(SCOPES) 행은 만들지도 바꾸지도 않으며, 성도 검색·열람 범위(`wlCanViewMember_`·`wlCanViewWorklog_`)는 일지권한만 봅니다. 표시 이름은 `wlResolveOrg_` 가 `+ 새 일지` 의 담당 부서·교구 제목줄에만 먼저 쓰고(없으면 일지권한 → 직군 기본값), `PROFILE_UPDATE` 감사로그가 남습니다. |
 | **관리자 본인 표시** | 관리자가 `내 정보` 에서 자기 담당 부서·교구를 바꾸면 `일지권한 목록`의 `표시 담당` 줄에도 함께 보이고, `일지 담당 부서·교구 설정` 편집 카드의 「내 정보의 담당 부서·교구(표시) 고치기」로 바로 이동할 수 있습니다. |
-| **배포 (v1.8.1 예정 — 아직 안 함)** | 이 브랜치는 로컬 전용입니다. 배포에는 **`gas-backend/Code.gs` 서버 1.8.0 → 1.8.1 · Apps Script 버전 17 재배포** + GitHub Pages `main` 반영이 필요합니다. 배포 때 `app.js APP_VERSION 1.8.1` · `index.html ?v=1.8.1` · `sw.js SW_VERSION 1.8.1 · CACHE_NAME church-task-talk-v19` · `APP.VERSION 1.8.1` 로 올립니다(지금 브랜치는 1.8.0 유지). 새 시트 `일지표시설정` 은 지연 생성. 시험: `tests/v181_scope_admin_test.py` · `tests/v181_scope_admin_ui_test.py` — 전체 **2,361/2,361 통과**(v181 72 + v181 UI 44 포함) |
+| **배포 (v1.8.1)** | 2026-12-31 라이브 배포(v1.8.1 · Apps Script 버전 17). `gas-backend/Code.gs` 서버 1.8.1 → **Apps Script 새 버전(17) 재배포 필요** + GitHub Pages `main`. `app.js` `APP_VERSION 1.8.1` · `index.html` `?v=1.8.1` · `sw.js` `SW_VERSION 1.8.1` · `CACHE_NAME church-task-talk-v19`(`wt-auth-v1` · `wt-thumb-v1` 보존) · `APP.VERSION 1.8.1`. 새 시트 `일지표시설정` 은 지연 생성. 시험: `tests/v181_scope_admin_test.py` · `tests/v181_scope_admin_ui_test.py` — 전체 **2,361/2,361 통과**(v181 72 + v181 UI 44 포함) |
 
 ## v1.7.9 변경 사항
 
@@ -364,11 +364,11 @@ python3 tests/calendar_test.py      # 일정·행정도우미 백엔드 29개 �
 - 선택된 파일 목록은 `max-height` 스크롤 영역에 **총 N개 · 용량** 요약과 **전체 비우기** 버튼과 함께 표시됩니다. 10MB를 넘는 파일은 칩에 **드라이브 직접** 배지가 붙고, 전송 시 브라우저가 공유드라이브로 직접 청크 업로드합니다.
 - 전송 중에는 진행 바와 `파일 3/12 · 42% · 공유드라이브 직접 업로드 중` 상태가 표시되고, 업로드 중 탭을 닫으려 하면 브라우저가 이탈 경고(`beforeunload`)를 띄웁니다. 중간에 실패하면 「남은 파일 다시 시도」 버튼으로 멈춘 파일부터 이어서 올립니다(이미 만들어진 업무·메시지에 그대로 붙음).
 - 업무 상세 대화방의 댓글 입력 영역(`.composer`)에도 파일을 끌어다 놓을 수 있습니다.
-- v1.5.0 부터 앱 핵심 파일은 **network-first** 라 새 배포가 바로 반영됩니다. 그래도 `index.html` 의 자산 쿼리(`?v=1.8.0`)와 `sw.js` 의 `CACHE_NAME`(`church-task-talk-v18`), `app.js` 의 `APP_VERSION` 은 함께 올립니다. `gas-backend/Code.gs` 의 `APP.VERSION` 은 서버 변경이 있을 때만 올립니다 — v1.8.0 은 서버 1.8.0(업무일지·교적 연동 1차 MVP)이라 **Apps Script 새 버전 배포가 필요**하고, v1.7.7·v1.7.8 은 화면만 배포(서버 1.7.6 유지)였습니다.
+- v1.5.0 부터 앱 핵심 파일은 **network-first** 라 새 배포가 바로 반영됩니다. 그래도 `index.html` 의 자산 쿼리(`?v=1.8.1`)와 `sw.js` 의 `CACHE_NAME`(`church-task-talk-v19`), `app.js` 의 `APP_VERSION` 은 함께 올립니다. `gas-backend/Code.gs` 의 `APP.VERSION` 은 서버 변경이 있을 때만 올립니다 — v1.8.1 은 서버 1.8.1(일지 담당 부서·교구 설정)이라 **Apps Script 새 버전 배포가 필요**하고, v1.7.7·v1.7.8 은 화면만 배포(서버 1.7.6 유지)였습니다.
 
 ## 11. 배포 후 관리자 확인 2가지 (코드 아님)
 
-배포(Apps Script 새 버전 16 + GitHub Pages `main`) 뒤에 손으로 한 번만 해 주면 되는 두 가지입니다.
+배포(Apps Script 새 버전 17 + GitHub Pages `main`) 뒤에 손으로 한 번만 해 주면 되는 두 가지입니다.
 
 - [ ] **① 교회 통합 캘린더 `calendar.readonly` 승인** — `일정` 탭에 교회 일정(주황 점)이 보이게
   1. 교회 Workspace 계정(`iseongsan@i-seongsan.or.kr`)으로 Apps Script 프로젝트 「교회 업무지시 API」 편집기를 엽니다.

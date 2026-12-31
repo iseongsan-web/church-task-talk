@@ -305,14 +305,14 @@
     }
   ],
   "timings_ms": {
-    "optimistic_photo_bubble_ms": 43.7,
+    "optimistic_photo_bubble_ms": 44.7,
     "compression_original_bytes": 3978179,
     "compression_compressed_bytes": 265907,
     "compression_ratio": 15.0,
-    "batch3_total_ms_with_500ms_fetch_delay": 1140,
-    "batch3_upload_phase_ms_3_parallel_with_500ms_delay": 931,
+    "batch3_total_ms_with_500ms_fetch_delay": 1206,
+    "batch3_upload_phase_ms_3_parallel_with_500ms_delay": 952,
     "batch3_all3_in_flight_before_first_response": true,
-    "optimistic_batch3_ms": 31.8,
-    "optimistic_task_photo_ms": 27.9
+    "optimistic_batch3_ms": 31.7,
+    "optimistic_task_photo_ms": 34.6
   }
 }
