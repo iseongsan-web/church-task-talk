@@ -360,3 +360,60 @@ python3 tests/calendar_test.py      # 일정·행정도우미 백엔드 29개 �
 - 앱과 서버는 NAS 주소에 **자격증명(`user:pass@` · 아이디 · 비밀번호)이 들어간 것을 거부**하고 비밀번호를 저장하지 않습니다. 비밀번호는 NAS 관리 화면·휴대폰 FTP 앱의 로그인 창에서만 입력하고 앱에는 저장하지 마세요.
 - **HTTP/FTP 주소로는 교인 개인정보·주민번호·연락처 명단·계약서·재정 문서 같은 민감한 파일을 주고받지 마세요.** 첨부와 민감 자료는 앱 안(비공개 공유드라이브 `업무지시_자료`, 로그인 토큰 인증)과 교회 PC 내부망(SMB `\\192.168.x.x\공유폴더`, `isgnas://` 1클릭 열기)으로만 다룹니다.
 - 공용 Wi-Fi 에서 HTTP/FTP NAS 주소를 열지 말고, 가능하면 NAS 에서 HTTPS 인증서나 WireGuard VPN 을 켜세요.
+
+## v1.8.0 (draft · `feat/worklog-crm-mvp`) 업무일지·교적 연동 1차 MVP
+
+> **로컬 초안입니다.** `main`·라이브 GitHub Pages·라이브 Apps Script·「교회 업무지시 DB」·실제 교적/교인 데이터는 건드리지 않았습니다. 앱 버전 표시(`APP_VERSION` 1.7.9 · `CACHE_NAME` church-task-talk-v17 · 자산 쿼리 ?v=1.7.9 · 서버 `APP.VERSION` 1.7.9)는 배포 전까지 그대로 두고, 새 모듈 표시는 `WORKLOG_VERSION` = `1.8.0` · `APP.WORKLOG_VERSION` = `1.8.0` 으로 합니다. 가상(더미) 성도 데이터로만 검증합니다.
+
+### 1차 MVP 범위 (구현됨)
+- **진입점**: 상단 바 `일지` 버튼(`#topBarWorklog`)과 `설정 → 바로가기 → 📝 업무일지`(`#settingsWorklogLink`). 기존 `채팅방·업무·일정·대상자별·알림·설정` 6탭과 `NAS ↗`·`행정도우미 ↗` 는 그대로입니다(하단 탭은 6개 고정 회귀 테스트를 깨지 않도록 늘리지 않았습니다).
+- **화면**: 업무일지 목록(임시저장·제출됨·취소됨 배지, 버전 칩) / 작성(작성일·작성자·담당 부서·교구 자동 입력, 오늘 한 일·업무 유형·진행 상태·미완료·다음 일정·협조 요청, 성도 검색 후 **명시적 선택 chip**(`이름 [member_id] · 교구/속회`), 선택적 `상담 상세(지정 권한자 전용)` 토글) / 상세(항목·연결 성도·공개 목회이력, `상담 상세 보기` 버튼을 누를 때만 `pastoral.detail.get` 호출 — 미리 불러오지 않음) / 성도별 목회 이력(날짜순) / 수정(변경 사유 필수) / 일지 취소(사유 입력, 소프트 삭제) / 성도 오선택 정정(reassign).
+- **메모리 전용**: 업무일지·교적·목회이력·상담 상세는 브라우저 `state.worklog` 메모리에만 둡니다. `localStorage`·`IndexedDB`·Cache Storage·Service Worker 캐시·`sync` 폴링·푸시 알림 어디에도 저장/전송하지 않습니다.
+
+### 새 시트 (기존 12개 시트 스키마 0열 변경 · `WORKLOG_SHEETS` 로 격리, 지연 생성)
+| 키 | 시트 | 열 |
+|---|---|---|
+| `CRM` | 교적 | `member_id`(PK·서버 발급 불변 `M-000001…`) · `name` · `gender` · `relation` · `member_type` · `age` · `title` · `title_raw` · `title_tags` · `grand_parish`(대교구) · `parish`(교구) · `cell`(속회) · `affiliation_year`(예: 2026/2027) · `household_head`(신앙세대주) · `status` · `updated_at` |
+| `WORKLOGS` | 업무일지 | `worklog_id` · `author_id` · `work_date` · `dept` · `parish` · `status`(DRAFT/SUBMITTED/DELETED) · `version` · `created_at` · `submitted_at` · `deleted_at` · `delete_reason` · `idempotency_key` |
+| `ITEMS` | 업무일지항목 | `item_id` · `worklog_id` · `work_type` · `content` · `progress_status` · `is_incomplete` · `next_schedule` · `coop_request` · `updated_at` |
+| `LINKS` | 일지교적연결 | `link_id` · `worklog_id` · `item_id` · `member_id` · `history_id` · `record_type` · `status`(ACTIVE/CANCELLED) · `created_at` |
+| `HISTORY` | 목회이력 | `history_id` · `member_id` · `item_id` · `occurred_date` · `pastor_id` · `category`(심방/전화/상담/입원·회복/경조사/새가족) · `public_summary` · `follow_up_date` · `org_grand_parish_snapshot` · `org_parish_snapshot` · `org_cell_snapshot` · `org_year_snapshot` · `status` · `version` · `updated_at` — **상담 상세는 저장하지 않음** |
+| `AUDIT` | 감사로그 | `audit_id` · `actor_id` · `action`(CREATE/READ/READ_DETAIL/UPDATE/DELETE/REASSIGN_MEMBER/DENY) · `target_type` · `target_id` · `result` · `reason` · `meta_json`(식별자·개수만 — 상세·성도 이름 금지) · `created_at` |
+| `SCOPES` | 일지권한 | `user_id` · `grand_parishes` · `parishes` · `cells` · `depts` · `view_all` · `view_past_history` · `delegated_member_ids` · `updated_at` · `updated_by` |
+| `REVISIONS` | 일지버전 | `revision_id` · `worklog_id` · `version` · `reason` · `author_id` · `snapshot_json`(되돌리기용 일반 스냅샷 — 상세·성도 이름 없음) · `created_at` |
+| `IDEMPOTENCY` | 일지요청키 | `idempotency_key` + `user_id` 기준 · `action` · `payload_hash` · `worklog_id` · `result_json` · `created_at` |
+| `APPROVALS` | 결재 | `approval_id` · `target_type` · `target_id` · `approver_id` · `status` · `reason` · `decided_at` · `updated_at` (2차 결재 연동 훅 — 1차는 읽기만 하고 수정하지 않음) |
+
+- **상담 상세 제한 저장소**: ScriptProperty `WORKLOG_RESTRICTED_DB_ID` 가 가리키는 **별도 스프레드시트**의 「상담상세보안」 시트(`history_id`, `detail_text`, `allowed_user_ids`(JSON 배열), `updated_at`, `updated_by`)에만 저장합니다. 편집기에서 `setupWorklogRestrictedDb()` 를 한 번 실행해 만듭니다.
+- **fail-closed**: `WORKLOG_RESTRICTED_DB_ID` 가 없으면 상세가 포함된 제출·임시저장은 `DETAIL_UNAVAILABLE` 로 거절하고(메인 시트로 대체 저장 금지), `pastoral.detail.get` 은 권한자에게도 `NOT_FOUND_OR_DENIED` 만 돌려줍니다.
+- **CacheService 미사용**: 업무일지·교적·목회이력·감사로그 표는 `wlRead_` 로 요청 안에서만 읽습니다(`snapshotPut_`/`cachePutBig_` 미호출 — 평문 캐시 금지).
+
+### 새 API (모두 기존 토큰 인증 · 쓰기는 기존 `LockService` 공통 경로 + 보상 롤백 `_wlTx`)
+`worklog.list` · `worklog.get` · `worklog.saveDraft` · `worklog.submit` · `worklog.update` · `worklog.delete` · `worklog.reassignMember` · `worklog.member.add`(관리자) · `worklog.audit.list`(관리자) · `member.search` · `pastoral.history` · `pastoral.detail.get`
+(편집기 직접 실행: `setupWorklogRestrictedDb()`, `worklogImportMembers(rows)` — 교적 일괄 등록, 고유번호는 서버가 발급)
+
+### 2026-12-31 사용자 확정 정책 4가지
+1. **교구·속회 이동 전(과거) 목회이력**: 조직 스냅샷(`org_grand_parish_snapshot`·`org_parish_snapshot`·`org_cell_snapshot`·`org_year_snapshot`)은 이동 후에도 보존하고, 현재 조직과 다른 스냅샷의 이력은 **담임목사(`role` 에 '담임목사')·행정목사(`role` 에 '행정목사')만** 열람합니다. 이전 교구 담당자·현재 담당 일반 교역자·관리자(isAdmin 이어도 역할이 '목사'이면)·일반 직원은 목록에서 제외되고 상세도 `NOT_FOUND_OR_DENIED` 입니다. 명시 위임(`delegated_member_ids`)은 현재 조직 접근만 열고 이동 전 이력은 열지 않습니다.
+2. **결재 완료 일지 수정**: 결재를 무효화하지 않습니다. 응답에 `approval_preserved: true` 와 `approval_status` 를 담고, `결재` 시트 행은 글자 하나 바꾸지 않습니다. 수정은 `version` +1 · 변경 사유 필수 · `일지버전` 스냅샷 · 감사 `UPDATE` 로 남깁니다.
+3. **보존 기간**: `WORKLOG_POLICY.RETENTION_YEARS = 3`, `RETENTION_DAYS = 1095` (감사로그·백업 보존 3년). `worklog.list`·`worklog.audit.list` 응답에도 함께 내려줍니다. (실제 파기·백업은 2차 운영 작업)
+4. **교적 고유번호**: `member_id` 는 서버가 발급하는 불변 PK(`M-000001` 형식)이며 이름은 키가 아닙니다. `worklogImportMembers`·`worklog.member.add` 는 `member_id` 가 없으면 이름이 같아도 새 번호를 발급하고, 같은 `member_id` 가 있으면 번호를 바꾸지 않고 내용만 갱신합니다. `member.search` 는 항상 목록(`members[]` · `auto_matched: false`)만 돌려주며 이름만으로 자동 매칭하지 않습니다.
+
+### 5대 엣지 케이스 처리 (1차 MVP)
+1. **동명이인 오선택·수정**: `member.search` 결과에 `member_id`·교구·속회를 함께 표시해 명시적으로 선택. 오선택은 `worklog.reassignMember`(사유 필수)로 옛 연결·이력을 `CANCELLED` 보존하고 새 연결·이력을 만들며 상담 상세는 새 `history_id` 로 옮기고 옛 행을 지웁니다. 감사 `REASSIGN_MEMBER`.
+2. **제출 일지 수정·삭제**: `worklog.update` 는 변경 사유 필수, `version` +1, 변경 전 스냅샷을 `일지버전`에 보존(제출된 항목 행 삭제 금지). `worklog.delete` 는 소프트 삭제(`DELETED`·`deleted_at`·`delete_reason`)이고 연결 `LINKS`·`HISTORY` 를 같은 트랜잭션에서 `CANCELLED` 로 바꾸며 어떤 행도 물리 삭제하지 않습니다.
+3. **중복 제출 멱등성**: 클라이언트가 제출 의도마다 `idempotencyKey` 를 만들고 버튼을 잠급니다. 서버는 사용자+키로 최초 결과를 재생(`idempotent: true`), 같은 키에 다른 내용은 `IDEMPOTENCY_CONFLICT`, 한 항목에 같은 성도는 `DUPLICATE_MEMBER`, `(item_id, member_id)` ACTIVE 유일 유지. 중간 쓰기 실패 시 `_wlTx` 보상 롤백(추가 행 삭제·수정 행 복원·제한 저장소 상세 삭제)으로 고아 이력 0.
+4. **교구·속회 이동**: 스냅샷 보존 · 열람은 현재 조직 기준 · 이전 담당자 거부 · 이동 전 이력은 정책 1(담임·행정목사만).
+5. **상담 상세 비공개**: 분리 저장 + 별도 권한(`allowed_user_ids`) + 추가로 현재 성도 범위·과거 이력 역할 재검증. 응답·목록·검색·이력·`sync`·감사 `meta_json`·`일지버전`·CacheService·메인 DB 어디에도 상세 원문이 없습니다. 권한 없는 `pastoral.detail.get` 은 존재 여부와 무관하게 같은 `NOT_FOUND_OR_DENIED` 를 돌려주고 `DENY` 감사만 남깁니다.
+
+### 검증
+- `python3 tests/v180_worklog_test.py` — 위 5대 엣지·정책 4가지를 가상 성도 데이터로 검증(상세 원문이 새는지 메인 DB 전 셀·CacheService·감사로그·응답 전수 검사 포함).
+- 같은 기능은 `python3 tests/v180_worklog_ui_test.py`(Playwright 390×844)와 기존 회귀 테스트 전체로도 확인합니다.
+
+### 배포 전에 필요한 것 (아직 하지 않음 — 사용자 승인 필요)
+- 실제 교적 이관(교우명부 → `교적` 시트, 2026 속회 기준 `affiliation_year=2026`, 2027 개편 시 같은 `member_id` 로 조직만 갱신), `일지권한` 범위 행 등록.
+- Apps Script 새 버전 배포·GitHub Pages `main` 병합·`sw.js` 캐시 이름/자산 쿼리/`APP_VERSION` 1.8.0 상향.
+- `WORKLOG_RESTRICTED_DB_ID` 전용 스프레드시트 공유 범위(교회 계정만)와 3년 백업·파기 절차 확정.
+
+### 2차·3차로 남긴 것 (1차는 확장 훅만)
+- **2차**: 미완료 업무 이월·반복 업무, 확인·결재·반려·재제출 흐름(`결재` 시트 활용), 교적 변경 요청 큐, 필요한 대상만 알림(상담 내용 제외), 일지권한 관리 화면.
+- **3차**: 권한별 대시보드, 주간·월간 집계, PDF·엑셀 출력(상담 상세 제외), 성도별 날짜순 검색 고도화.

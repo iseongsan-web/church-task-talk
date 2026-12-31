@@ -1,0 +1,472 @@
+{
+  "passed": 93,
+  "failed": 0,
+  "total": 93,
+  "checks": [
+    {
+      "name": "Code.gs: WORKLOG_VERSION '1.8.0' · 앱 버전(1.7.9)은 배포 전까지 유지(기존 회귀 테스트 보존)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "정책 3: 보존 기간 상수 RETENTION_YEARS 3 · RETENTION_DAYS 1095",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "정책 1: 과거 이력 허용 역할 PAST_HISTORY_ROLES = ['담임목사','행정목사'] · name 키 금지(NAME_AS_KEY: false)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "정책 4: member_id 서버 발급 불변 PK(M-000000…) · 이름으로 찾지 않음 주석/코드",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "기존 12개 시트(SHEETS) 스키마 0열 변경 없음 — 새 시트는 WORKLOG_SHEETS 로 격리",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "API_ACTIONS 에 v1.8.0 API 11종 등록",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "CacheService 스냅샷 캐시 우회: 업무일지 표는 wlRead_ 만 사용(snapshotPut_/cachePutBig_ 미호출)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "README: v1.8.0 1차 MVP 절 · 보존 3년(1095일) · 상담 상세 제한 저장소 · 정책 4가지 문서화",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "정책 4: member_id 없는 3행 → 서버가 M-000001·M-000002·M-000003 발급(같은 이름 홍길동 2명도 서로 다른 번호)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "교적 시트 머리글: member_id·name·gender·relation·member_type·age·title·title_raw·title_tags·grand_parish·parish·cell·affiliation_year·household_head·status·updated_at (교적고유번호 열 없음)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "title_raw 정규화: '권사(원로)속장' → title '권사' · title_tags '원로,속장'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "정책 4: 같은 member_id 재등록은 번호 불변·필드만 갱신(updated 목록) · 이름 홍길동으로 다른 행을 건드리지 않음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "정책 4: member_id 없이 같은 이름 홍길동 추가 → M-000004 새 번호(이름으로 기존 행에 합치지 않음 · 총 4행)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "정책 4: worklog.member.add(관리자)도 서버가 M-000005 발급 · 응답에 member_id·title '장로'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "worklog.member.add: 비관리자 → FORBIDDEN",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "member.search(pA·은혜): '홍길동' → 은혜 교구 3명이 member_id(M-000001·M-000002·M-000005)·속회로 구분되어 목록 반환 · auto_matched false",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "member.search 응답 최소 정보: 민감 개인정보(gender·age·relation·household_head) 미포함",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "member.search(관리자): '홍길동' 전체 범위 → 3명(M-000001·2·4·5 중 4명? 은혜2·지혜1·은혜3속1 = 4명) 서로 다른 member_id",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "member.search 교구·속회 검색('은혜 1속'): 은혜 1속(홍길동 M-000001 · 김새가족 M-000003)만",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "member.search(pB·지혜): 은혜 교구 홍길동은 범위 밖 → 지혜 홍길동 M-000004 만",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "member.search(사무직원·범위 없음): 범위 밖이라 0건(자동 매칭 없음)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "fail-closed: WORKLOG_RESTRICTED_DB_ID 미설정 + 상담 상세 포함 제출 → DETAIL_UNAVAILABLE 거절",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "fail-closed: 거절 시 업무일지·항목·연결·목회이력·요청키 행 0건(메인 시트로 대체 저장 안 함)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "fail-closed: 제한 저장소 없을 때 pastoral.detail.get → NOT_FOUND_OR_DENIED(존재 여부 비노출)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "setupWorklogRestrictedDb: 별도 스프레드시트 생성 · WORKLOG_RESTRICTED_DB_ID 설정 · 전용 시트 '상담상세보안'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "상담 상세 저장소는 메인 DB 가 아닌 별도 스프레드시트(격리)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "worklog.submit: 제출됨 · version 1 · 항목 1 · 연결 성도 M-000001 · 역사 1건 ACTIVE",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "목회이력: 공개 요약·후속 일정·조직 스냅샷(1대교구/은혜/1속/2026) 저장 · 담당자 pA",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "응답 JSON 어디에도 상담 상세 원문·detail_text 필드 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "메인 DB(+제한 DB 외) 전 시트 셀 어디에도 상담 상세 원문 없음(공개 요약은 있음)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "상담 상세는 제한 저장소 '상담상세보안' 시트에만 저장(history_id·allowed_user_ids JSON)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "CacheService·ScriptProperties 어디에도 상담 상세·교적 이름·공개 요약 캐시 없음(업무일지 표는 스냅샷 캐시 미사용)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "worklog.list·worklog.get·pastoral.history·member.search·sync 응답 어디에도 상담 상세 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "sync 응답에는 업무일지·교적 데이터 자체가 없음(기존 sync 스키마 불변 — worklogs/멤버 없음)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "worklog.get 응답에 hasDetail 같은 존재 힌트 없음 · histories 에 detail 키 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "pastoral.history: 공개 요약은 보이고 상담 상세·hasDetail 없음(인가된 pA)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "감사로그 존재: CREATE·READ 등 기록 · meta_json 어디에도 상담 상세·성도 이름 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "pastoral.detail.get: 비인가자(pB·관리자(목사)·사무직원)와 없는 historyId 응답이 완전히 동일(NOT_FOUND_OR_DENIED)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "비인가 pastoral.detail.get 시도 → DENY 감사 로그 기록(상대방 id·사유만, 상세 없음)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "지정 권한자(담임목사·작성자 pA)는 상담 상세 열람 가능 · READ_DETAIL 감사 로그 기록",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "READ_DETAIL 감사 meta 는 history_id·member_id·item_id 식별자만(상세 원문·성도 이름 없음)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "WORKLOG_RESTRICTED_DB_ID 가 사라지면 담임목사도 NOT_FOUND_OR_DENIED(fail-closed) · 복구 후 열람 재개",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "오선택 제출: M-000002(2속 홍길동)에 목회이력 1건 생성",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "reassign: 작성자·관리자 아닌 pB → 거부(NOT_FOUND_OR_DENIED)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "reassign: 같은 성도로 정정 → BAD_REQUEST",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "reassign: 사유 없음 → BAD_REQUEST",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "reassign: 옛 ACTIVE 연결 CANCELLED · 새 ACTIVE 연결(M-000001) 1개만 · 항목-성도 ACTIVE 중복 0",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "reassign: 옛 목회이력 CANCELLED(행 보존) · 새 M-000001 목회이력 ACTIVE(스냅샷 1속) · 응답 histories 에 취소·신규 모두 표시",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "reassign: 감사로그 REASSIGN_MEMBER(사유·from/to member_id·link·history 식별자, 이름 없음)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "reassign: 상담 상세는 새 이력으로 이동(옛 history_id 상세 삭제 · 새 history_id 에만 원문 1건)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "reassign 재시도(같은 키): idempotent 재생 · LINK·HISTORY 행 추가 0",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "엣지 3: 같은 idempotencyKey 두 번 제출 → 최초 결과 재생(idempotent true·같은 worklog_id) · 업무일지·항목·연결·이력 각 +1(중복 0)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "엣지 3: 같은 키에 다른 내용 → IDEMPOTENCY_CONFLICT 거절 · 행 추가 0",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "엣지 3: idempotencyKey 없음 → BAD_REQUEST",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "엣지 3: 한 항목에 같은 성도 중복 연결 → DUPLICATE_MEMBER 거절(중복 이력 방지)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "임시저장 멱등: 같은 키 두 번 → worklog_id 동일·version 1 유지·DRAFT 행 1개 · 임시저장은 목회이력 미생성",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "임시저장은 작성자 외에는 안 보임: pB worklog.get → NOT_FOUND_OR_DENIED · pB·관리자 목록에도 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "임시저장 수정: 같은 초안 worklogId + 새 키 → version 2 · 항목 내용 갱신(행 1개)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "임시저장 → 제출: 같은 worklog 행이 SUBMITTED·version 3 · 목회이력 1건 생성(전화)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "엣지 3 부분 실패: 목회이력 쓰기에서 예외 → 요청 실패 · 업무일지·항목·연결·이력·감사·요청키·제한DB 상세까지 전부 원복(고아 이력 0)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "엣지 3 부분 실패 후 같은 키 재시도: 성공(요청키도 롤백돼 재사용 가능) · 업무일지 +1 · 이력 +1 · 상세 +1",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "엣지 2: 제출 일지 수정 시 변경 사유 없음 → BAD_REQUEST · 버전·행 변화 0",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "엣지 2: 작성자가 아닌 pB 수정 → NOT_FOUND_OR_DENIED · DENY 감사",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "엣지 2: 제출된 일지에서 기존 항목을 빼고 수정 → BAD_REQUEST(물리 삭제 금지) · 원래 항목 유지",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "엣지 2+정책 2: 수정 → version 2 · previous_version 1 · 사유 저장(일지버전 스냅샷) · 원본 항목 행 유지 + 새 항목 없이 연결 1개 추가",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "엣지 2: 변경 전 스냅샷을 새 버전으로 보존(일지버전 +1 · version 1 · 사유 · 스냅샷에 상세·성도 이름 없음)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "엣지 2: 기존 목회이력 갱신(version 2·요약 보완) · 새 성도 M-000003 목회이력 신규 ACTIVE(새가족) · 연결 2개 모두 ACTIVE",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "정책 2: 결재 완료 일지 수정 후에도 결재 행은 글자 하나 바뀌지 않음(무효화 없음) · 응답 approval_preserved true",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "정책 2: 수정 감사 UPDATE 기록(사유·previous_version·version·approval_preserved) · 상세·이름 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "수정 재시도(같은 키): idempotent 재생 · version 2 유지 · 일지버전 추가 0",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "수정 시 상담 상세 미전송 → 기존 상담 상세 보존(pA 열람 '편집 전 상세 x1')",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "엣지 2: 작성자가 아닌 pB 취소 → NOT_FOUND_OR_DENIED",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "엣지 2: 취소는 소프트 삭제 — 상태 DELETED·deleted_at·delete_reason·version 3 · 어떤 행도 물리 삭제 0",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "엣지 2: 취소 시 연결된 목회이력·연결 모두 CANCELLED(행 보존·version+1) · 일지취소 감사 DELETE 기록",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "엣지 2: 취소된 이력의 상담 상세는 열람 불가(NOT_FOUND_OR_DENIED) · 작성자 worklog.get 은 DELETED 로 보임 · pB 는 못 봄",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "엣지 2: 같은 키 재취소 → 재생 · 새 키 재취소 → ALREADY_DELETED",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "이동 전: 김새가족 스냅샷 1대교구/은혜/1속/2026 · pA 이력 1건 열람",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "엣지 4: 이동 후에도 과거 기록의 조직 스냅샷 불변(은혜/1속/2026) · 교적 현재 조직은 지혜/2속/2027 · member_id 그대로",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "엣지 4: 이전 담당자 pA — pastoral.history 거부(NOT_FOUND_OR_DENIED) · detail 거부 · 자기 일지의 과거 이력은 숨김(histories 0)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "정책 1: 현재 담당자 pB(목사) — 성도 현재 범위 접근은 되지만 이동 전 이력은 제외(histories 0 · hidden_past_count ≥1) · 상세 거부",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "정책 1: 관리자(역할 '목사'·isAdmin)도 담임·행정목사가 아니면 이동 전 이력 제외 · 상세 거부",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "정책 1: 사무직원(범위 없음) → pastoral.history 거부",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "정책 1: 담임목사 — 이동 전 이력 포함 열람(is_past_org true·스냅샷 은혜/1속/2026) · 상담 상세 열람 가능",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "정책 1: 행정목사 — 이동 전 이력 포함 열람 · 상담 상세 열람 가능",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "명시적 위임(pA delegated_member_ids=M-000003): 성도 범위 접근은 열리지만 이동 전 이력은 여전히 숨김(역할 제한 우선)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "worklog.list 범위: pA 는 본인 일지(임시저장 포함) · pB(지혜 교구)는 은혜 교구 pA 일지 안 보임(본인 것만)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "worklog.list context: 오늘·작성자·자동 org(교역자·은혜)·보존 3년/1095일(정책 3)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "worklog.list 상태: 임시저장(DRAFT)·제출됨(SUBMITTED)·취소됨(DELETED) 모두 표시",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "worklog.audit.list: 비관리자 FORBIDDEN · 관리자 조회 가능 · CREATE/READ/READ_DETAIL/UPDATE/DELETE/REASSIGN_MEMBER/DENY 모두 기록",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "worklog.audit.list 응답 전체에 상담 상세 원문·성도 이름 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "최종: 메인 DB 모든 시트 셀에 상담 상세 원문(1·2·3·실패분) 0건 — 상세는 제한 저장소에만",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "최종: CacheService·ScriptProperties 에 상담 상세·교적 이름·공개 요약 0건",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "최종: 새 시트들은 기존 12개 시트와 별도 이름(교적·업무일지·업무일지항목·일지교적연결·목회이력·감사로그·일지권한·일지버전·일지요청키·결재) · 기존 12개 시트 머리글 그대로",
+      "ok": true,
+      "detail": ""
+    }
+  ]
+}

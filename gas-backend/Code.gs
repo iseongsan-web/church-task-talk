@@ -40,6 +40,11 @@
  *    요청 안에서 연 시트 객체 재사용(_sheetCache) · task.create 의 업무 ID 확인과 다음 빈 행을 한 번에(taskIdTakenAndNextRow_) ·
  *    file.thumbs 항목별 예외 격리(한 장이 실패해도 나머지 썸네일은 정상 반환) · 시트 스키마 변경 없음
  *
+ *  · v1.8.0 (draft, feat/worklog-crm-mvp): 업무일지·교적 연동 1차 MVP — 새 격리 시트 WORKLOG_SHEETS(교적·업무일지·업무일지항목·일지교적연결·
+ *    목회이력·감사로그·일지권한·일지버전·일지요청키·결재) · 상담 상세는 WORKLOG_RESTRICTED_DB_ID 별도 스프레드시트에만(fail-closed) ·
+ *    API worklog.list/get/saveDraft/submit/update/delete/reassignMember/audit.list · member.search · pastoral.history/detail.get ·
+ *    교적 member_id 서버 발급 불변 PK · 이동 전 과거 이력은 담임목사·행정목사만 · 결재 유지 · 보존 3년(1095일)
+ *
  * 공개 저장소에 비밀값(토큰·시트 ID)을 두지 않습니다. 모든 설정은 ScriptProperties 에 저장됩니다.
  */
 
@@ -47,6 +52,7 @@ var APP = {
   NAME: '인천성산교회 업무지시',
   CODE: 'church-task-talk',
   VERSION: '1.7.9',
+  WORKLOG_VERSION: '1.8.0',   // v1.8.0 업무일지·교적 연동(1차 MVP · 로컬 초안, 매일 배포 전까지 앱 버전은 1.7.9 유지)
   TIME_ZONE: 'Asia/Seoul',
   PUBLIC_URL: 'https://iseongsan-web.github.io/church-task-talk/',
   PUBLIC_ORIGIN: 'https://iseongsan-web.github.io',
@@ -4408,6 +4414,1533 @@ function apiBackupManifest_(me, req) {
   };
 }
 
+/* =====================================================================
+ * 9.5 업무일지·교적 연동 v1.8.0 (1차 MVP) — 격리된 새 시트 + 새 API
+ * ---------------------------------------------------------------------
+ *  · 기존 12개 시트(SHEETS)는 열 하나도 바꾸지 않는다. 새 시트는 WORKLOG_SHEETS 로 따로 관리하며
+ *    처음 쓰일 때 지연 생성된다. CacheService 스냅샷 캐시에 넣지 않는다(평문 캐시 금지 — 요청 안 메모리 캐시만).
+ *  · 상담 상세는 메인 DB 에 절대 넣지 않는다 — ScriptProperty WORKLOG_RESTRICTED_DB_ID 로 지정한
+ *    별도 스프레드시트의 「상담상세보안」 시트에만 저장한다. 설정이 없거나 권한이 없으면 fail-closed.
+ *  · 감사로그 meta_json 에는 상담 상세·성도 이름 같은 자유 문자열을 넣지 않는다(식별자·개수만).
+ *  · 2026-12-31 사용자 확정 정책 4가지:
+ *      1) 교구·속회 이동 전(조직 스냅샷이 현재 조직과 다름) 과거 목회이력은 담임목사·행정목사만 열람.
+ *         이전 교구 담당자·일반 교역자·직원은 거부(NOT_FOUND_OR_DENIED), 목록에서도 제외.
+ *      2) 결재 완료된 일지를 수정해도 기존 결재 기록은 유지(approval_preserved: true) · version+1 · 사유 · 감사 UPDATE.
+ *      3) 감사로그·백업 보존 기간 3년(1095일) — WORKLOG_POLICY.
+ *      4) 교적 고유번호 member_id 는 서버가 발급하는 불변 PK(M-000001…) — 이름으로 대체·자동 매칭하지 않는다.
+ * ===================================================================== */
+
+var WORKLOG_VERSION = '1.8.0';
+var WORKLOG_POLICY = {
+  RETENTION_YEARS: 3,
+  RETENTION_DAYS: 1095,
+  PAST_HISTORY_ROLES: ['담임목사', '행정목사'],
+  NAME_AS_KEY: false,
+  APPROVED_EDIT_KEEPS_APPROVAL: true
+};
+var WORKLOG_STATUS = { DRAFT: 'DRAFT', SUBMITTED: 'SUBMITTED', DELETED: 'DELETED' };
+var WORKLOG_ACTIVE = 'ACTIVE';
+var WORKLOG_CANCELLED = 'CANCELLED';
+var WORKLOG_PROGRESS = ['예정', '진행중', '완료', '보류'];
+var WORKLOG_TYPES = ['일반업무', '심방', '전화', '상담', '입원·회복', '경조사', '새가족'];
+var PASTORAL_CATEGORIES = ['심방', '전화', '상담', '입원·회복', '경조사', '새가족'];
+var WORKLOG_LIMITS = {
+  ITEMS: 20, CONTENT: 1000, SHORT: 200, SUMMARY: 500, DETAIL: 5000, REASON: 300,
+  MEMBERS_PER_ITEM: 10, AUDIT_DEFAULT: 100, AUDIT_MAX: 300, SEARCH_MAX: 30
+};
+var WORKLOG_RESTRICTED_SHEET = '상담상세보안';
+var WORKLOG_RESTRICTED_COLS = ['history_id', 'detail_text', 'allowed_user_ids', 'updated_at', 'updated_by'];
+
+var WORKLOG_SHEETS = {
+  CRM: { name: '교적', cols: ['member_id', 'name', 'gender', 'relation', 'member_type', 'age', 'title', 'title_raw', 'title_tags', 'grand_parish', 'parish', 'cell', 'affiliation_year', 'household_head', 'status', 'updated_at'] },
+  WORKLOGS: { name: '업무일지', cols: ['worklog_id', 'author_id', 'work_date', 'dept', 'parish', 'status', 'version', 'created_at', 'submitted_at', 'deleted_at', 'delete_reason', 'idempotency_key'] },
+  ITEMS: { name: '업무일지항목', cols: ['item_id', 'worklog_id', 'work_type', 'content', 'progress_status', 'is_incomplete', 'next_schedule', 'coop_request', 'updated_at'] },
+  LINKS: { name: '일지교적연결', cols: ['link_id', 'worklog_id', 'item_id', 'member_id', 'history_id', 'record_type', 'status', 'created_at'] },
+  HISTORY: { name: '목회이력', cols: ['history_id', 'member_id', 'item_id', 'occurred_date', 'pastor_id', 'category', 'public_summary', 'follow_up_date', 'org_grand_parish_snapshot', 'org_parish_snapshot', 'org_cell_snapshot', 'org_year_snapshot', 'status', 'version', 'updated_at'] },
+  AUDIT: { name: '감사로그', cols: ['audit_id', 'actor_id', 'action', 'target_type', 'target_id', 'result', 'reason', 'meta_json', 'created_at'] },
+  SCOPES: { name: '일지권한', cols: ['user_id', 'grand_parishes', 'parishes', 'cells', 'depts', 'view_all', 'view_past_history', 'delegated_member_ids', 'updated_at', 'updated_by'] },
+  REVISIONS: { name: '일지버전', cols: ['revision_id', 'worklog_id', 'version', 'reason', 'author_id', 'snapshot_json', 'created_at'] },
+  IDEMPOTENCY: { name: '일지요청키', cols: ['idempotency_key', 'user_id', 'action', 'payload_hash', 'worklog_id', 'result_json', 'created_at'] },
+  APPROVALS: { name: '결재', cols: ['approval_id', 'target_type', 'target_id', 'approver_id', 'status', 'reason', 'decided_at', 'updated_at'] }
+};
+
+var _wlTableCache = {};   // 요청 안에서만 쓰는 메모리 캐시 — CacheService(스냅샷)에는 넣지 않는다
+var _wlTx = null;         // 진행 중인 쓰기 트랜잭션(보상 롤백용 undo 목록)
+
+/* ---------- 9.5.1 작은 도우미 ---------- */
+function wlParseList_(value) {
+  var s = String(value == null ? '' : value).trim();
+  if (!s) return [];
+  if (s.charAt(0) === '[') {
+    try {
+      var arr = JSON.parse(s);
+      if (!Array.isArray(arr)) return [];
+      var out0 = [];
+      for (var i = 0; i < arr.length; i++) { var t0 = String(arr[i] == null ? '' : arr[i]).trim(); if (t0) out0.push(t0); }
+      return out0;
+    } catch (e) { return []; }
+  }
+  return s.split(',').map(function (x) { return String(x).trim(); }).filter(function (x) { return !!x; });
+}
+
+function wlListHas_(list, value) {
+  var v = String(value == null ? '' : value).trim();
+  if (!v) return false;
+  for (var i = 0; i < (list || []).length; i++) if (String(list[i]).trim() === v) return true;
+  return false;
+}
+
+function wlCleanDetail_(value, max) {
+  var s = String(value == null ? '' : value).replace(/\u0000/g, '').trim();
+  if (max && s.length > max) s = s.slice(0, max);
+  return s;
+}
+
+function wlIsEmptyFlag_(v) {
+  if (v === true) return true;
+  var s = String(v == null ? '' : v).trim().toUpperCase();
+  return s === 'Y' || s === 'TRUE' || s === '1' || s === 'YES' || s === 'ON';
+}
+
+function wlHash_(str) {
+  var s = String(str == null ? '' : str);
+  var h1 = 0x811c9dc5, h2 = 0x01000193;
+  for (var i = 0; i < s.length; i++) {
+    var c = s.charCodeAt(i);
+    h1 = (h1 ^ c) >>> 0; h1 = Math.imul(h1, 0x01000193) >>> 0;
+    h2 = (h2 + c * 31) >>> 0;
+  }
+  return ('00000000' + h1.toString(16)).slice(-8) + ('00000000' + h2.toString(16)).slice(-8) + '-' + s.length;
+}
+
+/* ---------- 9.5.2 격리된 새 시트 입출력 (CacheService 미사용 · 트랜잭션 보상 롤백) ---------- */
+function wlSheetOf_(key) {
+  var def = WORKLOG_SHEETS[key];
+  if (_sheetCache[def.name]) return _sheetCache[def.name];
+  var ss = ss_();
+  var sh = ss.getSheetByName(def.name);
+  if (!sh) {
+    sh = ss.insertSheet(def.name);
+    sh.getRange(1, 1, 1, def.cols.length).setValues([def.cols]);
+    try { sh.setFrozenRows(1); } catch (e) { /* ignore */ }
+    _sheetChecked[def.name] = true;
+    _sheetCache[def.name] = sh;
+    return sh;
+  }
+  if (_sheetChecked[def.name] !== true) {
+    var lastCol = 0;
+    try { lastCol = sh.getLastColumn(); } catch (e2) { lastCol = def.cols.length; }
+    if (lastCol === 0) {
+      sh.getRange(1, 1, 1, def.cols.length).setValues([def.cols]);
+    } else if (lastCol < def.cols.length) {
+      var header = sh.getRange(1, 1, 1, lastCol).getValues()[0];
+      for (var c = 0; c < def.cols.length; c++) {
+        if (String(header[c] || '').trim() !== def.cols[c]) sh.getRange(1, c + 1).setValue(def.cols[c]);
+      }
+    }
+    _sheetChecked[def.name] = true;
+  }
+  _sheetCache[def.name] = sh;
+  return sh;
+}
+
+function wlRead_(key) {
+  if (_wlTableCache[key]) return _wlTableCache[key];
+  var def = WORKLOG_SHEETS[key];
+  var sh = wlSheetOf_(key);
+  var rows = [];
+  var last = 0;
+  try { last = sh.getLastRow(); } catch (e0) { last = 0; }
+  if (last >= 2) {
+    var values = sh.getRange(2, 1, last - 1, def.cols.length).getValues();
+    for (var i = 0; i < values.length; i++) {
+      var o = { _row: i + 2 };
+      var empty = true;
+      for (var c = 0; c < def.cols.length; c++) {
+        var v = values[i][c];
+        if (v instanceof Date) v = toIsoKst_(v);
+        if (v === null || v === undefined) v = '';
+        o[def.cols[c]] = v;
+        if (v !== '') empty = false;
+      }
+      if (!empty) rows.push(o);
+    }
+  }
+  _wlTableCache[key] = rows;
+  return rows;
+}
+
+function wlInvalidate_(key) { delete _wlTableCache[key]; }
+
+function wlRowFromObj_(def, obj) {
+  return def.cols.map(function (c) {
+    var v = obj[c];
+    return (v === undefined || v === null) ? '' : v;
+  });
+}
+
+function wlWriteAppend_(key, obj) {
+  __dirtyExec = true;
+  var def = WORKLOG_SHEETS[key];
+  var sh = wlSheetOf_(key);
+  var row = wlRowFromObj_(def, obj);
+  var nextRow = sh.getLastRow() + 1;
+  sh.appendRow(row);
+  obj._row = nextRow;
+  wlInvalidate_(key);
+  if (_wlTx) _wlTx.undo.push({ type: 'deleteRow', key: key, row: nextRow });
+  return obj;
+}
+
+function wlWriteUpdate_(key, rowIndex, patch) {
+  __dirtyExec = true;
+  var def = WORKLOG_SHEETS[key];
+  var sh = wlSheetOf_(key);
+  var current = sh.getRange(rowIndex, 1, 1, def.cols.length).getValues()[0];
+  var merged = [];
+  for (var c = 0; c < def.cols.length; c++) {
+    var name = def.cols[c];
+    var v = Object.prototype.hasOwnProperty.call(patch, name) ? patch[name] : current[c];
+    merged.push(v === undefined || v === null ? '' : v);
+  }
+  sh.getRange(rowIndex, 1, 1, def.cols.length).setValues([merged]);
+  wlInvalidate_(key);
+  if (_wlTx) _wlTx.undo.push({ type: 'restoreRow', key: key, row: rowIndex, values: current });
+  return merged;
+}
+
+function wlWriteDeleteRow_(key, rowIndex) {
+  __dirtyExec = true;
+  var def = WORKLOG_SHEETS[key];
+  var sh = wlSheetOf_(key);
+  var current = sh.getRange(rowIndex, 1, 1, def.cols.length).getValues()[0];
+  sh.deleteRow(rowIndex);
+  wlInvalidate_(key);
+  if (_wlTx) _wlTx.undo.push({ type: 'appendValues', key: key, values: current });
+  return true;
+}
+
+function wlTxBegin_() { return { undo: [] }; }
+
+function wlTxRollback_(tx) {
+  if (!tx || !tx.undo) return;
+  var items = tx.undo.splice(0).reverse();
+  for (var i = 0; i < items.length; i++) {
+    var u = items[i];
+    try {
+      if (u.type === 'deleteRow') {
+        var sh = wlSheetOf_(u.key);
+        if (u.row >= 2 && u.row <= sh.getLastRow()) sh.deleteRow(u.row);
+        wlInvalidate_(u.key);
+      } else if (u.type === 'restoreRow') {
+        var sh2 = wlSheetOf_(u.key);
+        sh2.getRange(u.row, 1, 1, u.values.length).setValues([u.values]);
+        wlInvalidate_(u.key);
+      } else if (u.type === 'appendValues') {
+        var sh3 = wlSheetOf_(u.key);
+        sh3.appendRow(u.values);
+        wlInvalidate_(u.key);
+      } else if (u.type === 'deleteRestrictedRow') {
+        var rsh = wlRestrictedSheet_(wlRestrictedSs_());
+        if (rsh && u.row >= 2 && u.row <= rsh.getLastRow()) rsh.deleteRow(u.row);
+      } else if (u.type === 'restoreRestricted') {
+        var rsh2 = wlRestrictedSheet_(wlRestrictedSs_());
+        if (rsh2) rsh2.getRange(u.row, 1, 1, u.values.length).setValues([u.values]);
+      } else if (u.type === 'appendRestricted') {
+        var rsh3 = wlRestrictedSheet_(wlRestrictedSs_());
+        if (rsh3) rsh3.appendRow(u.values);
+      }
+    } catch (eRollback) { /* 보상 실패는 무시하고 다음 항목 계속 */ }
+  }
+  _wlTableCache = {};
+}
+
+/* ---------- 9.5.3 상담 상세 제한 저장소(별도 스프레드시트 · fail-closed) ---------- */
+function wlRestrictedSs_() {
+  var id = getProp_('WORKLOG_RESTRICTED_DB_ID');
+  if (!id) return null;
+  try { return SpreadsheetApp.openById(id); } catch (e) { return null; }
+}
+
+function wlRestrictedSheet_(ss) {
+  if (!ss) return null;
+  var sh = ss.getSheetByName(WORKLOG_RESTRICTED_SHEET);
+  if (!sh) {
+    sh = ss.insertSheet(WORKLOG_RESTRICTED_SHEET);
+    sh.getRange(1, 1, 1, WORKLOG_RESTRICTED_COLS.length).setValues([WORKLOG_RESTRICTED_COLS]);
+    try { sh.setFrozenRows(1); } catch (e) { /* ignore */ }
+  }
+  return sh;
+}
+
+function wlReadRestricted_(historyId) {
+  var ss = wlRestrictedSs_();
+  if (!ss) return null;
+  var sh = wlRestrictedSheet_(ss);
+  if (!sh) return null;
+  var last = 0;
+  try { last = sh.getLastRow(); } catch (e0) { last = 0; }
+  if (last < 2) return null;
+  var vals = sh.getRange(2, 1, last - 1, WORKLOG_RESTRICTED_COLS.length).getValues();
+  for (var i = 0; i < vals.length; i++) {
+    if (String(vals[i][0]) === String(historyId)) {
+      return {
+        _row: i + 2, history_id: String(vals[i][0]),
+        detail_text: String(vals[i][1] == null ? '' : vals[i][1]),
+        allowed_user_ids: String(vals[i][2] == null ? '' : vals[i][2]),
+        updated_at: String(vals[i][3] == null ? '' : vals[i][3]),
+        updated_by: String(vals[i][4] == null ? '' : vals[i][4])
+      };
+    }
+  }
+  return null;
+}
+
+/** 상담 상세 저장 — 제한 저장소가 없으면 예외(fail-closed, 메인 시트로 절대 대체하지 않는다). */
+function wlPutDetail_(historyId, detailText, allowedUserIds, actorId) {
+  var ss = wlRestrictedSs_();
+  if (!ss) throw appError_('상담 상세 저장소가 설정되지 않아 상담 상세를 저장할 수 없습니다.', 'DETAIL_UNAVAILABLE');
+  var sh = wlRestrictedSheet_(ss);
+  if (!sh) throw appError_('상담 상세 저장소를 열 수 없어 저장할 수 없습니다.', 'DETAIL_UNAVAILABLE');
+  var text = wlCleanDetail_(detailText, WORKLOG_LIMITS.DETAIL);
+  if (!text) return false;
+  var nowIso = nowIso_();
+  var allowedJson = JSON.stringify((allowedUserIds || []).map(String));
+  var existing = wlReadRestricted_(historyId);
+  if (existing) {
+    var prev = [existing.history_id, existing.detail_text, existing.allowed_user_ids, existing.updated_at, existing.updated_by];
+    if (_wlTx) _wlTx.undo.push({ type: 'restoreRestricted', row: existing._row, values: prev });
+    sh.getRange(existing._row, 1, 1, WORKLOG_RESTRICTED_COLS.length).setValues([[historyId, text, allowedJson, nowIso, String(actorId)]]);
+  } else {
+    var rowNum = sh.getLastRow() + 1;
+    sh.appendRow([historyId, text, allowedJson, nowIso, String(actorId)]);
+    if (_wlTx) _wlTx.undo.push({ type: 'deleteRestrictedRow', row: rowNum });
+  }
+  return true;
+}
+
+function wlDeleteDetail_(historyId) {
+  var ss = wlRestrictedSs_();
+  if (!ss) return false;
+  var sh = wlRestrictedSheet_(ss);
+  if (!sh) return false;
+  var ex = wlReadRestricted_(historyId);
+  if (!ex) return false;
+  if (_wlTx) _wlTx.undo.push({ type: 'appendRestricted', values: [ex.history_id, ex.detail_text, ex.allowed_user_ids, ex.updated_at, ex.updated_by] });
+  sh.deleteRow(ex._row);
+  return true;
+}
+
+/** 편집기에서 한 번 실행: 상담 상세 전용 스프레드시트를 만들고 WORKLOG_RESTRICTED_DB_ID 를 설정한다. */
+function setupWorklogRestrictedDb() {
+  var existing = getProp_('WORKLOG_RESTRICTED_DB_ID');
+  if (existing) throw new Error('이미 상담 상세 제한 저장소가 설정되었습니다 (WORKLOG_RESTRICTED_DB_ID=' + existing + ').');
+  var ss = SpreadsheetApp.create('업무일지 상담상세 보안 DB');
+  wlRestrictedSheet_(ss);
+  setProp_('WORKLOG_RESTRICTED_DB_ID', ss.getId());
+  console.log('상담 상세 제한 저장소 생성: ' + ss.getId());
+  return ss.getId();
+}
+
+/* ---------- 9.5.4 교적(가상 데이터·실데이터는 별도 승인 후 이관) ---------- */
+function wlNormalizeTitleRaw_(raw) {
+  var s = cleanText_(raw, 60);
+  if (!s) return { title: '', tags: '' };
+  var tags = [];
+  var stripped = s.replace(/\(([^)]*)\)/g, function (_, inner) {
+    String(inner).split(/[\/,·\s]+/).forEach(function (t) { if (t) tags.push(t); });
+    return '';
+  });
+  var m = /^(.*?)(속장|반장|회장|부회장|총무|부장|팀장|구역장)$/.exec(stripped);
+  var title = stripped;
+  if (m && m[1]) { title = m[1]; tags.push(m[2]); }
+  return { title: cleanText_(title, 40), tags: tags.join(',') };
+}
+
+function wlMembers_() { return wlRead_('CRM'); }
+
+function wlFindMember_(memberId) {
+  var id = String(memberId == null ? '' : memberId).trim();
+  if (!id) return null;
+  var rows = wlMembers_();
+  for (var i = 0; i < rows.length; i++) if (String(rows[i].member_id).trim() === id) return rows[i];
+  return null;
+}
+
+function wlMemberActive_(m) {
+  if (!m) return false;
+  var s = String(m.status == null ? '' : m.status).trim().toUpperCase();
+  if (!s) return true;
+  return !(s === 'INACTIVE' || s === 'N' || s === 'RETIRED' || s === '이명' || s === '이탈' || s === '제적' || s === '사망' || s === '퇴원');
+}
+
+/** 성도 검색·화면 표시용 최소 정보 — 민감 개인정보(생일·연락처·주소·가족관계 등)는 내보내지 않는다. */
+function wlPublicMember_(m) {
+  if (!m) return null;
+  var norm = wlNormalizeTitleRaw_(m.title_raw || '');
+  return {
+    member_id: String(m.member_id),
+    name: m.name || '',
+    title: m.title || norm.title || '',
+    title_tags: m.title_tags || norm.tags || '',
+    grand_parish: m.grand_parish || '',
+    parish: m.parish || '',
+    cell: m.cell || '',
+    affiliation_year: String(m.affiliation_year || ''),
+    status: m.status || ''
+  };
+}
+
+/** 서버가 순번 고유번호(M-000001…)를 발급한다. 이름은 절대 키로 쓰지 않는다. */
+function wlNextMemberId_() {
+  var rows = wlMembers_();
+  var max = 0;
+  for (var i = 0; i < rows.length; i++) {
+    var mm = /^M-(\d{6,})$/.exec(String(rows[i].member_id || '').trim());
+    if (mm) { var n = parseInt(mm[1], 10); if (n > max) max = n; }
+  }
+  return 'M-' + ('000000' + (max + 1)).slice(-6);
+}
+
+/** 교적 1건 등록/갱신. member_id 는 불변 PK — 이미 있으면 그 행의 내용만 갱신하고 번호는 바꾸지 않는다. */
+function wlRegisterMember_(input, actorId) {
+  input = input || {};
+  var name = cleanText_(input.name, 40);
+  if (!name) throw appError_('성도 이름(name)이 필요합니다.', 'BAD_REQUEST');
+  var givenId = cleanText_(input.member_id || input.memberId, 40);
+  var rows = wlMembers_();
+  var existing = null;
+  if (givenId) {
+    for (var i = 0; i < rows.length; i++) if (String(rows[i].member_id).trim() === givenId) { existing = rows[i]; break; }
+  } else {
+    // member_id 가 없으면 이름이 같아도 새 고유번호를 발급한다(동명이인을 이름으로 합치지 않는다).
+    givenId = wlNextMemberId_();
+  }
+  var titleRaw = cleanText_(input.title_raw || input.titleRaw || '', 60);
+  var norm = wlNormalizeTitleRaw_(titleRaw);
+  var title = cleanText_(input.title, 40) || norm.title;
+  var titleTags = Array.isArray(input.title_tags) ? input.title_tags.join(',') : cleanText_(input.title_tags, 80);
+  if (!titleTags) titleTags = norm.tags;
+  var fields = {
+    name: name,
+    gender: cleanText_(input.gender, 10),
+    relation: cleanText_(input.relation, 20),
+    member_type: cleanText_(input.member_type || input.memberType, 20),
+    age: cleanText_(input.age, 10),
+    title: title,
+    title_raw: titleRaw || title,
+    title_tags: titleTags,
+    grand_parish: cleanText_(input.grand_parish || input.grandParish, 40),
+    parish: cleanText_(input.parish, 40),
+    cell: cleanText_(input.cell, 40),
+    affiliation_year: cleanText_(input.affiliation_year || input.affiliationYear, 10) || String(kstInfo_(new Date()).y),
+    household_head: cleanText_(input.household_head || input.householdHead, 40),
+    status: cleanText_(input.status, 20) || 'ACTIVE',
+    updated_at: nowIso_()
+  };
+  if (existing) {
+    wlWriteUpdate_('CRM', existing._row, fields);
+    return wlFindMember_(existing.member_id);
+  }
+  var row = { member_id: givenId };
+  for (var k in fields) if (Object.prototype.hasOwnProperty.call(fields, k)) row[k] = fields[k];
+  wlWriteAppend_('CRM', row);
+  return row;
+}
+
+/** 편집기에서 교적 JSON 배열 일괄 등록(가상 데이터 시험용). member_id 없는 행은 서버가 차례로 발급한다. */
+function worklogImportMembers(rows) {
+  if (typeof rows === 'string') rows = JSON.parse(rows);
+  if (!Array.isArray(rows)) throw new Error('rows 배열이 필요합니다.');
+  var created = [], updated = [];
+  _wlTx = wlTxBegin_();
+  try {
+    for (var i = 0; i < rows.length; i++) {
+      var before = wlRead_('CRM').length;
+      var m = wlRegisterMember_(rows[i], 'import');
+      if (wlRead_('CRM').length > before) created.push(m.member_id); else updated.push(m.member_id);
+    }
+    _wlTx = null;
+  } catch (e) {
+    wlTxRollback_(_wlTx); _wlTx = null; throw e;
+  }
+  return JSON.stringify({ created: created, updated: updated, total: wlRead_('CRM').length });
+}
+
+/* ---------- 9.5.5 권한 범위 · 정책 1(과거 이력) ---------- */
+function wlScopeOf_(me) {
+  var rows = wlRead_('SCOPES');
+  var row = null;
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i].user_id) === String(me.id)) { row = rows[i]; break; }
+  }
+  var admin = isAdmin_(me);
+  return {
+    userId: String(me.id),
+    admin: admin,
+    viewAll: admin || (!!row && isY_(row.view_all)),
+    viewPastHistory: !!row && isY_(row.view_past_history),
+    grandParishes: row ? wlParseList_(row.grand_parishes) : [],
+    parishes: row ? wlParseList_(row.parishes) : [],
+    cells: row ? wlParseList_(row.cells) : [],
+    depts: row ? wlParseList_(row.depts) : [],
+    delegatedMemberIds: row ? wlParseList_(row.delegated_member_ids) : [],
+    hasRow: !!row
+  };
+}
+
+/** 담임목사·행정목사만 이동 전(이전 조직 스냅샷) 목회이력을 볼 수 있다(정책 1). */
+function wlPastorRole_(me, scope) {
+  var r = String((me && me.role) || '').replace(/\s+/g, '');
+  if (r.indexOf('담임목사') >= 0) return '담임목사';
+  if (r.indexOf('행정목사') >= 0) return '행정목사';
+  if (scope && scope.viewPastHistory) return '위임';
+  return '';
+}
+
+function wlCanViewPastHistory_(me, scope) { return !!wlPastorRole_(me, scope); }
+
+function wlCanViewMember_(scope, member) {
+  if (!member) return false;
+  if (scope.viewAll) return true;
+  if (wlListHas_(scope.delegatedMemberIds, member.member_id)) return true;
+  if (wlListHas_(scope.grandParishes, member.grand_parish)) return true;
+  if (wlListHas_(scope.parishes, member.parish)) return true;
+  if (wlListHas_(scope.cells, member.cell)) return true;
+  return false;
+}
+
+function wlCanViewWorklog_(scope, wl) {
+  if (!wl) return false;
+  if (String(wl.author_id) === scope.userId) return true;
+  if (String(wl.status) === WORKLOG_STATUS.DRAFT) return false;   // 임시저장은 작성자만
+  if (scope.viewAll) return true;
+  if (wlListHas_(scope.depts, wl.dept)) return true;
+  if (wlListHas_(scope.parishes, wl.parish)) return true;
+  return false;
+}
+
+function wlHistoryIsPastOrg_(h, member) {
+  if (!h || !member) return false;
+  return String(h.org_grand_parish_snapshot || '') !== String(member.grand_parish || '') ||
+    String(h.org_parish_snapshot || '') !== String(member.parish || '') ||
+    String(h.org_cell_snapshot || '') !== String(member.cell || '') ||
+    String(h.org_year_snapshot || '') !== String(member.affiliation_year || '');
+}
+
+function wlCanViewHistory_(me, scope, h, member) {
+  if (!h || !member) return false;
+  if (wlHistoryIsPastOrg_(h, member) && !wlCanViewPastHistory_(me, scope)) return false;
+  return wlCanViewMember_(scope, member);
+}
+
+function wlResolveOrg_(me, scope, req) {
+  var deptIn = cleanText_(req && req.dept, 60);
+  var parishIn = cleanText_(req && req.parish, 60);
+  var dept = '';
+  if (deptIn && (scope.viewAll || wlListHas_(scope.depts, deptIn))) dept = deptIn;
+  else if (scope.depts.length) dept = scope.depts[0];
+  else dept = groupLabel_(memberGroup_(me)) || '';
+  var parish = '';
+  if (parishIn && (scope.viewAll || wlListHas_(scope.parishes, parishIn))) parish = parishIn;
+  else if (scope.parishes.length) parish = scope.parishes[0];
+  return { dept: dept, parish: parish };
+}
+
+function wlContext_(me, scope) {
+  var org = wlResolveOrg_(me, scope, {});
+  return {
+    today: todayKst_(),
+    author_name: me.name || '',
+    org: org,
+    view_all: scope.viewAll,
+    parishes: scope.parishes.slice(),
+    depts: scope.depts.slice(),
+    past_history_role: wlPastorRole_(me, scope),
+    can_view_past_history: wlCanViewPastHistory_(me, scope),
+    retention_years: WORKLOG_POLICY.RETENTION_YEARS,
+    retention_days: WORKLOG_POLICY.RETENTION_DAYS
+  };
+}
+
+/* ---------- 9.5.6 감사 로그(상세·이름 없음) ---------- */
+function wlAudit_(actorId, action, targetType, targetId, result, reason, meta) {
+  var metaObj = {};
+  if (meta && typeof meta === 'object') {
+    for (var k in meta) {
+      if (!Object.prototype.hasOwnProperty.call(meta, k)) continue;
+      var v = meta[k];
+      if (typeof v === 'number' || typeof v === 'boolean' || (typeof v === 'string' && v.length <= 120)) metaObj[k] = v;
+    }
+  }
+  var metaJson = '{}';
+  try { metaJson = JSON.stringify(metaObj); } catch (e) { metaJson = '{}'; }
+  var row = {
+    audit_id: newId_('au_', 8),
+    actor_id: String(actorId || ''),
+    action: action,
+    target_type: targetType || '',
+    target_id: String(targetId || ''),
+    result: result || 'OK',
+    reason: cleanText_(reason, WORKLOG_LIMITS.REASON),
+    meta_json: metaJson,
+    created_at: nowIso_()
+  };
+  wlWriteAppend_('AUDIT', row);
+  return row;
+}
+
+/* ---------- 9.5.7 요청 정규화 · 멱등성 ---------- */
+function wlCanonical_(action, req, org, workDate, items) {
+  var its = (items || []).map(function (it) {
+    return {
+      i: it.item_id || '', t: it.work_type, c: it.content, p: it.progress_status, n: it.is_incomplete,
+      ns: it.next_schedule, cr: it.coop_request,
+      m: it.members.map(function (m) {
+        return { id: m.member_id, r: m.record_type, s: m.public_summary, f: m.follow_up_date, d: m.detail_text, a: m.allowed_user_ids };
+      })
+    };
+  });
+  return {
+    a: action, w: String((req && req.worklogId) || ''), d: workDate, dp: org.dept, pr: org.parish,
+    rs: cleanText_(req && req.reason, WORKLOG_LIMITS.REASON),
+    i: its
+  };
+}
+
+function wlIdemCheck_(me, key, action, hash) {
+  if (!key) throw appError_('요청 키(idempotencyKey)가 필요합니다.', 'BAD_REQUEST');
+  var rows = wlRead_('IDEMPOTENCY');
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i];
+    if (String(r.idempotency_key) !== String(key)) continue;
+    if (String(r.user_id) !== String(me.id)) continue;
+    if (String(r.action) === String(action) && String(r.payload_hash) === String(hash)) {
+      var result = null;
+      try { result = JSON.parse(r.result_json || 'null'); } catch (e) { result = null; }
+      if (result && typeof result === 'object') result.idempotent = true;
+      return { hit: true, result: result, worklogId: String(r.worklog_id || '') };
+    }
+    throw appError_('같은 요청 키로 다른 내용을 보낼 수 없습니다. 새로 시도해 주세요.', 'IDEMPOTENCY_CONFLICT');
+  }
+  return { hit: false };
+}
+
+function wlIdemStore_(me, key, action, hash, worklogId, result) {
+  wlWriteAppend_('IDEMPOTENCY', {
+    idempotency_key: String(key), user_id: String(me.id), action: action, payload_hash: String(hash),
+    worklog_id: String(worklogId || ''), result_json: JSON.stringify(result), created_at: nowIso_()
+  });
+}
+
+function wlCleanItems_(me, scope, req, workDate) {
+  var itemsIn = req && req.items;
+  if (!Array.isArray(itemsIn) || !itemsIn.length) throw appError_('일지 항목(오늘 한 일)을 하나 이상 입력해 주세요.', 'BAD_REQUEST');
+  if (itemsIn.length > WORKLOG_LIMITS.ITEMS) throw appError_('일지 항목은 최대 ' + WORKLOG_LIMITS.ITEMS + '개까지입니다.', 'BAD_REQUEST');
+  var out = [];
+  for (var i = 0; i < itemsIn.length; i++) {
+    var it = itemsIn[i] || {};
+    var content = cleanText_(it.content, WORKLOG_LIMITS.CONTENT);
+    if (!content) throw appError_('오늘 한 일 내용을 입력해 주세요.', 'BAD_REQUEST');
+    var workType = cleanText_(it.workType, 30) || '일반업무';
+    if (WORKLOG_TYPES.indexOf(workType) < 0) throw appError_('업무 유형이 올바르지 않습니다.', 'BAD_REQUEST');
+    var progress = cleanText_(it.progressStatus, 20) || '예정';
+    if (WORKLOG_PROGRESS.indexOf(progress) < 0) progress = '예정';
+    var item = {
+      item_id: cleanText_(it.itemId, 60),
+      work_type: workType,
+      content: content,
+      progress_status: progress,
+      is_incomplete: wlIsEmptyFlag_(it.isIncomplete) ? 'Y' : 'N',
+      next_schedule: cleanText_(it.nextSchedule, WORKLOG_LIMITS.SHORT),
+      coop_request: cleanText_(it.coopRequest, WORKLOG_LIMITS.SHORT),
+      members: []
+    };
+    var memsIn = Array.isArray(it.members) ? it.members : [];
+    if (memsIn.length > WORKLOG_LIMITS.MEMBERS_PER_ITEM) throw appError_('한 항목에 연결할 수 있는 성도는 최대 ' + WORKLOG_LIMITS.MEMBERS_PER_ITEM + '명입니다.', 'BAD_REQUEST');
+    var seenInItem = {};
+    for (var j = 0; j < memsIn.length; j++) {
+      var mIn = memsIn[j] || {};
+      var memberId = cleanText_(mIn.memberId, 80);
+      if (!memberId) throw appError_('연결할 성도의 교적 고유번호(member_id)가 입력되지 않았습니다.', 'BAD_REQUEST');
+      if (seenInItem[memberId]) throw appError_('같은 항목에 같은 성도를 두 번 연결할 수 없습니다.', 'DUPLICATE_MEMBER');
+      seenInItem[memberId] = true;
+      var member = wlFindMember_(memberId);
+      if (!member || !wlMemberActive_(member)) throw appError_('선택한 성도를 찾을 수 없습니다. 성도 검색에서 다시 선택해 주세요.', 'BAD_REQUEST');
+      if (!wlCanViewMember_(scope, member)) throw appError_('이 성도에 대한 권한이 없습니다.', 'FORBIDDEN');
+      var cat = cleanText_(mIn.recordType || mIn.category, 20);
+      if (!cat && PASTORAL_CATEGORIES.indexOf(workType) >= 0) cat = workType;
+      if (PASTORAL_CATEGORIES.indexOf(cat) < 0) throw appError_('목회 이력 유형(심방·전화·상담·입원·회복·경조사·새가족)을 선택해 주세요.', 'BAD_REQUEST');
+      var summary = cleanText_(mIn.summary, WORKLOG_LIMITS.SUMMARY) || content.slice(0, WORKLOG_LIMITS.SUMMARY);
+      var followUp = normDate_(mIn.followUpDate || '');
+      var detailText = wlCleanDetail_(mIn.detailText, WORKLOG_LIMITS.DETAIL);
+      if (detailText.length > WORKLOG_LIMITS.DETAIL) throw appError_('상담 상세는 ' + WORKLOG_LIMITS.DETAIL + '자까지입니다.', 'BAD_REQUEST');
+      var allowed = [];
+      var allowedIn = Array.isArray(mIn.allowedUserIds) ? mIn.allowedUserIds : [];
+      for (var k = 0; k < allowedIn.length; k++) {
+        var aid = String(allowedIn[k] == null ? '' : allowedIn[k]).trim();
+        if (!aid || allowed.indexOf(aid) >= 0) continue;
+        var am = getMemberById_(aid);
+        if (!am || !isActive_(am)) throw appError_('상담 상세 열람 권한자로 지정한 사람을 찾을 수 없습니다.', 'BAD_REQUEST');
+        allowed.push(aid);
+      }
+      if (detailText && allowed.indexOf(String(me.id)) < 0) allowed.unshift(String(me.id));
+      if (!detailText) allowed = [];
+      item.members.push({
+        member_id: String(member.member_id), record_type: cat, public_summary: summary, follow_up_date: followUp,
+        detail_text: detailText, allowed_user_ids: allowed
+      });
+    }
+    out.push(item);
+  }
+  return out;
+}
+
+/* ---------- 9.5.8 목회이력 · 연결 · 응답 조립 ---------- */
+function wlLinksOf_(worklogId) {
+  return wlRead_('LINKS').filter(function (x) { return String(x.worklog_id) === String(worklogId); });
+}
+
+function wlItemsOf_(worklogId) {
+  return wlRead_('ITEMS').filter(function (x) { return String(x.worklog_id) === String(worklogId); });
+}
+
+function wlHistoriesOf_(worklogId) {
+  var links = wlLinksOf_(worklogId);
+  var ids = {};
+  links.forEach(function (l) { if (l.history_id) ids[String(l.history_id)] = true; });
+  return wlRead_('HISTORY').filter(function (h) { return !!ids[String(h.history_id)]; });
+}
+
+function wlHistoryByHistoryId_(historyId) {
+  var id = String(historyId || '');
+  if (!id) return null;
+  var rows = wlRead_('HISTORY');
+  for (var i = 0; i < rows.length; i++) if (String(rows[i].history_id) === id) return rows[i];
+  return null;
+}
+
+function wlCancelLinkAndHistory_(link, mode, nowIso) {
+  wlWriteUpdate_('LINKS', link._row, { status: WORKLOG_CANCELLED });
+  var h = wlHistoryByHistoryId_(link.history_id);
+  if (h && String(h.status) === WORKLOG_ACTIVE) {
+    wlWriteUpdate_('HISTORY', h._row, { status: WORKLOG_CANCELLED, version: Number(h.version || 1) + 1, updated_at: nowIso });
+  }
+  if (mode === 'draft' && link.history_id) wlDeleteDetail_(link.history_id);
+}
+
+function wlSyncItemsAndLinks_(me, scope, wl, workDate, items, mode) {
+  // mode: 'draft' | 'submit' | 'update'
+  var nowIso = nowIso_();
+  var wlId = String(wl.worklog_id);
+  var existingItems = wlItemsOf_(wlId);
+  var itemById = {};
+  existingItems.forEach(function (x) { itemById[String(x.item_id)] = x; });
+  var existingLinks = wlLinksOf_(wlId);
+  var activeLinks = existingLinks.filter(function (x) { return String(x.status) === WORKLOG_ACTIVE; });
+  var linkByPair = {};
+  activeLinks.forEach(function (x) { linkByPair[String(x.item_id) + '|' + String(x.member_id)] = x; });
+
+  var incomingItemIds = {};
+  var keepLinkIds = {};
+
+  for (var i = 0; i < items.length; i++) {
+    var it = items[i];
+    var itemId = String(it.item_id || '');
+    var existing = null;
+    if (itemId) {
+      existing = itemById[itemId];
+      if (!existing) throw appError_('알 수 없는 일지 항목입니다.', 'BAD_REQUEST');
+    }
+    var fields = {
+      worklog_id: wlId, work_type: it.work_type, content: it.content, progress_status: it.progress_status,
+      is_incomplete: it.is_incomplete, next_schedule: it.next_schedule, coop_request: it.coop_request, updated_at: nowIso
+    };
+    if (existing) {
+      wlWriteUpdate_('ITEMS', existing._row, fields);
+      itemId = String(existing.item_id);
+    } else {
+      itemId = newId_('wi_', 8);
+      fields.item_id = itemId;
+      wlWriteAppend_('ITEMS', fields);
+    }
+    incomingItemIds[itemId] = true;
+    it.item_id = itemId;
+
+    for (var j = 0; j < it.members.length; j++) {
+      var m = it.members[j];
+      var pairKey = itemId + '|' + String(m.member_id);
+      var link = linkByPair[pairKey] || null;
+      var historyId = '';
+      if (link) {
+        keepLinkIds[String(link.link_id)] = true;
+        historyId = String(link.history_id || '');
+        if (!historyId) {
+          historyId = newId_('ph_', 8);
+          wlWriteUpdate_('LINKS', link._row, { history_id: historyId });
+          link.history_id = historyId;
+        }
+        if (String(link.record_type || '') !== String(m.record_type)) {
+          wlWriteUpdate_('LINKS', link._row, { record_type: m.record_type });
+          link.record_type = m.record_type;
+        }
+        m._history_id = historyId;
+        m._is_new = false;
+        if (m.detail_text) wlPutDetail_(historyId, m.detail_text, m.allowed_user_ids, me.id);
+      } else {
+        historyId = newId_('ph_', 8);
+        var newLink = {
+          link_id: newId_('lk_', 8), worklog_id: wlId, item_id: itemId, member_id: String(m.member_id),
+          history_id: historyId, record_type: m.record_type, status: WORKLOG_ACTIVE, created_at: nowIso
+        };
+        wlWriteAppend_('LINKS', newLink);
+        m._history_id = historyId;
+        m._is_new = true;
+        if (m.detail_text) wlPutDetail_(historyId, m.detail_text, m.allowed_user_ids, me.id);
+      }
+    }
+  }
+
+  // 사라진 항목: 초안은 행 제거, 제출된 일지는 삭제 금지
+  for (var k = 0; k < existingItems.length; k++) {
+    var exIt = existingItems[k];
+    if (incomingItemIds[String(exIt.item_id)]) continue;
+    if (mode !== 'draft') throw appError_('제출된 일지의 항목은 삭제할 수 없습니다. 일지 취소는 일지 취소로 해 주세요.', 'BAD_REQUEST');
+    for (var l = 0; l < existingLinks.length; l++) {
+      var lk = existingLinks[l];
+      if (String(lk.item_id) !== String(exIt.item_id)) continue;
+      if (String(lk.status) === WORKLOG_ACTIVE) {
+        if (lk.history_id) wlDeleteDetail_(lk.history_id);
+        wlWriteUpdate_('LINKS', lk._row, { status: WORKLOG_CANCELLED });
+      }
+    }
+    wlWriteDeleteRow_('ITEMS', exIt._row);
+  }
+
+  // 남은 항목에서 빠진 성도 연결 취소(+ 목회이력 CANCELLED)
+  for (var a = 0; a < activeLinks.length; a++) {
+    var al = activeLinks[a];
+    if (keepLinkIds[String(al.link_id)]) continue;
+    if (!incomingItemIds[String(al.item_id)]) continue;   // 이미 위에서 처리
+    wlCancelLinkAndHistory_(al, mode, nowIso);
+  }
+}
+
+function wlMaterializeHistories_(me, scope, wl, workDate, items, mode) {
+  var nowIso = nowIso_();
+  for (var i = 0; i < items.length; i++) {
+    var it = items[i];
+    for (var j = 0; j < it.members.length; j++) {
+      var m = it.members[j];
+      var historyId = String(m._history_id || '');
+      if (!historyId) continue;
+      var member = wlFindMember_(m.member_id);
+      if (!member) throw appError_('선택한 성도를 찾을 수 없습니다.', 'BAD_REQUEST');
+      var existing = wlHistoryByHistoryId_(historyId);
+      if (!existing) {
+        wlWriteAppend_('HISTORY', {
+          history_id: historyId, member_id: String(member.member_id), item_id: String(it.item_id),
+          occurred_date: workDate, pastor_id: String(me.id), category: m.record_type,
+          public_summary: m.public_summary, follow_up_date: m.follow_up_date,
+          org_grand_parish_snapshot: member.grand_parish || '', org_parish_snapshot: member.parish || '',
+          org_cell_snapshot: member.cell || '', org_year_snapshot: String(member.affiliation_year || ''),
+          status: WORKLOG_ACTIVE, version: 1, updated_at: nowIso
+        });
+      } else if (String(existing.status) === WORKLOG_ACTIVE) {
+        // 정책 1: 수정자가 볼 수 없는(이동 전) 이력은 함부로 덮어쓰지 않고 그대로 보존한다.
+        if (!wlCanViewHistory_(me, scope, existing, member)) continue;
+        wlWriteUpdate_('HISTORY', existing._row, {
+          occurred_date: workDate, category: m.record_type, public_summary: m.public_summary,
+          follow_up_date: m.follow_up_date, version: Number(existing.version || 1) + (mode === 'update' ? 1 : 0),
+          updated_at: nowIso
+        });
+      }
+    }
+  }
+}
+
+function wlBuildWorklogResponse_(me, scope, wl) {
+  var worklogId = String(wl.worklog_id);
+  var items = wlItemsOf_(worklogId);
+  var links = wlLinksOf_(worklogId);
+  var memberMap = {};
+  wlMembers_().forEach(function (m) { memberMap[String(m.member_id)] = m; });
+  var userMap = {};
+  readTable_('MEMBERS').forEach(function (u) { userMap[String(u.id)] = u.name; });
+  var histMap = {};
+  wlRead_('HISTORY').forEach(function (h) { histMap[String(h.history_id)] = h; });
+
+  var activeLinksByItem = {};
+  links.forEach(function (l) {
+    if (String(l.status) !== WORKLOG_ACTIVE) return;
+    var k = String(l.item_id);
+    (activeLinksByItem[k] = activeLinksByItem[k] || []).push(l);
+  });
+
+  var outItems = items.map(function (it) {
+    var mems = (activeLinksByItem[String(it.item_id)] || []).map(function (l) {
+      var mm = memberMap[String(l.member_id)] || null;
+      return {
+        link_id: l.link_id, member_id: l.member_id, history_id: l.history_id, record_type: l.record_type, link_status: l.status,
+        member_name: mm ? mm.name : '', member_grand_parish: mm ? mm.grand_parish : '', member_parish: mm ? mm.parish : '',
+        member_cell: mm ? mm.cell : '', member_title: mm ? (mm.title || wlNormalizeTitleRaw_(mm.title_raw).title) : '',
+        member_status: mm ? mm.status : ''
+      };
+    });
+    return {
+      item_id: it.item_id, work_type: it.work_type, content: it.content, progress_status: it.progress_status,
+      is_incomplete: it.is_incomplete, next_schedule: it.next_schedule, coop_request: it.coop_request, updated_at: it.updated_at,
+      members: mems
+    };
+  });
+
+  var linkByHistory = {};
+  links.forEach(function (l) { if (l.history_id) linkByHistory[String(l.history_id)] = l; });
+
+  var outHistories = [];
+  var histIds = Object.keys(linkByHistory);
+  for (var i = 0; i < histIds.length; i++) {
+    var h = histMap[histIds[i]];
+    if (!h) continue;
+    var member2 = memberMap[String(h.member_id)] || null;
+    if (!wlCanViewHistory_(me, scope, h, member2)) continue;   // 정책 1: 이동 전 이력은 담임·행정목사만
+    var lk2 = linkByHistory[histIds[i]];
+    outHistories.push({
+      history_id: h.history_id, member_id: h.member_id, member_name: member2 ? member2.name : '',
+      item_id: h.item_id, link_id: lk2 ? lk2.link_id : '', link_status: lk2 ? lk2.status : '',
+      occurred_date: h.occurred_date, pastor_id: h.pastor_id, pastor_name: userMap[String(h.pastor_id)] || '',
+      category: h.category, public_summary: h.public_summary, follow_up_date: h.follow_up_date,
+      org_grand_parish_snapshot: h.org_grand_parish_snapshot, org_parish_snapshot: h.org_parish_snapshot,
+      org_cell_snapshot: h.org_cell_snapshot, org_year_snapshot: h.org_year_snapshot,
+      status: h.status, version: Number(h.version || 1), updated_at: h.updated_at,
+      is_past_org: wlHistoryIsPastOrg_(h, member2)
+    });
+  }
+  outHistories.sort(function (a, b) {
+    var c = String(a.occurred_date || '').localeCompare(String(b.occurred_date || ''));
+    if (c) return c;
+    return String(a.history_id).localeCompare(String(b.history_id));
+  });
+
+  return {
+    worklog_id: wl.worklog_id, author_id: wl.author_id, author_name: userMap[String(wl.author_id)] || '',
+    work_date: wl.work_date, dept: wl.dept, parish: wl.parish, status: wl.status, version: Number(wl.version || 1),
+    created_at: wl.created_at, submitted_at: wl.submitted_at, deleted_at: wl.deleted_at, delete_reason: wl.delete_reason,
+    items: outItems, histories: outHistories
+  };
+}
+
+function wlSummary_(wl, userMap, memberMap, links) {
+  var its = wlItemsOf_(wl.worklog_id);
+  var active = (links || wlLinksOf_(wl.worklog_id)).filter(function (l) { return String(l.status) === WORKLOG_ACTIVE; });
+  var seen = {};
+  var mems = [];
+  for (var i = 0; i < active.length; i++) {
+    var mid = String(active[i].member_id);
+    if (seen[mid]) continue;
+    seen[mid] = true;
+    var mm = memberMap[mid] || null;
+    mems.push({ member_id: mid, name: mm ? mm.name : '', parish: mm ? mm.parish : '', cell: mm ? mm.cell : '' });
+  }
+  return {
+    worklog_id: wl.worklog_id, author_id: wl.author_id, author_name: userMap[String(wl.author_id)] || '',
+    work_date: wl.work_date, dept: wl.dept, parish: wl.parish, status: wl.status, version: Number(wl.version || 1),
+    created_at: wl.created_at, submitted_at: wl.submitted_at, deleted_at: wl.deleted_at, delete_reason: wl.delete_reason,
+    item_count: its.length, preview: its.length ? String(its[0].content || '').slice(0, 120) : '',
+    members: mems
+  };
+}
+
+/** 일지 되돌리기용 스냅샷 — 식별자·일반 내용만(상담 상세 없음 · 성도 이름 없음). */
+function wlRawSnapshot_(wl) {
+  var worklogId = String(wl.worklog_id);
+  var snap = {
+    worklog: { worklog_id: wl.worklog_id, author_id: wl.author_id, work_date: wl.work_date, dept: wl.dept, parish: wl.parish, status: wl.status, version: wl.version, created_at: wl.created_at, submitted_at: wl.submitted_at },
+    items: wlItemsOf_(worklogId).map(function (it) { var o = {}; for (var k in it) if (k !== '_row') o[k] = it[k]; return o; }),
+    links: wlLinksOf_(worklogId).map(function (l) { var o = {}; for (var k in l) if (k !== '_row') o[k] = l[k]; return o; }),
+    histories: wlHistoriesOf_(worklogId).map(function (h) { var o = {}; for (var k in h) if (k !== '_row') o[k] = h[k]; return o; })
+  };
+  return JSON.stringify(snap);
+}
+
+function wlFindWorklog_(worklogId) {
+  var id = String(worklogId == null ? '' : worklogId).trim();
+  if (!id) return null;
+  var rows = wlRead_('WORKLOGS');
+  for (var i = 0; i < rows.length; i++) if (String(rows[i].worklog_id) === id) return rows[i];
+  return null;
+}
+
+function wlWorklogNotFound_() {
+  return appError_('일지가 없거나 열람 권한이 없습니다.', 'NOT_FOUND_OR_DENIED');
+}
+
+/* =====================================================================
+ * 9.5.9 API — 읽기
+ * ===================================================================== */
+
+function apiWorklogList_(me, req) {
+  var scope = wlScopeOf_(me);
+  req = req || {};
+  var statusFilter = cleanText_(req.status, 20).toUpperCase();
+  var from = normDate_(req.from || '');
+  var to = normDate_(req.to || '');
+  var userMap = {};
+  readTable_('MEMBERS').forEach(function (u) { userMap[String(u.id)] = u.name; });
+  var memberMap = {};
+  wlMembers_().forEach(function (m) { memberMap[String(m.member_id)] = m; });
+  var linksAll = wlRead_('LINKS');
+  var linksByWl = {};
+  linksAll.forEach(function (l) { (linksByWl[String(l.worklog_id)] = linksByWl[String(l.worklog_id)] || []).push(l); });
+
+  var rows = wlRead_('WORKLOGS').slice();
+  var visible = rows.filter(function (wl) {
+    if (!wlCanViewWorklog_(scope, wl)) return false;
+    if (statusFilter && String(wl.status) !== statusFilter) return false;
+    if (from && String(wl.work_date) < from) return false;
+    if (to && String(wl.work_date) > to) return false;
+    return true;
+  });
+  visible.sort(function (a, b) {
+    var c = String(b.work_date || '').localeCompare(String(a.work_date || ''));
+    if (c) return c;
+    c = String(b.created_at || '').localeCompare(String(a.created_at || ''));
+    if (c) return c;
+    return Number(b._row || 0) - Number(a._row || 0);
+  });
+  var out = visible.slice(0, 200).map(function (wl) {
+    return wlSummary_(wl, userMap, memberMap, linksByWl[String(wl.worklog_id)] || []);
+  });
+  return {
+    worklogs: out, count: out.length,
+    context: wlContext_(me, scope),
+    version: WORKLOG_VERSION,
+    policy: { retention_years: WORKLOG_POLICY.RETENTION_YEARS, retention_days: WORKLOG_POLICY.RETENTION_DAYS }
+  };
+}
+
+function apiWorklogGet_(me, req) {
+  var scope = wlScopeOf_(me);
+  var worklogId = cleanText_(req && req.worklogId, 80);
+  var wl = wlFindWorklog_(worklogId);
+  if (!wl) throw wlWorklogNotFound_();
+  if (!wlCanViewWorklog_(scope, wl)) {
+    wlAudit_(me.id, 'DENY', 'WORKLOG', worklogId, 'DENIED', '열람 권한 없음', { worklog_id: worklogId });
+    throw wlWorklogNotFound_();
+  }
+  var data = wlBuildWorklogResponse_(me, scope, wl);
+  wlAudit_(me.id, 'READ', 'WORKLOG', worklogId, 'OK', '', {
+    worklog_id: worklogId, status: data.status, version: data.version,
+    item_count: data.items.length, history_count: data.histories.length
+  });
+  return { worklog: data, version: WORKLOG_VERSION };
+}
+
+function apiMemberSearch_(me, req) {
+  var scope = wlScopeOf_(me);
+  req = req || {};
+  var q = cleanText_(req.q, 80);
+  var tokens = q ? q.split(/\s+/).filter(function (t) { return !!t; }) : [];
+  var parish = cleanText_(req.parish, 40);
+  var cell = cleanText_(req.cell, 40);
+  var grand = cleanText_(req.grandParish || req.grand_parish, 40);
+  var limit = Math.min(WORKLOG_LIMITS.SEARCH_MAX, Math.max(1, Number(req.limit) || WORKLOG_LIMITS.SEARCH_MAX));
+  var rows = wlMembers_();
+  var hits = [];
+  for (var i = 0; i < rows.length; i++) {
+    var m = rows[i];
+    if (!wlMemberActive_(m)) continue;
+    if (!wlCanViewMember_(scope, m)) continue;
+    if (parish && String(m.parish || '') !== parish) continue;
+    if (cell && String(m.cell || '') !== cell) continue;
+    if (grand && String(m.grand_parish || '') !== grand) continue;
+    if (tokens.length) {
+      var hay = [m.member_id, m.name, m.grand_parish, m.parish, m.cell, m.title, m.title_raw, m.title_tags].join(' ').toLowerCase();
+      var ok = true;
+      for (var t = 0; t < tokens.length; t++) {
+        if (hay.indexOf(tokens[t].toLowerCase()) < 0) { ok = false; break; }
+      }
+      if (!ok) continue;
+    }
+    hits.push(wlPublicMember_(m));
+  }
+  hits.sort(function (a, b) {
+    var c = String(a.name).localeCompare(String(b.name));
+    if (c) return c;
+    return String(a.member_id).localeCompare(String(b.member_id));
+  });
+  // 이름만으로 자동 매칭하지 않는다 — 항상 명시적 목록(member_id 포함)만 돌려준다.
+  return { members: hits.slice(0, limit), count: Math.min(hits.length, limit), total: hits.length, auto_matched: false, query: q };
+}
+
+function apiPastoralHistory_(me, req) {
+  var scope = wlScopeOf_(me);
+  var memberId = cleanText_(req && req.memberId, 80);
+  var member = wlFindMember_(memberId);
+  if (!member || !wlCanViewMember_(scope, member)) {
+    wlAudit_(me.id, 'DENY', 'MEMBER', memberId, 'DENIED', '성도 열람 권한 없음', { member_id: memberId });
+    throw appError_('성도 정보를 찾을 수 없거나 열람 권한이 없습니다.', 'NOT_FOUND_OR_DENIED');
+  }
+  var userMap = {};
+  readTable_('MEMBERS').forEach(function (u) { userMap[String(u.id)] = u.name; });
+  var all = wlRead_('HISTORY').filter(function (h) { return String(h.member_id) === String(member.member_id); });
+  var canPast = wlCanViewPastHistory_(me, scope);
+  var visible = all.filter(function (h) { return !wlHistoryIsPastOrg_(h, member) || canPast; });
+  visible.sort(function (a, b) {
+    var c = String(a.occurred_date || '').localeCompare(String(b.occurred_date || ''));
+    if (c) return c;
+    return Number(a._row || 0) - Number(b._row || 0);
+  });
+  var histories = visible.map(function (h) {
+    return {
+      history_id: h.history_id, member_id: h.member_id, item_id: h.item_id, occurred_date: h.occurred_date,
+      pastor_id: h.pastor_id, pastor_name: userMap[String(h.pastor_id)] || '', category: h.category,
+      public_summary: h.public_summary, follow_up_date: h.follow_up_date,
+      org_grand_parish_snapshot: h.org_grand_parish_snapshot, org_parish_snapshot: h.org_parish_snapshot,
+      org_cell_snapshot: h.org_cell_snapshot, org_year_snapshot: h.org_year_snapshot,
+      status: h.status, version: Number(h.version || 1), updated_at: h.updated_at,
+      is_past_org: wlHistoryIsPastOrg_(h, member)
+    };
+  });
+  wlAudit_(me.id, 'READ', 'MEMBER', String(member.member_id), 'OK', '', {
+    member_id: String(member.member_id), history_count: histories.length, hidden_past_count: all.length - visible.length
+  });
+  return {
+    member: wlPublicMember_(member), histories: histories,
+    hidden_past_count: all.length - visible.length,
+    can_view_past_history: canPast
+  };
+}
+
+function wlDenyDetail_(me, historyId, reason) {
+  wlAudit_(me.id, 'DENY', 'PASTORAL_HISTORY', String(historyId || ''), 'DENIED', reason || '', { reason: reason || '' });
+  throw appError_('상담 상세가 없거나 열람 권한이 없습니다.', 'NOT_FOUND_OR_DENIED');
+}
+
+function apiPastoralDetailGet_(me, req) {
+  var historyId = cleanText_(req && req.historyId, 80);
+  var scope = wlScopeOf_(me);
+  // 존재 여부·사유와 무관하게 권한 없는 요청에는 똑같은 응답(NOT_FOUND_OR_DENIED)만 돌려준다.
+  if (!historyId) wlDenyDetail_(me, '', 'BAD_ID');
+  var ss = wlRestrictedSs_();
+  if (!ss) wlDenyDetail_(me, historyId, 'RESTRICTED_DB_UNAVAILABLE');   // fail-closed
+  var h = wlHistoryByHistoryId_(historyId);
+  if (!h || String(h.status) !== WORKLOG_ACTIVE) wlDenyDetail_(me, historyId, 'HISTORY_NOT_ACTIVE');
+  var member = wlFindMember_(h.member_id);
+  if (!member || !wlCanViewMember_(scope, member)) wlDenyDetail_(me, historyId, 'MEMBER_OUT_OF_SCOPE');
+  if (wlHistoryIsPastOrg_(h, member) && !wlCanViewPastHistory_(me, scope)) wlDenyDetail_(me, historyId, 'PAST_ORG_DENIED');
+  var d = wlReadRestricted_(historyId);
+  if (!d || !d.detail_text) wlDenyDetail_(me, historyId, 'DETAIL_NOT_FOUND');
+  var allowed = [];
+  try { allowed = JSON.parse(d.allowed_user_ids || '[]'); } catch (e) { allowed = []; }
+  if (!Array.isArray(allowed) || !wlListHas_(allowed, me.id)) wlDenyDetail_(me, historyId, 'NOT_ALLOWED');
+  wlAudit_(me.id, 'READ_DETAIL', 'PASTORAL_HISTORY', historyId, 'OK', '', {
+    history_id: historyId, member_id: String(h.member_id), item_id: String(h.item_id)
+  });
+  return { history_id: historyId, detail_text: d.detail_text, updated_at: d.updated_at, updated_by: d.updated_by };
+}
+
+function apiWorklogAuditList_(me, req) {
+  if (!isAdmin_(me)) {
+    wlAudit_(me.id, 'DENY', 'AUDIT', '', 'DENIED', '감사로그 관리자 전용', {});
+    throw appError_('관리자만 볼 수 있는 기록입니다.', 'FORBIDDEN');
+  }
+  req = req || {};
+  var limit = Math.min(WORKLOG_LIMITS.AUDIT_MAX, Math.max(1, Number(req.limit) || WORKLOG_LIMITS.AUDIT_DEFAULT));
+  var actionF = cleanText_(req.actionFilter || req.actionType, 30).toUpperCase();   // req.action 은 API 이름이므로 충돌 방지용 별도 필터 키
+  var targetF = cleanText_(req.targetId, 80);
+  var userMap = {};
+  readTable_('MEMBERS').forEach(function (u) { userMap[String(u.id)] = u.name; });
+  var rows = wlRead_('AUDIT').filter(function (a) {
+    if (actionF && String(a.action).toUpperCase() !== actionF) return false;
+    if (targetF && String(a.target_id) !== targetF) return false;
+    return true;
+  });
+  rows.sort(function (a, b) {
+    var c = String(b.created_at || '').localeCompare(String(a.created_at || ''));
+    if (c) return c;
+    return Number(b._row || 0) - Number(a._row || 0);
+  });
+  var out = rows.slice(0, limit).map(function (a) {
+    var meta = {};
+    try { meta = JSON.parse(a.meta_json || '{}') || {}; } catch (e) { meta = {}; }
+    return {
+      audit_id: a.audit_id, actor_id: a.actor_id, actor_name: userMap[String(a.actor_id)] || '',
+      action: a.action, target_type: a.target_type, target_id: a.target_id, result: a.result,
+      reason: a.reason, meta: meta, created_at: a.created_at
+    };
+  });
+  return { audits: out, count: out.length, total: rows.length, retention_days: WORKLOG_POLICY.RETENTION_DAYS, retention_years: WORKLOG_POLICY.RETENTION_YEARS };
+}
+
+/* =====================================================================
+ * 9.5.10 API — 쓰기 (LockService 는 handleApiRequest_ 의 write 공통 경로 · 보상 롤백은 _wlTx)
+ * ===================================================================== */
+
+function apiWorklogSaveDraft_(me, req) {
+  req = req || {};
+  var scope = wlScopeOf_(me);
+  var key = cleanText_(req.idempotencyKey, 80);
+  var workDate = normDate_(req.workDate) || todayKst_();
+  var org = wlResolveOrg_(me, scope, req);
+  var items = wlCleanItems_(me, scope, req, workDate);
+  var hash = wlHash_(JSON.stringify(wlCanonical_('saveDraft', req, org, workDate, items)));
+  var idem = wlIdemCheck_(me, key, 'saveDraft', hash);
+  if (idem.hit && idem.result) return idem.result;
+
+  var requestedId = cleanText_(req.worklogId, 80);
+  var wl = null;
+  if (requestedId) {
+    wl = wlFindWorklog_(requestedId);
+    if (!wl || String(wl.author_id) !== String(me.id)) throw wlWorklogNotFound_();
+    if (String(wl.status) !== WORKLOG_STATUS.DRAFT) throw appError_('이미 제출된 일지는 「수정(변경 사유)」으로 고쳐 주세요.', 'NOT_DRAFT');
+  }
+  var nowIso = nowIso_();
+  _wlTx = wlTxBegin_();
+  var result;
+  try {
+    var wlId, nextVersion;
+    if (!wl) {
+      wlId = newId_('wl_', 8);
+      nextVersion = 1;
+      wl = {
+        worklog_id: wlId, author_id: String(me.id), work_date: workDate, dept: org.dept, parish: org.parish,
+        status: WORKLOG_STATUS.DRAFT, version: 1, created_at: nowIso, submitted_at: '', deleted_at: '',
+        delete_reason: '', idempotency_key: key
+      };
+      wlWriteAppend_('WORKLOGS', wl);
+    } else {
+      wlId = String(wl.worklog_id);
+      nextVersion = Number(wl.version || 1) + 1;
+      wlWriteUpdate_('WORKLOGS', wl._row, {
+        work_date: workDate, dept: org.dept, parish: org.parish, version: nextVersion, idempotency_key: key
+      });
+      wl.work_date = workDate; wl.dept = org.dept; wl.parish = org.parish; wl.version = nextVersion;
+    }
+    wlSyncItemsAndLinks_(me, scope, wl, workDate, items, 'draft');
+    var links = wlLinksOf_(wlId).filter(function (l) { return String(l.status) === WORKLOG_ACTIVE; });
+    wlAudit_(me.id, wl._row ? (nextVersion === 1 ? 'CREATE' : 'UPDATE') : 'CREATE', 'WORKLOG', wlId, 'OK', '임시저장', {
+      worklog_id: wlId, status: WORKLOG_STATUS.DRAFT, version: nextVersion, item_count: items.length, link_count: links.length
+    });
+    var fresh = wlFindWorklog_(wlId);
+    result = { worklog: wlBuildWorklogResponse_(me, scope, fresh), idempotent: false, version: WORKLOG_VERSION };
+    wlIdemStore_(me, key, 'saveDraft', hash, wlId, result);
+    _wlTx = null;
+  } catch (err) {
+    wlTxRollback_(_wlTx); _wlTx = null; throw err;
+  }
+  return result;
+}
+
+function apiWorklogSubmit_(me, req) {
+  req = req || {};
+  var scope = wlScopeOf_(me);
+  var key = cleanText_(req.idempotencyKey, 80);
+  var workDate = normDate_(req.workDate) || todayKst_();
+  var org = wlResolveOrg_(me, scope, req);
+  var items = wlCleanItems_(me, scope, req, workDate);
+  var hash = wlHash_(JSON.stringify(wlCanonical_('submit', req, org, workDate, items)));
+  var idem = wlIdemCheck_(me, key, 'submit', hash);
+  if (idem.hit && idem.result) return idem.result;
+
+  var requestedId = cleanText_(req.worklogId, 80);
+  var wl = null;
+  if (requestedId) {
+    wl = wlFindWorklog_(requestedId);
+    if (!wl || String(wl.author_id) !== String(me.id)) throw wlWorklogNotFound_();
+    if (String(wl.status) === WORKLOG_STATUS.SUBMITTED) throw appError_('이미 제출된 일지입니다.', 'ALREADY_SUBMITTED');
+    if (String(wl.status) === WORKLOG_STATUS.DELETED) throw appError_('취소된 일지는 제출할 수 없습니다.', 'DELETED_WORKLOG');
+  }
+  var nowIso = nowIso_();
+  _wlTx = wlTxBegin_();
+  var result;
+  try {
+    var wlId, nextVersion, wasDraft;
+    if (!wl) {
+      wlId = newId_('wl_', 8);
+      nextVersion = 1; wasDraft = false;
+      wl = {
+        worklog_id: wlId, author_id: String(me.id), work_date: workDate, dept: org.dept, parish: org.parish,
+        status: WORKLOG_STATUS.SUBMITTED, version: 1, created_at: nowIso, submitted_at: nowIso, deleted_at: '',
+        delete_reason: '', idempotency_key: key
+      };
+      wlWriteAppend_('WORKLOGS', wl);
+    } else {
+      wlId = String(wl.worklog_id);
+      nextVersion = Number(wl.version || 1) + 1; wasDraft = true;
+      wlWriteUpdate_('WORKLOGS', wl._row, {
+        work_date: workDate, dept: org.dept, parish: org.parish, status: WORKLOG_STATUS.SUBMITTED,
+        version: nextVersion, submitted_at: nowIso, idempotency_key: key
+      });
+      wl.work_date = workDate; wl.dept = org.dept; wl.parish = org.parish; wl.status = WORKLOG_STATUS.SUBMITTED;
+      wl.version = nextVersion; wl.submitted_at = nowIso;
+    }
+    wlSyncItemsAndLinks_(me, scope, wl, workDate, items, wasDraft ? 'draft' : 'submit');
+    wlMaterializeHistories_(me, scope, wl, workDate, items, 'submit');
+    var activeLinks = wlLinksOf_(wlId).filter(function (l) { return String(l.status) === WORKLOG_ACTIVE; });
+    wlAudit_(me.id, wasDraft ? 'UPDATE' : 'CREATE', 'WORKLOG', wlId, 'OK', '제출', {
+      worklog_id: wlId, status: WORKLOG_STATUS.SUBMITTED, version: nextVersion, item_count: items.length, history_count: activeLinks.length
+    });
+    var fresh = wlFindWorklog_(wlId);
+    result = { worklog: wlBuildWorklogResponse_(me, scope, fresh), idempotent: false, version: WORKLOG_VERSION };
+    wlIdemStore_(me, key, 'submit', hash, wlId, result);
+    _wlTx = null;
+  } catch (err) {
+    wlTxRollback_(_wlTx); _wlTx = null; throw err;
+  }
+  return result;
+}
+
+function apiWorklogUpdate_(me, req) {
+  req = req || {};
+  var scope = wlScopeOf_(me);
+  var worklogId = cleanText_(req.worklogId, 80);
+  var wl = wlFindWorklog_(worklogId);
+  if (!wl) throw wlWorklogNotFound_();
+  if (String(wl.author_id) !== String(me.id)) {
+    wlAudit_(me.id, 'DENY', 'WORKLOG', worklogId, 'DENIED', '수정 권한 없음', { worklog_id: worklogId });
+    throw wlWorklogNotFound_();
+  }
+  if (String(wl.status) === WORKLOG_STATUS.DRAFT) throw appError_('임시저장 일지는 임시저장으로 고쳐 주세요.', 'IS_DRAFT');
+  if (String(wl.status) === WORKLOG_STATUS.DELETED) throw appError_('취소된 일지는 수정할 수 없습니다.', 'DELETED_WORKLOG');
+  var reason = cleanText_(req.reason, WORKLOG_LIMITS.REASON);
+  if (!reason) throw appError_('변경 사유를 입력해 주세요.', 'BAD_REQUEST');
+  var key = cleanText_(req.idempotencyKey, 80);
+  var workDate = normDate_(req.workDate) || String(wl.work_date || todayKst_());
+  var org = wlResolveOrg_(me, scope, req);
+  var items = wlCleanItems_(me, scope, req, workDate);
+  var hash = wlHash_(JSON.stringify(wlCanonical_('update', req, org, workDate, items)));
+  var idem = wlIdemCheck_(me, key, 'update', hash);
+  if (idem.hit && idem.result) return idem.result;
+
+  var nowIso = nowIso_();
+  _wlTx = wlTxBegin_();
+  var result;
+  try {
+    // 변경 전 스냅샷(일반 내용만, 상담 상세 없음)을 새 버전으로 남긴다 — 원본 행을 조용히 덮어쓰지 않는다.
+    wlWriteAppend_('REVISIONS', {
+      revision_id: newId_('rv_', 8), worklog_id: worklogId, version: Number(wl.version || 1), reason: reason,
+      author_id: String(me.id), snapshot_json: wlRawSnapshot_(wl), created_at: nowIso
+    });
+    var prevVersion = Number(wl.version || 1);
+    var nextVersion = prevVersion + 1;
+    wlWriteUpdate_('WORKLOGS', wl._row, {
+      work_date: workDate, dept: org.dept, parish: org.parish, version: nextVersion, idempotency_key: key
+    });
+    wl.work_date = workDate; wl.dept = org.dept; wl.parish = org.parish; wl.version = nextVersion;
+    wlSyncItemsAndLinks_(me, scope, wl, workDate, items, 'update');
+    wlMaterializeHistories_(me, scope, wl, workDate, items, 'update');
+
+    // 정책 2: 결재 완료된 일지 수정 — 결재 기록은 건드리지 않는다(무효화하지 않음).
+    var approvals = wlRead_('APPROVALS').filter(function (a) {
+      return String(a.target_type) === 'WORKLOG' && String(a.target_id) === worklogId;
+    });
+    var approvalStatus = '';
+    for (var ai = 0; ai < approvals.length; ai++) {
+      if (String(approvals[ai].status).toUpperCase() === 'APPROVED') { approvalStatus = approvals[ai].status; break; }
+    }
+    if (!approvalStatus && approvals.length) approvalStatus = approvals[approvals.length - 1].status;
+
+    var activeLinks = wlLinksOf_(worklogId).filter(function (l) { return String(l.status) === WORKLOG_ACTIVE; });
+    wlAudit_(me.id, 'UPDATE', 'WORKLOG', worklogId, 'OK', reason, {
+      worklog_id: worklogId, previous_version: prevVersion, version: nextVersion,
+      item_count: items.length, history_count: activeLinks.length, approval_preserved: true
+    });
+    var fresh = wlFindWorklog_(worklogId);
+    result = {
+      worklog: wlBuildWorklogResponse_(me, scope, fresh), idempotent: false, version: WORKLOG_VERSION,
+      approval_preserved: true, approval_status: approvalStatus, previous_version: prevVersion
+    };
+    wlIdemStore_(me, key, 'update', hash, worklogId, result);
+    _wlTx = null;
+  } catch (err) {
+    wlTxRollback_(_wlTx); _wlTx = null; throw err;
+  }
+  return result;
+}
+
+function apiWorklogDelete_(me, req) {
+  req = req || {};
+  var scope = wlScopeOf_(me);
+  var worklogId = cleanText_(req.worklogId, 80);
+  var wl = wlFindWorklog_(worklogId);
+  if (!wl) throw wlWorklogNotFound_();
+  if (String(wl.author_id) !== String(me.id)) {
+    wlAudit_(me.id, 'DENY', 'WORKLOG', worklogId, 'DENIED', '취소 권한 없음', { worklog_id: worklogId });
+    throw wlWorklogNotFound_();
+  }
+  var reason = cleanText_(req.reason, WORKLOG_LIMITS.REASON);
+  var key = cleanText_(req.idempotencyKey, 80);
+  var hash = wlHash_('delete|' + worklogId + '|' + reason);
+  if (key) {
+    var idem = wlIdemCheck_(me, key, 'delete', hash);
+    if (idem.hit && idem.result) return idem.result;
+  }
+  if (String(wl.status) === WORKLOG_STATUS.DELETED) throw appError_('이미 취소된 일지입니다.', 'ALREADY_DELETED');
+
+  var nowIso = nowIso_();
+  _wlTx = wlTxBegin_();
+  var result;
+  try {
+    var nextVersion = Number(wl.version || 1) + 1;
+    // 소프트 삭제 — 어떤 행도 물리 삭제하지 않는다.
+    wlWriteUpdate_('WORKLOGS', wl._row, {
+      status: WORKLOG_STATUS.DELETED, deleted_at: nowIso, delete_reason: reason, version: nextVersion,
+      idempotency_key: key || wl.idempotency_key
+    });
+    wl.status = WORKLOG_STATUS.DELETED; wl.version = nextVersion;
+    var activeLinks = wlLinksOf_(worklogId).filter(function (l) { return String(l.status) === WORKLOG_ACTIVE; });
+    var cancelledHistories = 0;
+    for (var i = 0; i < activeLinks.length; i++) {
+      var lk = activeLinks[i];
+      wlWriteUpdate_('LINKS', lk._row, { status: WORKLOG_CANCELLED });
+      var h = wlHistoryByHistoryId_(lk.history_id);
+      if (h && String(h.status) === WORKLOG_ACTIVE) {
+        wlWriteUpdate_('HISTORY', h._row, { status: WORKLOG_CANCELLED, version: Number(h.version || 1) + 1, updated_at: nowIso });
+        cancelledHistories++;
+      }
+    }
+    wlAudit_(me.id, 'DELETE', 'WORKLOG', worklogId, 'OK', reason, {
+      worklog_id: worklogId, version: nextVersion, cancelled_links: activeLinks.length, cancelled_histories: cancelledHistories
+    });
+    var fresh = wlFindWorklog_(worklogId);
+    result = { worklog: wlBuildWorklogResponse_(me, scope, fresh), idempotent: false, version: WORKLOG_VERSION };
+    if (key) wlIdemStore_(me, key, 'delete', hash, worklogId, result);
+    _wlTx = null;
+  } catch (err) {
+    wlTxRollback_(_wlTx); _wlTx = null; throw err;
+  }
+  return result;
+}
+
+function apiWorklogReassignMember_(me, req) {
+  req = req || {};
+  var scope = wlScopeOf_(me);
+  var worklogId = cleanText_(req.worklogId, 80);
+  var itemId = cleanText_(req.itemId, 60);
+  var fromMemberId = cleanText_(req.fromMemberId, 80);
+  var toMemberId = cleanText_(req.toMemberId, 80);
+  var linkId = cleanText_(req.linkId, 60);
+  var reason = cleanText_(req.reason, WORKLOG_LIMITS.REASON);
+  var key = cleanText_(req.idempotencyKey, 80);
+
+  var wl = wlFindWorklog_(worklogId);
+  if (!wl) throw wlWorklogNotFound_();
+  var allowedEdit = String(wl.author_id) === String(me.id) || isAdmin_(me);
+  if (!allowedEdit) {
+    wlAudit_(me.id, 'DENY', 'WORKLOG', worklogId, 'DENIED', '성도 정정 권한 없음', { worklog_id: worklogId });
+    throw wlWorklogNotFound_();
+  }
+  if (String(wl.status) === WORKLOG_STATUS.DELETED) throw appError_('취소된 일지의 성도 연결은 정정할 수 없습니다.', 'DELETED_WORKLOG');
+  if (!reason) throw appError_('정정 사유를 입력해 주세요.', 'BAD_REQUEST');
+  if (!toMemberId) throw appError_('정정할 성도를 검색에서 선택해 주세요.', 'BAD_REQUEST');
+  if (fromMemberId && toMemberId === fromMemberId) throw appError_('같은 성도로는 정정할 수 없습니다.', 'BAD_REQUEST');
+
+  var hash = wlHash_('reassign|' + worklogId + '|' + itemId + '|' + fromMemberId + '|' + toMemberId + '|' + reason);
+  if (key) {
+    var idem0 = wlIdemCheck_(me, key, 'reassignMember', hash);
+    if (idem0.hit && idem0.result) return idem0.result;
+  }
+
+  var links = wlLinksOf_(worklogId).filter(function (l) { return String(l.status) === WORKLOG_ACTIVE; });
+  var oldLink = null;
+  for (var i = 0; i < links.length; i++) {
+    var l = links[i];
+    if (linkId && String(l.link_id) !== linkId) continue;
+    if (itemId && String(l.item_id) !== itemId) continue;
+    if (fromMemberId && String(l.member_id) !== fromMemberId) continue;
+    oldLink = l; break;
+  }
+  if (!oldLink) throw appError_('정정할 성도 연결을 찾을 수 없습니다.', 'BAD_REQUEST');
+  if (String(oldLink.member_id) === String(toMemberId)) throw appError_('같은 성도로는 정정할 수 없습니다.', 'BAD_REQUEST');
+  for (var j = 0; j < links.length; j++) {
+    if (String(links[j].item_id) === String(oldLink.item_id) && String(links[j].member_id) === String(toMemberId)) {
+      throw appError_('이 항목에 이미 연결된 성도입니다.', 'DUPLICATE_MEMBER');
+    }
+  }
+  var newMember = wlFindMember_(toMemberId);
+  if (!newMember || !wlMemberActive_(newMember)) throw appError_('정정할 성도를 찾을 수 없습니다.', 'BAD_REQUEST');
+  if (!wlCanViewMember_(scope, newMember)) throw appError_('이 성도에 대한 권한이 없습니다.', 'FORBIDDEN');
+
+  var oldHistory = wlHistoryByHistoryId_(oldLink.history_id);
+  var oldDetail = oldLink.history_id ? wlReadRestricted_(oldLink.history_id) : null;
+  if (oldDetail && oldDetail.detail_text && !wlRestrictedSs_()) {
+    throw appError_('상담 상세 저장소를 열 수 없어 정정할 수 없습니다.', 'DETAIL_UNAVAILABLE');   // fail-closed
+  }
+
+  var nowIso = nowIso_();
+  _wlTx = wlTxBegin_();
+  var result;
+  try {
+    var oldItem = null;
+    var items = wlItemsOf_(worklogId);
+    for (var ii = 0; ii < items.length; ii++) if (String(items[ii].item_id) === String(oldLink.item_id)) { oldItem = items[ii]; break; }
+    var nextVersion = Number(wl.version || 1) + 1;
+
+    // 기존 연결·이력 취소(보존)
+    wlWriteUpdate_('LINKS', oldLink._row, { status: WORKLOG_CANCELLED });
+    if (oldHistory && String(oldHistory.status) === WORKLOG_ACTIVE) {
+      wlWriteUpdate_('HISTORY', oldHistory._row, { status: WORKLOG_CANCELLED, version: Number(oldHistory.version || 1) + 1, updated_at: nowIso });
+    }
+
+    // 새 연결·이력 생성
+    var newHistoryId = newId_('ph_', 8);
+    var newLink = {
+      link_id: newId_('lk_', 8), worklog_id: worklogId, item_id: String(oldLink.item_id), member_id: String(newMember.member_id),
+      history_id: newHistoryId, record_type: oldLink.record_type || '심방', status: WORKLOG_ACTIVE, created_at: nowIso
+    };
+    wlWriteAppend_('LINKS', newLink);
+
+    if (String(wl.status) === WORKLOG_STATUS.SUBMITTED) {
+      wlWriteAppend_('HISTORY', {
+        history_id: newHistoryId, member_id: String(newMember.member_id), item_id: String(oldLink.item_id),
+        occurred_date: (oldHistory && oldHistory.occurred_date) || String(wl.work_date || todayKst_()),
+        pastor_id: String((oldHistory && oldHistory.pastor_id) || wl.author_id),
+        category: (oldHistory && oldHistory.category) || oldLink.record_type || '심방',
+        public_summary: (oldHistory && oldHistory.public_summary) || (oldItem ? String(oldItem.content || '').slice(0, WORKLOG_LIMITS.SUMMARY) : ''),
+        follow_up_date: (oldHistory && oldHistory.follow_up_date) || '',
+        org_grand_parish_snapshot: newMember.grand_parish || '', org_parish_snapshot: newMember.parish || '',
+        org_cell_snapshot: newMember.cell || '', org_year_snapshot: String(newMember.affiliation_year || ''),
+        status: WORKLOG_ACTIVE, version: 1, updated_at: nowIso
+      });
+      // 상담 상세는 잘못 연결된 옛 이력에서 새 이력으로 옮긴다(옛 행 제거 · 새 행에만 보관).
+      if (oldDetail && oldDetail.detail_text) {
+        var allowed = [];
+        try { allowed = JSON.parse(oldDetail.allowed_user_ids || '[]'); } catch (e) { allowed = []; }
+        if (!Array.isArray(allowed)) allowed = [];
+        if (!wlListHas_(allowed, me.id)) allowed.push(String(me.id));
+        wlPutDetail_(newHistoryId, oldDetail.detail_text, allowed, me.id);
+        wlDeleteDetail_(String(oldLink.history_id));
+      }
+    }
+    wlWriteUpdate_('WORKLOGS', wl._row, { version: nextVersion, idempotency_key: key || wl.idempotency_key });
+    wl.version = nextVersion;
+
+    wlAudit_(me.id, 'REASSIGN_MEMBER', 'WORKLOG', worklogId, 'OK', reason, {
+      worklog_id: worklogId, item_id: String(oldLink.item_id),
+      from_link_id: String(oldLink.link_id), to_link_id: String(newLink.link_id),
+      from_history_id: String(oldLink.history_id || ''), to_history_id: newHistoryId,
+      from_member_id: String(oldLink.member_id), to_member_id: String(newMember.member_id), version: nextVersion
+    });
+    var fresh = wlFindWorklog_(worklogId);
+    result = { worklog: wlBuildWorklogResponse_(me, scope, fresh), idempotent: false, version: WORKLOG_VERSION };
+    if (key) wlIdemStore_(me, key, 'reassignMember', hash, worklogId, result);
+    _wlTx = null;
+  } catch (err) {
+    wlTxRollback_(_wlTx); _wlTx = null; throw err;
+  }
+  return result;
+}
+
+/** 관리자 전용: 교적 1건 등록(고유번호는 서버가 발급 · 이름으로 기존 행을 찾지 않는다). */
+function apiWorklogMemberAdd_(me, req) {
+  requireAdmin_(me);
+  var input = (req && req.member && typeof req.member === 'object') ? req.member : (req || {});
+  var m = wlRegisterMember_(input, me.id);
+  wlAudit_(me.id, 'CREATE', 'MEMBER', String(m.member_id), 'OK', '교적 등록', { member_id: String(m.member_id) });
+  return { member: wlPublicMember_(m), version: WORKLOG_VERSION };
+}
+
 var API_ACTIONS = {
   'sync': { write: false, fn: apiSync_ },
   'task.create': { write: true, fn: apiTaskCreate_ },
@@ -4454,7 +5987,20 @@ var API_ACTIONS = {
   'upload.list': { write: false, fn: apiUploadList_ },
   'upload.resume': { write: false, fn: apiUploadResume_ },
   'upload.discard': { write: true, fn: apiUploadDiscard_ },
-  'notif.readAll': { write: true, fn: apiNotifReadAll_ }
+  'notif.readAll': { write: true, fn: apiNotifReadAll_ },
+  /* v1.8.0 업무일지·교적 연동 (1차 MVP) */
+  'worklog.list': { write: false, fn: apiWorklogList_ },
+  'worklog.get': { write: true, fn: apiWorklogGet_ },
+  'worklog.saveDraft': { write: true, fn: apiWorklogSaveDraft_ },
+  'worklog.submit': { write: true, fn: apiWorklogSubmit_ },
+  'worklog.update': { write: true, fn: apiWorklogUpdate_ },
+  'worklog.delete': { write: true, fn: apiWorklogDelete_ },
+  'worklog.reassignMember': { write: true, fn: apiWorklogReassignMember_ },
+  'worklog.member.add': { write: true, fn: apiWorklogMemberAdd_ },
+  'worklog.audit.list': { write: false, fn: apiWorklogAuditList_ },
+  'member.search': { write: false, fn: apiMemberSearch_ },
+  'pastoral.history': { write: true, fn: apiPastoralHistory_ },
+  'pastoral.detail.get': { write: true, fn: apiPastoralDetailGet_ }
 };
 
 /* =====================================================================
@@ -4488,6 +6034,8 @@ function handleApiRequest_(request) {
   // 실행 단위 상태 초기화(테스트 환경은 한 컨텍스트에서 여러 요청을 연달아 실행하므로 매 요청 명시적으로 비운다)
   _tableCache = {};
   _sheetCache = {};
+  _wlTableCache = {};
+  _wlTx = null;
   __dirtyExec = false;
   _lockHeld = false;
   _pushQueue = [];

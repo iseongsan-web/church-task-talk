@@ -72,6 +72,7 @@
     outsideWorkHours: false, workHoursLabel: '', nextOpenAt: '',
     view: 'group', rooms: [], roomsLoaded: false, roomsLoading: false, activeRoomId: null, roomCreate: null, roomEdit: null,
     calendar: { year: 0, month: 0, selected: '', data: null, loading: false, error: '' },
+    worklog: freshWorklogState(),   // v1.8.0 업무일지·교적 — 메모리 전용(로컬 저장 금지)
     filter: 'all', groupFilter: 'all', targetFilter: '', showArchived: false,
     memberDetailId: null, memberEditId: null, nasEditId: null,
     overlayMode: null, openTaskId: null, taskDetail: null, taskLastSeq: 0, taskReturnTo: null, loadingTask: false, pollingTask: false,
@@ -350,7 +351,7 @@
       }
       // sync 가 아닌 쓰기 요청이 성공하면 데이터 버전이 바뀌었을 수 있으니 다음 sync 는 전체로 받는다(응답에 새 버전이 있으면 바로 쓴다)
       // 읽기 요청(폴링·업로드 목록)은 버전을 건드리지 않는다 — 호출부가 응답의 dataVersion 으로 갱신한다.
-      var readOnly = (action === 'sync' || action === 'file.get' || action === 'file.thumb' || action === 'file.thumbs' || action === 'ping' || action === 'group.poll' || action === 'task.poll' || action === 'upload.list' || action === 'upload.resume');
+      var readOnly = (action === 'sync' || action === 'file.get' || action === 'file.thumb' || action === 'file.thumbs' || action === 'ping' || action === 'group.poll' || action === 'task.poll' || action === 'upload.list' || action === 'upload.resume' || action === 'worklog.list' || action === 'worklog.get' || action === 'member.search' || action === 'pastoral.history' || action === 'pastoral.detail.get' || action === 'worklog.audit.list');
       if (!readOnly) {
         state.dataVersion = (parsed.data && parsed.data.dataVersion) ? String(parsed.data.dataVersion) : '';
       }
@@ -1598,6 +1599,7 @@
     state.syncing = false; state.pollingTask = false;
     state.syncPromise = null; state.taskPollPromise = null; state.groupPollPromise = null; state.roomsPollPromise = null; state.roomsLoadPromise = null;
     state.calendar = { year: 0, month: 0, selected: '', data: null, loading: false, error: '' };
+    state.worklog = freshWorklogState();   // v1.8.0: 계정 전환·로그아웃 시 업무일지 메모리도 비운다
     state.outbox = [];
     state.adminView = null; state.memberDetailId = null; state.memberEditId = null;
     state.filter = 'all'; state.groupFilter = 'all'; state.targetFilter = ''; state.showArchived = false;
@@ -1639,6 +1641,7 @@
     state.syncing = false; state.pollingTask = false; state.syncingGroup = false; state.syncingRooms = false; state.roomsLoading = false;
     state.syncPromise = null; state.taskPollPromise = null; state.groupPollPromise = null; state.roomsPollPromise = null; state.roomsLoadPromise = null;
     state.calendar = { year: 0, month: 0, selected: '', data: null, loading: false, error: '' };
+    state.worklog = freshWorklogState();   // v1.8.0: 계정 전환·로그아웃 시 업무일지 메모리도 비운다
     state.outbox = [];
     stopRoomPolling();
     if (state.syncTimer) { clearTimeout(state.syncTimer); state.syncTimer = null; }
@@ -1960,6 +1963,7 @@
     var done = function () {
       if (state.view === 'group' && !state.overlayMode) { if (state.activeRoomId) loadGroup(); else loadRooms(); }
       if (state.view === 'calendar') loadCalendar();
+      if (state.view === 'worklog' && state.worklog.view === 'list') loadWorklogList({ silent: true });
       var b2 = document.querySelector('[data-action="refresh-now"]');
       if (b2 && b2.classList) b2.classList.remove('spin');
       toast('최신 상태로 새로고침했어요.');
@@ -1988,11 +1992,12 @@
   }
 
   function renderTopBar() {
-    var titles = { group: '채팅방', tasks: state.settings.appName || '인천성산교회 업무지시', calendar: '일정', members: '대상자별 현황', notifs: '알림', settings: '내 설정' };
+    var titles = { group: '채팅방', tasks: state.settings.appName || '인천성산교회 업무지시', calendar: '일정', members: '대상자별 현황', notifs: '알림', worklog: '업무일지', settings: '내 설정' };
     var pageTitle = isWorkHoursBlocked() ? (state.settings.appName || '인천성산교회 업무지시') : (titles[state.view] || '');
     var me = state.me || { name: '', id: '' };
     $('topBar').innerHTML =
       '<div class="topbar-title">' + esc(pageTitle) + '<span class="topbar-ver" id="topbarVer" title="앱 버전">v' + esc(APP_VERSION) + '</span></div>' +
+      '<button type="button" class="topbar-icon topbar-log" id="topBarWorklog" data-action="switch-tab" data-view="worklog" aria-label="업무일지" title="업무일지">일지</button>' +
       (nasEnabledNow() ? '<button type="button" class="topbar-icon topbar-nas" id="topBarNas" data-action="open-nas" aria-label="NAS 바로가기" title="NAS 바로가기">NAS ↗</button>' : '') +
       '<button type="button" class="topbar-icon" data-action="refresh-now" aria-label="새로고침" title="새로고침">↻</button>' +
       '<button type="button" class="topbar-me" data-action="switch-tab" data-view="settings" aria-label="내 설정">' +
@@ -2057,8 +2062,9 @@
     else if (state.view === 'calendar') { main.classList.remove('main-group'); main.innerHTML = renderCalendarView(); }
     else if (state.view === 'members') { main.classList.remove('main-group'); main.innerHTML = renderMembersTab(); }
     else if (state.view === 'notifs') { main.classList.remove('main-group'); main.innerHTML = renderNotifsTab(); }
+    else if (state.view === 'worklog') { main.classList.remove('main-group'); main.innerHTML = renderWorklogView(); }
     else { main.classList.remove('main-group'); main.innerHTML = renderSettingsTab(); }
-    if (state.view === 'tasks' || state.view === 'calendar' || (state.view === 'group' && !state.activeRoomId)) main.scrollTop = keepScroll;
+    if (state.view === 'tasks' || state.view === 'calendar' || state.view === 'worklog' || (state.view === 'group' && !state.activeRoomId)) main.scrollTop = keepScroll;
     if (state.view === 'group' && state.activeRoomId) {
       renderGroupFoot();
       autoGrow($('groupInput'));
@@ -2618,6 +2624,7 @@
     html += '<div class="card helper-card"><div class="card-title">바로가기</div>' +
       '<a class="menu-item helper-link-row" id="settingsHelperLink" href="' + esc(adminHelperUrlSafe()) + '" target="_blank" rel="noopener noreferrer">🗓 교회 행정 도우미 <span class="chev">↗</span></a>' +
       (nasEnabledNow() ? '<button type="button" class="menu-item helper-link-row" id="settingsNasLink" data-action="open-nas">🗂 NAS 바로가기 <span class="chev">↗</span></button>' : '') +
+      '<button type="button" class="menu-item helper-link-row" id="settingsWorklogLink" data-action="switch-tab" data-view="worklog">📝 업무일지 <span class="chev">›</span></button>' +
       '<p class="card-sub">주보·예배·일정 등 교회 행정은 행정 도우미에서, 첨부파일 보관함은 NAS에서 바로 확인할 수 있어요.</p></div>';
     html += renderMyNasCard();
     html += '<div class="card"><div class="card-title">내 정보</div>' +
@@ -6306,6 +6313,10 @@
     }
     if (view === 'tasks' && state.loggedIn && !state.tasks.length) { state.dataVersion = ''; syncNow({ silent: true, badge: false }); }
     if (view === 'calendar') loadCalendar();
+    if (view === 'worklog') {
+      if (!state.worklog.loaded && !state.worklog.loading) loadWorklogList();
+      else if (state.worklog.view === 'list') loadWorklogList({ silent: true });
+    }
     $('main').scrollTop = 0;
   }
 
@@ -6966,6 +6977,884 @@
   function openLightbox(fileId, name) { openPhotoLightbox(fileId, '', 0); }
 
   /* =====================================================================
+   * 8.5 업무일지·교적 연동 (v1.8.0 1차 MVP) — 메모리 전용
+   *  · 업무일지·교적·목회이력·상담 상세는 state.worklog(메모리)에만 둔다.
+   *    localStorage · IndexedDB · Cache Storage · Service Worker · sync 폴링 어디에도 쓰지 않는다.
+   *  · 상담 상세는 「상담 상세 보기」를 누를 때만 pastoral.detail.get 으로 불러온다(미리 불러오지 않음).
+   *  · 제출 의도마다 idempotencyKey 를 만들어(같은 내용 재시도는 같은 키) 더블 클릭을 막는다.
+   * ===================================================================== */
+  var WORKLOG_VERSION = '1.8.0';
+  var WORKLOG_STATUS_LABEL = { DRAFT: '임시저장', SUBMITTED: '제출됨', DELETED: '취소됨' };
+  var WORKLOG_STATUS_CLASS = { DRAFT: 'draft', SUBMITTED: 'submitted', DELETED: 'deleted' };
+  var WORKLOG_TYPES = ['일반업무', '심방', '전화', '상담', '입원·회복', '경조사', '새가족'];
+  var WORKLOG_CATEGORIES = ['심방', '전화', '상담', '입원·회복', '경조사', '새가족'];
+  var WORKLOG_PROGRESS = ['예정', '진행중', '완료', '보류'];
+  var worklogKeySeq = 0;
+
+  function freshWorklogState() {
+    return {
+      loaded: false, loading: false, loadPromise: null, error: '',
+      view: 'list', list: [], context: null,
+      form: null, detail: null, detailId: '', detailSeq: 0, detailLoading: false, detailError: '',
+      member: null, memberSeq: 0, memberSearch: null,
+      detailUi: {}, cancelUi: null, reassign: null, busy: false
+    };
+  }
+
+  function newWorklogKey() {
+    worklogKeySeq = (worklogKeySeq + 1) % 100000;
+    return 'wlk_' + Date.now().toString(36) + '_' + worklogKeySeq.toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+  }
+
+  function todayKstLocal() { return kstParts(new Date().toISOString()).key; }
+
+  function scrollMainTop() {
+    try { var m = $('main'); if (m) m.scrollTop = 0; } catch (e) { /* ignore */ }
+  }
+
+  function wlRerender() {
+    if (state.view === 'worklog') renderMain();
+  }
+
+  function wlStatusBadge(status) {
+    var cls = WORKLOG_STATUS_CLASS[status] || 'draft';
+    return '<span class="wl-badge wl-badge-' + cls + '">' + esc(WORKLOG_STATUS_LABEL[status] || status || '') + '</span>';
+  }
+
+  function wlOrgText(o) {
+    if (!o) return '';
+    var parts = [];
+    if (o.grand_parish) parts.push(o.grand_parish);
+    if (o.parish) parts.push(o.parish);
+    if (o.cell) parts.push(o.cell);
+    return parts.join(' · ');
+  }
+
+  function wlOptions(list, cur) {
+    var html = '';
+    for (var i = 0; i < list.length; i++) {
+      html += '<option value="' + esc(list[i]) + '"' + (String(list[i]) === String(cur) ? ' selected' : '') + '>' + esc(list[i]) + '</option>';
+    }
+    return html;
+  }
+
+  function wlTimeText(iso) {
+    if (!iso) return '';
+    try {
+      var p = kstParts(iso);
+      return p.key + ' ' + fmtClock(iso);
+    } catch (e) { return String(iso); }
+  }
+
+  /* ---------- 8.5.1 목록 ---------- */
+  function loadWorklogList(opts) {
+    opts = opts || {};
+    var wl = state.worklog;
+    if (wl.loading) return wl.loadPromise || Promise.resolve();
+    wl.loading = true;
+    if (!opts.silent) wl.error = '';
+    if (state.view === 'worklog' && wl.view === 'list') wlRerender();
+    var p = api('worklog.list', {}).then(function (data) {
+      wl.loaded = true;
+      wl.list = (data && data.worklogs) || [];
+      wl.context = (data && data.context) || null;
+      wl.error = '';
+    }).catch(function (e) {
+      if (e && e.code === 'AUTH') { handleAuthError(e); return; }
+      wl.error = (e && e.message) || '업무일지를 불러오지 못했어요.';
+    }).then(function () {
+      wl.loading = false;
+      if (wl.loadPromise === p) wl.loadPromise = null;
+      if (state.view === 'worklog' && wl.view === 'list') wlRerender();
+    });
+    wl.loadPromise = p;
+    return p;
+  }
+
+  function wlGoList() {
+    var wl = state.worklog;
+    if (wl.busy) return;
+    wl.view = 'list'; wl.detail = null; wl.detailId = ''; wl.form = null;
+    wl.member = null; wl.memberSeq++;
+    wl.cancelUi = null; wl.reassign = null; wl.detailUi = {};
+    wlRerender(); scrollMainTop();
+    loadWorklogList({ silent: true });
+  }
+
+  function renderWorklogList() {
+    var wl = state.worklog;
+    var ctx = wl.context || {};
+    var org = ctx.org || {};
+    var html = '<div class="wl-view">';
+    html += '<div class="wl-head"><div class="wl-head-main"><div class="wl-title">업무일지 <span class="wl-ver-chip">v' + esc(WORKLOG_VERSION) + '</span></div>' +
+      '<div class="wl-sub">' + esc(ctx.today || todayKstLocal()) + ' · ' + esc(ctx.author_name || (state.me && state.me.name) || '') +
+      ' · 담당 ' + esc((org.dept || '') + (org.parish ? ' · ' + org.parish : '')) + '</div></div>' +
+      '<button type="button" class="btn btn-yellow btn-sm" id="wlNewBtn" data-action="wl-new">＋ 새 일지</button></div>';
+    html += '<div class="wl-quick">' +
+      '<button type="button" class="btn btn-soft btn-sm" id="wlMemberSearchBtn" data-action="wl-member-search-open">🔍 성도별 목회 이력</button>' +
+      '<span class="wl-policy-note">상담 상세는 지정 권한자만 · 보존 ' + esc(String(ctx.retention_years || 3)) + '년</span></div>';
+    if (wl.loading && !wl.loaded) html += '<div class="card wl-empty">불러오는 중…</div>';
+    else if (wl.error) html += '<div class="card wl-empty">' + esc(wl.error) + '</div>';
+    else if (!wl.list.length) html += '<div class="card wl-empty">아직 기록한 업무일지가 없어요.<br>「＋ 새 일지」로 오늘의 업무를 3분 안에 적어 보세요.</div>';
+    else {
+      html += '<div class="wl-list" id="wlList">';
+      wl.list.forEach(function (w) {
+        var memHtml = '';
+        (w.members || []).forEach(function (mm) {
+          memHtml += '<span class="wl-mem-pill">' + esc(mm.name) + ' <span class="wl-mid">' + esc(mm.member_id) + '</span></span>';
+        });
+        html += '<button type="button" class="wl-card" data-action="wl-open" data-id="' + esc(w.worklog_id) + '">' +
+          '<div class="wl-card-top">' + wlStatusBadge(w.status) +
+          '<span class="wl-card-date">' + esc(w.work_date || '') + '</span>' +
+          '<span class="wl-card-author">' + esc(w.author_name || '') + '</span>' +
+          '<span class="wl-ver-mini">v' + esc(String(w.version || 1)) + '</span></div>' +
+          '<div class="wl-card-content">' + esc(w.preview || '(내용 없음)') + '</div>' +
+          '<div class="wl-card-meta">항목 ' + esc(String(w.item_count || 0)) + ' · 성도 ' + esc(String((w.members || []).length)) + '명' +
+          (w.dept ? ' · ' + esc(w.dept) : '') + (w.parish ? ' · ' + esc(w.parish) : '') + '</div>' +
+          (memHtml ? '<div class="wl-card-members">' + memHtml + '</div>' : '') + '</button>';
+      });
+      html += '</div>';
+    }
+    html += '</div>';
+    return html;
+  }
+
+  /* ---------- 8.5.2 작성·수정 폼 ---------- */
+  function freshWorklogItem() {
+    return {
+      itemId: '', workType: '일반업무', content: '', progressStatus: '진행중', isIncomplete: false,
+      nextSchedule: '', coopRequest: '', members: [], searchQ: '', searchResults: null, searchMsg: '', searchLoading: false
+    };
+  }
+
+  function formFromWorklogDetail(d) {
+    var histById = {};
+    (d.histories || []).forEach(function (h) { histById[h.history_id] = h; });
+    var items = (d.items || []).map(function (it) {
+      var members = (it.members || []).filter(function (m) { return m.link_status === 'ACTIVE'; }).map(function (m) {
+        var h = histById[m.history_id] || null;
+        return {
+          memberId: m.member_id, name: m.member_name || '', grandParish: m.member_grand_parish || '', parish: m.member_parish || '', cell: m.member_cell || '', title: m.member_title || '',
+          recordType: (h && h.category) || m.record_type || '심방', summary: h ? (h.public_summary || '') : '', followUpDate: h ? (h.follow_up_date || '') : '',
+          detailText: '', allowedUserIds: []
+        };
+      });
+      return {
+        itemId: it.item_id || '', workType: WORKLOG_TYPES.indexOf(it.work_type) >= 0 ? it.work_type : '일반업무', content: it.content || '',
+        progressStatus: it.progress_status || '예정', isIncomplete: it.is_incomplete === 'Y', nextSchedule: it.next_schedule || '', coopRequest: it.coop_request || '',
+        members: members, searchQ: '', searchResults: null, searchMsg: '', searchLoading: false
+      };
+    });
+    return {
+      mode: 'edit', worklogId: d.worklog_id, version: Number(d.version || 1), status: d.status,
+      workDate: d.work_date || '', authorName: d.author_name || '', dept: d.dept || '', parish: d.parish || '',
+      reason: '', approvalStatus: '', items: items.length ? items : [freshWorklogItem()], keys: {}
+    };
+  }
+
+  function openWorklogForm(detail) {
+    var wl = state.worklog;
+    var ctx = wl.context || {};
+    var org = ctx.org || {};
+    if (detail) {
+      wl.form = formFromWorklogDetail(detail);
+    } else {
+      wl.form = {
+        mode: 'create', worklogId: '', version: 0, status: 'DRAFT',
+        workDate: ctx.today || todayKstLocal(),
+        authorName: (state.me && state.me.name) || ctx.author_name || '',
+        dept: org.dept || '', parish: org.parish || '',
+        reason: '', approvalStatus: '',
+        items: [freshWorklogItem()], keys: {}
+      };
+    }
+    wl.view = 'form'; wl.cancelUi = null; wl.reassign = null;
+    wlRerender(); scrollMainTop();
+  }
+
+  function startWorklogEdit() {
+    var wl = state.worklog;
+    if (!wl.detail) return;
+    if (String(wl.detail.author_id) !== String(state.me && state.me.id)) { toast('작성자만 수정할 수 있어요.'); return; }
+    if (wl.detail.status !== 'SUBMITTED') { toast('임시저장 일지는 목록에서 이어 쓸 수 있어요.'); return; }
+    openWorklogForm(wl.detail);
+  }
+
+  function formFromSavedWorklog(f, w) {
+    f.worklogId = w.worklog_id; f.version = Number(w.version || 1); f.status = w.status;
+    if (f.mode !== 'edit') f.mode = 'draft';
+    var histById = {};
+    (w.histories || []).forEach(function (h) { histById[h.history_id] = h; });
+    f.items = (w.items || []).map(function (it, idx) {
+      var prev = f.items[idx] || null;
+      var members = (it.members || []).filter(function (m) { return m.link_status === 'ACTIVE'; }).map(function (m) {
+        var old = null;
+        if (prev) {
+          for (var k = 0; k < prev.members.length; k++) {
+            if (String(prev.members[k].memberId) === String(m.member_id)) { old = prev.members[k]; break; }
+          }
+        }
+        if (old) return old;
+        var h = histById[m.history_id] || null;
+        return {
+          memberId: m.member_id, name: m.member_name || '', grandParish: m.member_grand_parish || '', parish: m.member_parish || '', cell: m.member_cell || '', title: m.member_title || '',
+          recordType: (h && h.category) || m.record_type || '심방', summary: h ? (h.public_summary || '') : '', followUpDate: h ? (h.follow_up_date || '') : '',
+          detailText: '', allowedUserIds: []
+        };
+      });
+      return {
+        itemId: it.item_id || '', workType: WORKLOG_TYPES.indexOf(it.work_type) >= 0 ? it.work_type : '일반업무', content: it.content || '',
+        progressStatus: it.progress_status || '예정', isIncomplete: it.is_incomplete === 'Y', nextSchedule: it.next_schedule || '', coopRequest: it.coop_request || '',
+        members: members, searchQ: prev ? prev.searchQ : '', searchResults: prev ? prev.searchResults : null, searchMsg: '', searchLoading: false
+      };
+    });
+    if (!f.items.length) f.items = [freshWorklogItem()];
+  }
+
+  function worklogFormSig(f, action) {
+    var items = (f.items || []).map(function (it) {
+      return {
+        itemId: it.itemId || '', workType: it.workType, content: it.content || '', progressStatus: it.progressStatus, isIncomplete: !!it.isIncomplete,
+        nextSchedule: it.nextSchedule || '', coopRequest: it.coopRequest || '',
+        members: (it.members || []).map(function (m) {
+          return { memberId: m.memberId, recordType: m.recordType, summary: m.summary || '', followUpDate: m.followUpDate || '', detailText: m.detailText || '', allowedUserIds: m.allowedUserIds || [] };
+        })
+      };
+    });
+    return JSON.stringify({ a: action, w: f.worklogId || '', d: f.workDate || '', dp: f.dept || '', pr: f.parish || '', rs: action === 'update' ? (f.reason || '') : '', items: items });
+  }
+
+  function worklogKeyFor(f, action) {
+    if (!f.keys) f.keys = {};
+    var sig = worklogFormSig(f, action);
+    var e = f.keys[action];
+    if (!e || e.sig !== sig) { e = { key: newWorklogKey(), sig: sig }; f.keys[action] = e; }
+    return e.key;
+  }
+
+  function resetWorklogKey(f, action) { if (f && f.keys) delete f.keys[action]; }
+
+  function buildWorklogPayload(f, action, key) {
+    var payload = {
+      idempotencyKey: key, workDate: f.workDate || '', dept: f.dept || '', parish: f.parish || '',
+      items: (f.items || []).map(function (it) {
+        var o = {
+          workType: it.workType, content: it.content || '', progressStatus: it.progressStatus, isIncomplete: it.isIncomplete ? 'Y' : 'N',
+          nextSchedule: it.nextSchedule || '', coopRequest: it.coopRequest || '',
+          members: (it.members || []).map(function (m) {
+            return { memberId: m.memberId, recordType: m.recordType, summary: m.summary || '', followUpDate: m.followUpDate || '', detailText: m.detailText || '', allowedUserIds: m.allowedUserIds || [] };
+          })
+        };
+        if (it.itemId) o.itemId = it.itemId;
+        return o;
+      })
+    };
+    if (f.worklogId) payload.worklogId = f.worklogId;
+    if (action === 'update') payload.reason = f.reason || '';
+    return payload;
+  }
+
+  function validateWorklogForm(f, action) {
+    if (!f || !f.items || !f.items.length) { toast('일지 항목을 하나 이상 적어 주세요.'); return false; }
+    if (!String(f.workDate || '').trim()) { toast('작성일을 선택해 주세요.'); return false; }
+    for (var i = 0; i < f.items.length; i++) {
+      if (!String(f.items[i].content || '').trim()) { toast('오늘 한 일 내용을 입력해 주세요.'); return false; }
+      var ms = f.items[i].members || [];
+      for (var j = 0; j < ms.length; j++) {
+        if (WORKLOG_CATEGORIES.indexOf(ms[j].recordType) < 0) { toast('성도의 목회 유형을 선택해 주세요.'); return false; }
+      }
+    }
+    if (action === 'update' && !String(f.reason || '').trim()) { toast('변경 사유를 입력해 주세요.'); return false; }
+    return true;
+  }
+
+  function saveWorklogDraft() {
+    var wl = state.worklog; var f = wl.form;
+    if (!f || wl.busy) return;
+    if (!validateWorklogForm(f, 'saveDraft')) return;
+    var key = worklogKeyFor(f, 'saveDraft');
+    var payload = buildWorklogPayload(f, 'saveDraft', key);
+    wl.busy = true; wlRerender();
+    api('worklog.saveDraft', payload).then(function (res) {
+      wl.busy = false;
+      if (res && res.worklog) formFromSavedWorklog(f, res.worklog);
+      resetWorklogKey(f, 'saveDraft');
+      toast(res && res.idempotent ? '이미 저장된 임시저장이에요.' : '임시저장했어요.', 2400);
+      wlRerender();
+      loadWorklogList({ silent: true });
+    }).catch(function (e) {
+      wl.busy = false;
+      if (e && e.code === 'AUTH') { handleAuthError(e); return; }
+      toast((e && e.message) || '임시저장하지 못했어요.', 3600);
+      wlRerender();
+    });
+  }
+
+  function submitWorklogForm() {
+    var wl = state.worklog; var f = wl.form;
+    if (!f || wl.busy) return;
+    var action = f.mode === 'edit' ? 'update' : 'submit';
+    if (!validateWorklogForm(f, action)) return;
+    var key = worklogKeyFor(f, action);
+    var payload = buildWorklogPayload(f, action, key);
+    wl.busy = true; wlRerender();
+    api(action === 'update' ? 'worklog.update' : 'worklog.submit', payload).then(function (res) {
+      wl.busy = false;
+      resetWorklogKey(f, action);
+      wl.form = null;
+      wl.detail = res.worklog; wl.detailId = res.worklog.worklog_id; wl.detailLoading = false; wl.detailError = '';
+      wl.detailUi = {}; wl.cancelUi = null; wl.reassign = null;
+      wl.view = 'detail';
+      toast(action === 'update' ? '수정 내용을 저장했어요.' : '일지를 제출했어요.', 2600);
+      wlRerender(); scrollMainTop();
+      loadWorklogList({ silent: true });
+    }).catch(function (e) {
+      wl.busy = false;
+      if (e && e.code === 'AUTH') { handleAuthError(e); return; }
+      toast((e && e.message) || '저장하지 못했어요.', 3600);
+      wlRerender();
+    });
+  }
+
+  function onWorklogFieldChange(t) {
+    var field = t.getAttribute('data-wl-field');
+    if (!field) return;
+    var wl = state.worklog; var f = wl.form;
+    var idx = Number(t.getAttribute('data-wl-index'));
+    var mid = t.getAttribute('data-wl-mid') || '';
+    var val = t.type === 'checkbox' ? !!t.checked : t.value;
+    if (field === 'workDate') { if (f) f.workDate = val; return; }
+    if (field === 'changeReason') { if (f) f.reason = val; return; }
+    if (field === 'cancelReason') { if (wl.cancelUi) { wl.cancelUi.reason = val; wl.cancelUi.key = ''; } return; }
+    if (field === 'memberLookupQ') { if (wl.memberSearch) wl.memberSearch.q = val; return; }
+    if (field === 'reassignQ') { if (wl.reassign) wl.reassign.q = val; return; }
+    if (field === 'reassignReason') { if (wl.reassign) wl.reassign.reason = val; return; }
+    if (!f || !f.items[idx]) return;
+    var it = f.items[idx];
+    if (field === 'itemContent') { it.content = val; return; }
+    if (field === 'itemType') { it.workType = val; return; }
+    if (field === 'itemProgress') { it.progressStatus = val; return; }
+    if (field === 'itemIncomplete') { it.isIncomplete = !!val; return; }
+    if (field === 'itemNext') { it.nextSchedule = val; return; }
+    if (field === 'itemCoop') { it.coopRequest = val; return; }
+    if (field === 'memberSearchQ') { it.searchQ = val; return; }
+    var mm = null;
+    for (var i = 0; i < it.members.length; i++) if (String(it.members[i].memberId) === String(mid)) { mm = it.members[i]; break; }
+    if (!mm) return;
+    if (field === 'memberCat') mm.recordType = val;
+    else if (field === 'memberSummary') mm.summary = val;
+    else if (field === 'memberFollow') mm.followUpDate = val;
+    else if (field === 'memberDetail') mm.detailText = val;
+    else if (field === 'memberAllowed') {
+      var uid = t.getAttribute('data-wl-uid') || '';
+      var pos = mm.allowedUserIds.indexOf(uid);
+      if (val && pos < 0) mm.allowedUserIds.push(uid);
+      if (!val && pos >= 0) mm.allowedUserIds.splice(pos, 1);
+    }
+  }
+
+  function runItemMemberSearch(index) {
+    var wl = state.worklog; var f = wl.form; if (!f) return;
+    var it = f.items[index]; if (!it || it.searchLoading) return;
+    var q = String(it.searchQ || '').trim();
+    if (!q) { it.searchMsg = '이름·교구·속회를 입력해 주세요.'; wlRerender(); return; }
+    it.searchLoading = true; it.searchMsg = '';
+    api('member.search', { q: q }).then(function (res) {
+      it.searchLoading = false;
+      it.searchResults = (res && res.members) || [];
+      it.searchMsg = it.searchResults.length ? '' : '검색 결과가 없습니다. 이름·교구·속회를 바꿔 보세요.';
+      wlRerender();
+    }).catch(function (e) {
+      it.searchLoading = false;
+      if (e && e.code === 'AUTH') { handleAuthError(e); return; }
+      it.searchMsg = (e && e.message) || '성도를 검색하지 못했어요.';
+      wlRerender();
+    });
+  }
+
+  function pickItemMember(index, memberId) {
+    var f = state.worklog.form; if (!f) return;
+    var it = f.items[index]; if (!it) return;
+    var r = null;
+    (it.searchResults || []).forEach(function (x) { if (String(x.member_id) === String(memberId)) r = x; });
+    if (!r) return;
+    for (var i = 0; i < it.members.length; i++) {
+      if (String(it.members[i].memberId) === String(r.member_id)) { toast('이미 연결된 성도예요.', 2200); return; }
+    }
+    if (it.members.length >= 10) { toast('한 항목에 연결할 수 있는 성도는 최대 10명이에요.'); return; }
+    it.members.push({
+      memberId: r.member_id, name: r.name || '', grandParish: r.grand_parish || '', parish: r.parish || '', cell: r.cell || '', title: r.title || '',
+      recordType: WORKLOG_CATEGORIES.indexOf(it.workType) >= 0 ? it.workType : '심방', summary: '', followUpDate: '', detailText: '', allowedUserIds: []
+    });
+    it.searchResults = null; it.searchQ = ''; it.searchMsg = '';
+    wlRerender();
+  }
+
+  function unpickItemMember(index, memberId) {
+    var f = state.worklog.form; if (!f) return;
+    var it = f.items[index]; if (!it) return;
+    it.members = it.members.filter(function (m) { return String(m.memberId) !== String(memberId); });
+    wlRerender();
+  }
+
+  function wlRemoveItem(index) {
+    var f = state.worklog.form; if (!f) return;
+    var it = f.items[index]; if (!it) return;
+    if (f.mode === 'edit' && it.itemId) { toast('제출된 일지의 항목은 삭제할 수 없어요. 일지 취소를 이용해 주세요.', 3000); return; }
+    if (f.items.length <= 1) { toast('항목은 하나 이상 있어야 해요.', 2200); return; }
+    f.items.splice(index, 1);
+    wlRerender();
+  }
+
+  function wlAllowedChips(m, index) {
+    var me = state.me || {};
+    var html = '';
+    activeMembers().forEach(function (u) {
+      if (String(u.id) === String(me.id)) return;
+      var on = (m.allowedUserIds || []).indexOf(String(u.id)) >= 0;
+      html += '<label class="wl-allow-chip' + (on ? ' on' : '') + '"><input type="checkbox" data-wl-field="memberAllowed" data-wl-index="' + index + '" data-wl-mid="' + esc(m.memberId) + '" data-wl-uid="' + esc(u.id) + '"' + (on ? ' checked' : '') + '> ' + esc(u.name) + '</label>';
+    });
+    return html || '<span class="wl-policy-note">지정할 교역자가 없습니다.</span>';
+  }
+
+  function wlSelectedMemberCard(m, index) {
+    return '<div class="wl-mem-card" data-wl-member-card="' + esc(m.memberId) + '">' +
+      '<div class="wl-mem-head"><span class="wl-mem-name">' + esc(m.name) + '</span>' +
+      '<span class="wl-mid wl-mid-strong">' + esc(m.memberId) + '</span>' +
+      '<span class="wl-mem-org">' + esc(wlOrgText({ grand_parish: m.grandParish, parish: m.parish, cell: m.cell })) + '</span>' +
+      '<button type="button" class="wl-x" data-action="wl-unpick-member" data-index="' + index + '" data-mid="' + esc(m.memberId) + '" aria-label="연결 해제">✕</button></div>' +
+      '<div class="wl-grid2">' +
+      '<label class="wl-field"><span class="field-label">목회 유형</span><select class="select" data-wl-field="memberCat" data-wl-index="' + index + '" data-wl-mid="' + esc(m.memberId) + '">' + wlOptions(WORKLOG_CATEGORIES, m.recordType) + '</select></label>' +
+      '<label class="wl-field"><span class="field-label">후속 일정 <span class="hint">선택</span></span><input type="date" class="input" data-wl-field="memberFollow" data-wl-index="' + index + '" data-wl-mid="' + esc(m.memberId) + '" value="' + esc(m.followUpDate || '') + '"></label>' +
+      '</div>' +
+      '<label class="wl-field"><span class="field-label">공개 가능한 요약 <span class="hint">일반 보고·이력에 표시</span></span><input class="input" data-wl-field="memberSummary" data-wl-index="' + index + '" data-wl-mid="' + esc(m.memberId) + '" value="' + esc(m.summary || '') + '" placeholder="예: 건강 확인 및 기도 (상담 내용은 쓰지 마세요)"></label>' +
+      '<details class="wl-detail-toggle"><summary>상담 상세 (지정 권한자 전용)</summary>' +
+      '<textarea class="textarea" data-wl-field="memberDetail" data-wl-index="' + index + '" data-wl-mid="' + esc(m.memberId) + '" rows="2" placeholder="상담 상세는 별도 보안 저장소에만 저장돼요">' + esc(m.detailText || '') + '</textarea>' +
+      '<div class="wl-allowed"><div class="wl-allowed-title">열람 허용 교역자 (작성자는 항상 열람)</div><div class="wl-allowed-chips">' + wlAllowedChips(m, index) + '</div></div>' +
+      '</details></div>';
+  }
+
+  function wlSearchResultBtn(r, index) {
+    return '<button type="button" class="wl-result" data-action="wl-pick-member" data-index="' + index + '" data-mid="' + esc(r.member_id) + '">' +
+      '<span class="wl-result-name">' + esc(r.name) + '</span>' +
+      '<span class="wl-mid wl-mid-strong">' + esc(r.member_id) + '</span>' +
+      '<span class="wl-result-org">' + esc(wlOrgText(r)) + (r.affiliation_year ? ' · ' + esc(r.affiliation_year) : '') + (r.title ? ' · ' + esc(r.title) : '') + '</span></button>';
+  }
+
+  function renderWorklogFormItem(it, i, f) {
+    var canRemove = !(f.mode === 'edit' && it.itemId) && f.items.length > 1;
+    var html = '<div class="card wl-item" data-wl-item-card="' + i + '">' +
+      '<div class="wl-item-head"><span class="wl-item-no">항목 ' + (i + 1) + '</span>' +
+      (canRemove ? '<button type="button" class="btn btn-ghost btn-sm" data-action="wl-remove-item" data-index="' + i + '">삭제</button>' : '') + '</div>' +
+      '<div class="wl-grid2">' +
+      '<label class="wl-field"><span class="field-label">업무 유형</span><select class="select" data-wl-field="itemType" data-wl-index="' + i + '">' + wlOptions(WORKLOG_TYPES, it.workType) + '</select></label>' +
+      '<label class="wl-field"><span class="field-label">진행 상태</span><select class="select" data-wl-field="itemProgress" data-wl-index="' + i + '">' + wlOptions(WORKLOG_PROGRESS, it.progressStatus) + '</select></label>' +
+      '</div>' +
+      '<label class="wl-field"><span class="field-label">오늘 한 일</span><textarea class="textarea" id="wlItemContent_' + i + '" data-wl-field="itemContent" data-wl-index="' + i + '" rows="3" placeholder="오늘 한 일을 간단히 적어 주세요">' + esc(it.content || '') + '</textarea></label>' +
+      '<label class="wl-check"><input type="checkbox" data-wl-field="itemIncomplete" data-wl-index="' + i + '"' + (it.isIncomplete ? ' checked' : '') + '> <span>미완료 (다음 날 이어서)</span></label>' +
+      '<div class="wl-grid2">' +
+      '<label class="wl-field"><span class="field-label">다음 일정 <span class="hint">선택</span></span><input class="input" data-wl-field="itemNext" data-wl-index="' + i + '" value="' + esc(it.nextSchedule || '') + '" placeholder="예: 1/5 재방문"></label>' +
+      '<label class="wl-field"><span class="field-label">협조 요청 <span class="hint">선택</span></span><input class="input" data-wl-field="itemCoop" data-wl-index="' + i + '" value="' + esc(it.coopRequest || '') + '" placeholder="예: 차량 협조"></label>' +
+      '</div>' +
+      '<div class="wl-members-sec">' +
+      '<div class="field-label">성도 연결 <span class="hint">이름만으로 자동 연결하지 않아요 · 직접 선택</span></div>' +
+      (it.members.length ? '<div class="wl-selected-members">' + it.members.map(function (m) { return wlSelectedMemberCard(m, i); }).join('') + '</div>' : '') +
+      '<div class="wl-search-row">' +
+      '<input class="input" id="wlSearchQ_' + i + '" data-wl-field="memberSearchQ" data-wl-index="' + i + '" value="' + esc(it.searchQ || '') + '" placeholder="성도 검색: 이름·교구·속회 (예: 홍길동 은혜)" aria-label="성도 검색">' +
+      '<button type="button" class="btn btn-soft btn-sm" data-action="wl-search-member" data-index="' + i + '"' + (it.searchLoading ? ' disabled' : '') + '>' + (it.searchLoading ? '검색 중…' : '검색') + '</button></div>' +
+      (it.searchMsg ? '<div class="wl-search-msg">' + esc(it.searchMsg) + '</div>' : '') +
+      (it.searchResults && it.searchResults.length ? '<div class="wl-search-results">' + it.searchResults.map(function (r) { return wlSearchResultBtn(r, i); }).join('') + '</div>' : '') +
+      '</div></div>';
+    return html;
+  }
+
+  function renderWorklogForm() {
+    var wl = state.worklog; var f = wl.form;
+    if (!f) return renderWorklogList();
+    var isEdit = f.mode === 'edit';
+    var html = '<div class="wl-view wl-form-view">';
+    html += '<div class="wl-head"><button type="button" class="btn btn-ghost btn-sm" id="wlBackListBtn" data-action="wl-back-list">‹ 목록</button>' +
+      '<div class="wl-head-main"><div class="wl-title">' + (isEdit ? '업무일지 수정' : '새 업무일지') + '</div>' +
+      '<div class="wl-sub">' + (isEdit ? ('제출된 일지 · v' + esc(String(f.version || 1)) + ' → 저장하면 v' + esc(String(Number(f.version || 1) + 1))) : '임시저장 또는 바로 제출') + '</div></div></div>';
+    html += '<div class="card wl-auto-card" id="wlAutoCard">' +
+      '<div class="wl-auto-row"><span class="wl-auto-k">작성일</span><input type="date" class="input wl-auto-input" id="wlWorkDate" data-wl-field="workDate" value="' + esc(f.workDate || '') + '" aria-label="작성일"></div>' +
+      '<div class="wl-auto-row"><span class="wl-auto-k">작성자</span><span class="wl-auto-v" id="wlAuthorName">' + esc(f.authorName || (state.me && state.me.name) || '') + '</span></div>' +
+      '<div class="wl-auto-row"><span class="wl-auto-k">담당 부서·교구</span><span class="wl-auto-v" id="wlOrgName">' + esc((f.dept || '') + (f.parish ? ' · ' + f.parish : '')) + '</span></div>' +
+      '</div>';
+    if (isEdit) {
+      html += '<div class="card wl-reason-card"><label class="wl-field"><span class="field-label">변경 사유 <span class="hint">필수 · 감사 기록에 남아요</span></span>' +
+        '<input class="input" id="wlChangeReason" data-wl-field="changeReason" value="' + esc(f.reason || '') + '" placeholder="예: 심방 요약 보완"></label>' +
+        '<p class="card-sub">수정해도 기존 결재는 유지되고, 변경 전 내용은 새 버전으로 보존됩니다.</p></div>';
+    }
+    f.items.forEach(function (it, i) { html += renderWorklogFormItem(it, i, f); });
+    html += '<button type="button" class="btn btn-soft btn-block wl-add-item" id="wlAddItemBtn" data-action="wl-add-item">＋ 항목 추가</button>';
+    html += '<div class="wl-actions" id="wlActions">';
+    if (!isEdit) {
+      html += '<button type="button" class="btn btn-ghost wl-act-draft" id="wlDraftBtn" data-action="wl-save-draft"' + (wl.busy ? ' disabled' : '') + '>' + (wl.busy ? '저장 중…' : '임시저장') + '</button>';
+    }
+    html += '<button type="button" class="btn btn-yellow wl-act-submit" id="wlSubmitBtn" data-action="wl-submit"' + (wl.busy ? ' disabled' : '') + '>' +
+      (wl.busy ? '처리 중…' : (isEdit ? '수정 저장' : '제출')) + '</button>';
+    html += '</div></div>';
+    return html;
+  }
+
+  /* ---------- 8.5.3 상세 ---------- */
+  function openWorklogDetail(id) {
+    var wl = state.worklog;
+    wl.view = 'detail'; wl.detailId = id; wl.detail = null; wl.detailError = ''; wl.detailLoading = true;
+    wl.detailUi = {}; wl.cancelUi = null; wl.reassign = null;
+    wl.detailSeq++;
+    var seq = wl.detailSeq;
+    wlRerender(); scrollMainTop();
+    api('worklog.get', { worklogId: id }).then(function (res) {
+      if (wl.detailSeq !== seq || wl.view !== 'detail' || wl.detailId !== id) return;
+      wl.detailLoading = false; wl.detail = res.worklog;
+      wlRerender();
+    }).catch(function (e) {
+      if (wl.detailSeq !== seq || wl.view !== 'detail') return;
+      wl.detailLoading = false;
+      if (e && e.code === 'AUTH') { handleAuthError(e); return; }
+      wl.detailError = (e && e.message) || '일지를 불러오지 못했어요.';
+      wlRerender();
+    });
+  }
+
+  function loadPastoralDetail(historyId) {
+    var wl = state.worklog; if (!historyId) return;
+    var cur = wl.detailUi[historyId];
+    if (cur && cur.loading) return;
+    wl.detailUi[historyId] = { loading: true, text: '', error: '', updatedAt: '' };
+    wlRerender();
+    api('pastoral.detail.get', { historyId: historyId }).then(function (res) {
+      wl.detailUi[historyId] = { loading: false, text: (res && res.detail_text) || '', error: '', updatedAt: (res && res.updated_at) || '' };
+      wlRerender();
+    }).catch(function (e) {
+      if (e && e.code === 'AUTH') { handleAuthError(e); return; }
+      wl.detailUi[historyId] = { loading: false, text: '', error: (e && e.message) || '상담 상세를 불러오지 못했어요.', updatedAt: '' };
+      wlRerender();
+    });
+  }
+
+  function wlDetailBox(historyId) {
+    var ui = state.worklog.detailUi[historyId];
+    if (!ui) return '';
+    if (ui.loading) return '<div class="wl-detail-box" data-wl-detail-box="' + esc(historyId) + '">상담 상세를 불러오는 중…</div>';
+    if (ui.error) return '<div class="wl-detail-box wl-detail-err" data-wl-detail-box="' + esc(historyId) + '">' + esc(ui.error) + '</div>';
+    return '<div class="wl-detail-box" data-wl-detail-box="' + esc(historyId) + '"><div class="wl-detail-text">' + esc(ui.text) + '</div>' +
+      '<div class="wl-detail-foot">지정 권한자 전용 · 열람 기록이 남습니다' + (ui.updatedAt ? ' · ' + esc(wlTimeText(ui.updatedAt)) : '') + '</div></div>';
+  }
+
+  function wlHistoryCard(h, opts) {
+    opts = opts || {};
+    var isActive = h.status === 'ACTIVE';
+    var html = '<div class="wl-hist' + (isActive ? '' : ' wl-hist-cancelled') + '" data-wl-history="' + esc(h.history_id) + '">' +
+      '<div class="wl-hist-top">' +
+      '<span class="wl-cat-chip">' + esc(h.category || '') + '</span>' +
+      '<span class="wl-hist-date">' + esc(h.occurred_date || '') + '</span>' +
+      '<span class="wl-hist-status' + (isActive ? ' active' : ' cancelled') + '">' + (isActive ? '유효' : '취소됨') + '</span>' +
+      (h.is_past_org ? '<span class="wl-past-chip">이동 전 기록</span>' : '') +
+      '</div>' +
+      '<div class="wl-hist-who">' + esc(h.member_name || '') + ' <span class="wl-mid">' + esc(h.member_id || '') + '</span>' +
+      (h.pastor_name ? ' · 담당 ' + esc(h.pastor_name) : '') + '</div>' +
+      '<div class="wl-hist-summary">' + esc(h.public_summary || '') + '</div>' +
+      '<div class="wl-hist-meta">' +
+      (h.follow_up_date ? '후속 일정 ' + esc(h.follow_up_date) + ' · ' : '') +
+      '발생 당시 ' + esc([h.org_grand_parish_snapshot, h.org_parish_snapshot, h.org_cell_snapshot, h.org_year_snapshot].filter(Boolean).join(' · ')) +
+      ' · v' + esc(String(h.version || 1)) + '</div>';
+    if (isActive) {
+      html += '<div class="wl-hist-actions">' +
+        '<button type="button" class="btn btn-soft btn-sm wl-show-detail-btn" data-action="wl-show-detail" data-hid="' + esc(h.history_id) + '">상담 상세 보기</button>' +
+        (opts.canReassign ? '<button type="button" class="btn btn-ghost btn-sm" data-action="wl-reassign-open" data-item-id="' + esc(h.item_id || '') + '" data-mid="' + esc(h.member_id || '') + '" data-link-id="' + esc(h.link_id || '') + '">성도 정정</button>' : '') +
+        '</div>' + wlDetailBox(h.history_id);
+    }
+    html += '</div>';
+    return html;
+  }
+
+  function renderWorklogReassignBox() {
+    var wr = state.worklog.reassign; if (!wr) return '';
+    var html = '<div class="card wl-reassign-card" id="wlReassignBox">' +
+      '<div class="card-title">성도 오선택 정정</div>' +
+      '<p class="card-sub">기존 연결(' + esc(wr.fromName || '') + ' <span class="wl-mid">' + esc(wr.fromMemberId) + '</span>)은 취소로 보존되고, 새로 선택한 성도에 목회 이력이 만들어집니다. 상담 상세도 새 이력으로 옮겨집니다.</p>';
+    if (wr.toMemberId) {
+      html += '<div class="wl-reassign-picked">정정 대상: <b>' + esc(wr.toName || '') + '</b> <span class="wl-mid wl-mid-strong">' + esc(wr.toMemberId) + '</span> ' +
+        '<button type="button" class="link-btn" data-action="wl-reassign-repick">바꾸기</button></div>';
+    } else {
+      html += '<div class="wl-search-row"><input class="input" id="wlReassignQ" data-wl-field="reassignQ" value="' + esc(wr.q || '') + '" placeholder="정정할 성도 검색: 이름·교구·속회">' +
+        '<button type="button" class="btn btn-soft btn-sm" data-action="wl-reassign-search"' + (wr.loading ? ' disabled' : '') + '>' + (wr.loading ? '검색 중…' : '검색') + '</button></div>';
+      if (wr.msg) html += '<div class="wl-search-msg">' + esc(wr.msg) + '</div>';
+      if (wr.results && wr.results.length) {
+        html += '<div class="wl-search-results">' + wr.results.map(function (r) {
+          return '<button type="button" class="wl-result" data-action="wl-reassign-pick" data-mid="' + esc(r.member_id) + '"><span class="wl-result-name">' + esc(r.name) + '</span>' +
+            '<span class="wl-mid wl-mid-strong">' + esc(r.member_id) + '</span><span class="wl-result-org">' + esc(wlOrgText(r)) + (r.cell ? '' : '') + (r.title ? ' · ' + esc(r.title) : '') + '</span></button>';
+        }).join('') + '</div>';
+      }
+    }
+    html += '<label class="wl-field"><span class="field-label">정정 사유 <span class="hint">필수</span></span><input class="input" id="wlReassignReason" data-wl-field="reassignReason" value="' + esc(wr.reason || '') + '" placeholder="예: 동명이인 오선택 정정"></label>' +
+      '<div class="wl-actions-inline">' +
+      '<button type="button" class="btn btn-ghost btn-sm" data-action="wl-reassign-cancel">닫기</button>' +
+      '<button type="button" class="btn btn-yellow btn-sm" id="wlReassignConfirm" data-action="wl-reassign-confirm"' + (state.worklog.busy ? ' disabled' : '') + '>정정 저장</button></div></div>';
+    return html;
+  }
+
+  function renderWorklogDetail() {
+    var wl = state.worklog;
+    if (wl.detailLoading && !wl.detail) {
+      return '<div class="wl-view"><div class="wl-head"><button type="button" class="btn btn-ghost btn-sm" data-action="wl-back-list">‹ 목록</button>' +
+        '<div class="wl-head-main"><div class="wl-title">업무일지</div></div></div><div class="card wl-empty">불러오는 중…</div></div>';
+    }
+    if (wl.detailError && !wl.detail) {
+      return '<div class="wl-view"><div class="wl-head"><button type="button" class="btn btn-ghost btn-sm" data-action="wl-back-list">‹ 목록</button>' +
+        '<div class="wl-head-main"><div class="wl-title">업무일지</div></div></div><div class="card wl-empty">' + esc(wl.detailError) + '</div></div>';
+    }
+    var d = wl.detail; if (!d) return renderWorklogList();
+    var me = state.me || {};
+    var isAuthor = String(d.author_id) === String(me.id);
+    var canEdit = isAuthor && d.status === 'SUBMITTED';
+    var canDelete = isAuthor && d.status !== 'DELETED';
+    var html = '<div class="wl-view wl-detail-view">';
+    html += '<div class="wl-head"><button type="button" class="btn btn-ghost btn-sm" id="wlBackListBtn" data-action="wl-back-list">‹ 목록</button>' +
+      '<div class="wl-head-main"><div class="wl-title">업무일지 ' + wlStatusBadge(d.status) + '</div>' +
+      '<div class="wl-sub">' + esc(d.work_date || '') + ' · ' + esc(d.author_name || '') + ' · v' + esc(String(d.version || 1)) + '</div></div>' +
+      '<div class="wl-head-actions">' +
+      (canEdit ? '<button type="button" class="btn btn-soft btn-sm" id="wlEditBtn" data-action="wl-edit">수정</button>' : '') +
+      (canDelete ? '<button type="button" class="btn btn-danger btn-sm" id="wlCancelBtn" data-action="wl-cancel-open">일지 취소</button>' : '') +
+      '</div></div>';
+    html += '<div class="card wl-meta-card"><div class="wl-meta-row"><span>업무일지 ID</span><code>' + esc(d.worklog_id) + '</code></div>' +
+      '<div class="wl-meta-row"><span>담당 부서·교구</span><b>' + esc((d.dept || '') + (d.parish ? ' · ' + d.parish : '')) + '</b></div>' +
+      '<div class="wl-meta-row"><span>작성</span><span>' + esc(wlTimeText(d.created_at)) + '</span></div>' +
+      (d.submitted_at ? '<div class="wl-meta-row"><span>제출</span><span>' + esc(wlTimeText(d.submitted_at)) + '</span></div>' : '') +
+      (d.status === 'DELETED' ? '<div class="wl-meta-row wl-deleted-row"><span>취소</span><span>' + esc(wlTimeText(d.deleted_at)) + (d.delete_reason ? ' · 사유: ' + esc(d.delete_reason) : '') + '</span></div>' : '') +
+      '</div>';
+    html += '<div class="wl-items">';
+    (d.items || []).forEach(function (it, i) {
+      html += '<div class="card wl-item wl-item-view"><div class="wl-item-head"><span class="wl-item-no">항목 ' + (i + 1) + '</span>' +
+        '<span class="wl-cat-chip">' + esc(it.work_type || '') + '</span>' +
+        '<span class="wl-prog-chip">' + esc(it.progress_status || '') + '</span>' +
+        (it.is_incomplete === 'Y' ? '<span class="wl-incomplete-chip">미완료</span>' : '') + '</div>' +
+        '<div class="wl-item-content">' + esc(it.content || '') + '</div>' +
+        (it.next_schedule ? '<div class="wl-item-line">다음 일정: ' + esc(it.next_schedule) + '</div>' : '') +
+        (it.coop_request ? '<div class="wl-item-line">협조 요청: ' + esc(it.coop_request) + '</div>' : '');
+      if (it.members && it.members.length) {
+        html += '<div class="wl-item-members">';
+        it.members.forEach(function (m) {
+          html += '<div class="wl-item-member"><span class="wl-mem-name">' + esc(m.member_name || '') + '</span> ' +
+            '<span class="wl-mid wl-mid-strong">' + esc(m.member_id) + '</span> ' +
+            '<span class="wl-mem-org">' + esc(wlOrgText({ grand_parish: m.member_grand_parish, parish: m.member_parish, cell: m.member_cell })) + '</span> ' +
+            '<span class="wl-cat-chip">' + esc(m.record_type || '') + '</span> ' +
+            '<button type="button" class="btn btn-soft btn-sm" data-action="wl-member-history-open" data-mid="' + esc(m.member_id) + '">목회 이력</button>' +
+            '</div>';
+        });
+        html += '</div>';
+      }
+      html += '</div>';
+    });
+    html += '</div>';
+
+    if (wl.cancelUi) {
+      html += '<div class="card wl-cancel-card" id="wlCancelBox"><div class="card-title">일지 취소 (소프트 삭제)</div>' +
+        '<p class="card-sub">연결된 목회 이력도 함께 취소(상태 CANCELLED)되고, 어떤 기록도 지워지지 않고 감사 로그에 남습니다.</p>' +
+        '<label class="wl-field"><span class="field-label">취소 사유 <span class="hint">선택</span></span>' +
+        '<input class="input" id="wlCancelReason" data-wl-field="cancelReason" value="' + esc(wl.cancelUi.reason || '') + '" placeholder="예: 잘못 작성한 일지"></label>' +
+        '<div class="wl-actions-inline"><button type="button" class="btn btn-ghost btn-sm" data-action="wl-cancel-close">닫기</button>' +
+        '<button type="button" class="btn btn-danger btn-sm" id="wlCancelConfirm" data-action="wl-cancel-confirm"' + (wl.busy ? ' disabled' : '') + '>취소 확정</button></div></div>';
+    }
+    if (wl.reassign) html += renderWorklogReassignBox();
+
+    html += '<div class="wl-hist-sec"><div class="wl-sec-title">연결된 목회 이력 <span class="hint">공개 요약 · 상담 상세는 버튼을 눌러 별도 요청</span></div>';
+    if (!d.histories || !d.histories.length) {
+      html += '<div class="card wl-empty wl-hist-empty">공개된 목회 이력이 없습니다.</div>';
+    } else {
+      d.histories.forEach(function (h) {
+        html += wlHistoryCard(h, { canReassign: (isAuthor || (me && me.isAdmin)) && d.status !== 'DELETED' && h.status === 'ACTIVE' });
+      });
+    }
+    html += '</div>';
+    html += '</div>';
+    return html;
+  }
+
+  /* ---------- 8.5.4 성도별 목회 이력 ---------- */
+  function openWorklogMemberSearch() {
+    var wl = state.worklog;
+    wl.memberSearch = wl.memberSearch || { q: '', results: null, loading: false, msg: '' };
+    wl.view = 'memberSearch'; wl.cancelUi = null; wl.reassign = null; wl.detailUi = {};
+    wlRerender(); scrollMainTop();
+  }
+
+  function runWorklogMemberLookup() {
+    var wl = state.worklog; var ms = wl.memberSearch;
+    if (!ms || ms.loading) return;
+    var q = String(ms.q || '').trim();
+    if (!q) { ms.msg = '이름·교구·속회를 입력해 주세요.'; wlRerender(); return; }
+    ms.loading = true; ms.msg = '';
+    api('member.search', { q: q }).then(function (res) {
+      ms.loading = false; ms.results = (res && res.members) || [];
+      ms.msg = ms.results.length ? '' : '검색 결과가 없습니다.';
+      wlRerender();
+    }).catch(function (e) {
+      ms.loading = false;
+      if (e && e.code === 'AUTH') { handleAuthError(e); return; }
+      ms.msg = (e && e.message) || '성도를 검색하지 못했어요.';
+      wlRerender();
+    });
+  }
+
+  function renderWorklogMemberSearch() {
+    var wl = state.worklog; var ms = wl.memberSearch || { q: '', results: null, loading: false, msg: '' };
+    var html = '<div class="wl-view">';
+    html += '<div class="wl-head"><button type="button" class="btn btn-ghost btn-sm" data-action="wl-back-list">‹ 목록</button>' +
+      '<div class="wl-head-main"><div class="wl-title">성도별 목회 이력</div><div class="wl-sub">이름·교구·속회로 검색한 뒤 교적 고유번호(member_id)로 선택</div></div></div>';
+    html += '<div class="card wl-lookup-card"><div class="wl-search-row">' +
+      '<input class="input" id="wlMemberLookupQ" data-wl-field="memberLookupQ" value="' + esc(ms.q || '') + '" placeholder="예: 홍길동 은혜" aria-label="성도 검색">' +
+      '<button type="button" class="btn btn-yellow btn-sm" id="wlMemberLookupBtn" data-action="wl-member-search-run"' + (ms.loading ? ' disabled' : '') + '>' + (ms.loading ? '검색 중…' : '검색') + '</button></div>' +
+      (ms.msg ? '<div class="wl-search-msg">' + esc(ms.msg) + '</div>' : '');
+    if (ms.results && ms.results.length) {
+      html += '<div class="wl-search-results">' + ms.results.map(function (r) {
+        return '<button type="button" class="wl-result" data-action="wl-member-history-open" data-mid="' + esc(r.member_id) + '"><span class="wl-result-name">' + esc(r.name) + '</span>' +
+          '<span class="wl-mid wl-mid-strong">' + esc(r.member_id) + '</span><span class="wl-result-org">' + esc(wlOrgText(r)) + (r.affiliation_year ? ' · ' + esc(r.affiliation_year) : '') + (r.title ? ' · ' + esc(r.title) : '') + '</span></button>';
+      }).join('') + '</div>';
+    }
+    html += '</div></div>';
+    return html;
+  }
+
+  function openMemberHistory(memberId, prevView) {
+    var wl = state.worklog;
+    wl.view = 'member'; wl.memberSeq++;
+    var seq = wl.memberSeq;
+    wl.member = { memberId: memberId, member: null, histories: [], loading: true, error: '', hidden_past_count: 0, can_view_past_history: false, prevView: prevView || 'list' };
+    wl.detailUi = {}; wl.cancelUi = null; wl.reassign = null;
+    wlRerender(); scrollMainTop();
+    api('pastoral.history', { memberId: memberId }).then(function (res) {
+      if (wl.memberSeq !== seq || wl.view !== 'member') return;
+      wl.member.loading = false; wl.member.member = res.member || null; wl.member.histories = res.histories || [];
+      wl.member.hidden_past_count = Number(res.hidden_past_count || 0);
+      wl.member.can_view_past_history = !!res.can_view_past_history;
+      wlRerender();
+    }).catch(function (e) {
+      if (wl.memberSeq !== seq || wl.view !== 'member') return;
+      wl.member.loading = false;
+      if (e && e.code === 'AUTH') { handleAuthError(e); return; }
+      wl.member.error = (e && e.message) || '목회 이력을 불러오지 못했어요.';
+      wlRerender();
+    });
+  }
+
+  function renderWorklogMemberHistory() {
+    var wl = state.worklog; var mv = wl.member;
+    var html = '<div class="wl-view wl-member-history-view">';
+    html += '<div class="wl-head"><button type="button" class="btn btn-ghost btn-sm" id="wlMemberBackBtn" data-action="wl-member-back">‹ 뒤로</button>' +
+      '<div class="wl-head-main"><div class="wl-title">성도별 목회 이력</div></div></div>';
+    if (!mv) return html + '</div>';
+    if (mv.loading) return html + '<div class="card wl-empty">불러오는 중…</div></div>';
+    if (mv.error) return html + '<div class="card wl-empty">' + esc(mv.error) + '</div></div>';
+    var m = mv.member || {};
+    html += '<div class="card wl-member-card" id="wlMemberCard">' +
+      '<div class="wl-member-top"><span class="wl-member-name">' + esc(m.name || '') + '</span>' +
+      '<span class="wl-mid wl-mid-strong">' + esc(m.member_id || '') + '</span>' +
+      (m.title ? '<span class="wl-cat-chip">' + esc(m.title) + '</span>' : '') + '</div>' +
+      '<div class="wl-member-org">' + esc(wlOrgText(m)) + (m.affiliation_year ? ' · ' + esc(m.affiliation_year) + '년 소속' : '') + '</div>' +
+      '</div>';
+    if (mv.hidden_past_count > 0) {
+      html += '<div class="wl-past-note">이동 전 기록은 담임목사·행정목사만 열람할 수 있습니다.</div>';
+    }
+    html += '<div class="wl-hist-sec"><div class="wl-sec-title">목회 이력 <span class="hint">날짜순 · 공개 요약</span></div>';
+    if (!mv.histories.length) html += '<div class="card wl-empty">표시할 목회 이력이 없습니다.</div>';
+    else mv.histories.forEach(function (h) { html += wlHistoryCard(h, { canReassign: false }); });
+    html += '</div></div>';
+    return html;
+  }
+
+  /* ---------- 8.5.5 오선택 정정 ---------- */
+  function openReassign(itemId, fromMemberId, linkId) {
+    var wl = state.worklog; if (!wl.detail) return;
+    var fromName = '';
+    (wl.detail.items || []).forEach(function (it) {
+      (it.members || []).forEach(function (m) { if (String(m.member_id) === String(fromMemberId)) fromName = m.member_name || ''; });
+    });
+    wl.reassign = { worklogId: wl.detail.worklog_id, itemId: itemId, linkId: linkId, fromMemberId: fromMemberId, fromName: fromName,
+      q: '', results: null, loading: false, msg: '', toMemberId: '', toName: '', reason: '', key: '', keySig: '' };
+    wlRerender();
+  }
+
+  function runReassignSearch() {
+    var wl = state.worklog; var wr = wl.reassign; if (!wr || wr.loading) return;
+    var q = String(wr.q || '').trim();
+    if (!q) { wr.msg = '검색어(이름·교구·속회)를 입력해 주세요.'; wlRerender(); return; }
+    wr.loading = true; wr.msg = '';
+    api('member.search', { q: q }).then(function (res) {
+      wr.loading = false; wr.results = (res && res.members) || [];
+      wr.msg = wr.results.length ? '' : '검색 결과가 없습니다.';
+      wlRerender();
+    }).catch(function (e) {
+      wr.loading = false;
+      if (e && e.code === 'AUTH') { handleAuthError(e); return; }
+      wr.msg = (e && e.message) || '검색하지 못했어요.';
+      wlRerender();
+    });
+  }
+
+  function pickReassign(mid) {
+    var wr = state.worklog.reassign; if (!wr) return;
+    var r = null;
+    (wr.results || []).forEach(function (x) { if (String(x.member_id) === String(mid)) r = x; });
+    if (!r) return;
+    wr.toMemberId = r.member_id; wr.toName = r.name; wr.results = null; wr.q = ''; wr.msg = '';
+    wlRerender();
+  }
+
+  function doReassign() {
+    var wl = state.worklog; var wr = wl.reassign;
+    if (!wr || wl.busy) return;
+    if (!wr.toMemberId) { toast('정정할 성도를 검색해서 선택해 주세요.', 2600); return; }
+    if (!String(wr.reason || '').trim()) { toast('정정 사유를 입력해 주세요.', 2600); return; }
+    var sig = [wr.worklogId, wr.itemId, wr.fromMemberId, wr.toMemberId, wr.reason].join('|');
+    if (wr.keySig !== sig) { wr.key = newWorklogKey(); wr.keySig = sig; }
+    wl.busy = true; wlRerender();
+    api('worklog.reassignMember', { worklogId: wr.worklogId, itemId: wr.itemId, linkId: wr.linkId, fromMemberId: wr.fromMemberId, toMemberId: wr.toMemberId, reason: wr.reason, idempotencyKey: wr.key }).then(function (res) {
+      wl.busy = false; wl.reassign = null; wl.detailUi = {};
+      if (res && res.worklog) wl.detail = res.worklog;
+      toast('성도 연결을 정정했어요.', 2600);
+      wlRerender();
+      loadWorklogList({ silent: true });
+    }).catch(function (e) {
+      wl.busy = false;
+      if (e && e.code === 'AUTH') { handleAuthError(e); return; }
+      toast((e && e.message) || '정정하지 못했어요.', 3600);
+      wlRerender();
+    });
+  }
+
+  function deleteWorklog() {
+    var wl = state.worklog; var d = wl.detail; var cu = wl.cancelUi;
+    if (!d || !cu || wl.busy) return;
+    if (!cu.key) cu.key = newWorklogKey();
+    wl.busy = true; wlRerender();
+    api('worklog.delete', { worklogId: d.worklog_id, reason: cu.reason || '', idempotencyKey: cu.key }).then(function (res) {
+      wl.busy = false; wl.cancelUi = null; wl.detailUi = {}; wl.reassign = null;
+      if (res && res.worklog) wl.detail = res.worklog;
+      toast('일지를 취소했어요.', 2600);
+      wlRerender();
+      loadWorklogList({ silent: true });
+    }).catch(function (e) {
+      wl.busy = false;
+      if (e && e.code === 'AUTH') { handleAuthError(e); return; }
+      toast((e && e.message) || '일지를 취소하지 못했어요.', 3600);
+      wlRerender();
+    });
+  }
+
+  function renderWorklogView() {
+    var wl = state.worklog;
+    if (wl.view === 'form' && wl.form) return renderWorklogForm();
+    if (wl.view === 'detail') return renderWorklogDetail();
+    if (wl.view === 'memberSearch') return renderWorklogMemberSearch();
+    if (wl.view === 'member') return renderWorklogMemberHistory();
+    return renderWorklogList();
+  }
+
+  /* =====================================================================
    * 9. 이벤트 처리
    * ===================================================================== */
   function handleAction(action, t) {
@@ -7212,6 +8101,38 @@
       case 'retry-conn': retryConnection(); break;
       case 'preview-sound': previewSound(); break;
       case 'test-vibrate': testVibrate(); break;
+      /* v1.8.0 업무일지·교적 */
+      case 'wl-new': openWorklogForm(null); break;
+      case 'wl-back-list': wlGoList(); break;
+      case 'wl-open': openWorklogDetail(t.getAttribute('data-id') || ''); break;
+      case 'wl-add-item': if (state.worklog.form && !state.worklog.busy) { state.worklog.form.items.push(freshWorklogItem()); wlRerender(); } break;
+      case 'wl-remove-item': wlRemoveItem(Number(t.getAttribute('data-index') || 0)); break;
+      case 'wl-search-member': runItemMemberSearch(Number(t.getAttribute('data-index') || 0)); break;
+      case 'wl-pick-member': pickItemMember(Number(t.getAttribute('data-index') || 0), t.getAttribute('data-mid') || ''); break;
+      case 'wl-unpick-member': unpickItemMember(Number(t.getAttribute('data-index') || 0), t.getAttribute('data-mid') || ''); break;
+      case 'wl-save-draft': saveWorklogDraft(); break;
+      case 'wl-submit': submitWorklogForm(); break;
+      case 'wl-edit': startWorklogEdit(); break;
+      case 'wl-cancel-open': if (state.worklog.detail && state.worklog.detail.status !== 'DELETED') { state.worklog.cancelUi = { reason: '', key: '' }; wlRerender(); } break;
+      case 'wl-cancel-close': state.worklog.cancelUi = null; wlRerender(); break;
+      case 'wl-cancel-confirm': deleteWorklog(); break;
+      case 'wl-show-detail': loadPastoralDetail(t.getAttribute('data-hid') || ''); break;
+      case 'wl-member-search-open': openWorklogMemberSearch(); break;
+      case 'wl-member-search-run': runWorklogMemberLookup(); break;
+      case 'wl-member-history-open': openMemberHistory(t.getAttribute('data-mid') || '', state.worklog.view === 'detail' ? 'detail' : 'list'); break;
+      case 'wl-member-back': {
+        var wmv = state.worklog;
+        if (wmv.member && wmv.member.prevView === 'detail' && wmv.detail) wmv.view = 'detail'; else wmv.view = 'list';
+        wmv.member = null; wmv.memberSeq++; wmv.detailUi = {};
+        wlRerender(); scrollMainTop();
+        break;
+      }
+      case 'wl-reassign-open': openReassign(t.getAttribute('data-item-id') || '', t.getAttribute('data-mid') || '', t.getAttribute('data-link-id') || ''); break;
+      case 'wl-reassign-cancel': state.worklog.reassign = null; wlRerender(); break;
+      case 'wl-reassign-search': runReassignSearch(); break;
+      case 'wl-reassign-pick': pickReassign(t.getAttribute('data-mid') || ''); break;
+      case 'wl-reassign-repick': if (state.worklog.reassign) { state.worklog.reassign.toMemberId = ''; state.worklog.reassign.toName = ''; state.worklog.reassign.results = null; wlRerender(); } break;
+      case 'wl-reassign-confirm': doReassign(); break;
       default: break;
     }
   }
@@ -7441,6 +8362,7 @@
           if (t.id === 'composeDue') state.compose.dueDate = t.value;
         }
       }
+      else if (t.getAttribute && t.getAttribute('data-wl-field')) { onWorklogFieldChange(t); }
     });
 
     document.addEventListener('keydown', function (ev) {
@@ -7461,6 +8383,8 @@
     });
 
     document.addEventListener('change', function (ev) {
+      /* v1.8.0 업무일지: select·checkbox·date 변경도 상태에 반영(재렌더 없이 값만) */
+      if (ev.target && ev.target.getAttribute && ev.target.getAttribute('data-wl-field')) { onWorklogFieldChange(ev.target); return; }
       if (ev.target && ev.target.id === 'noticeNotifyPush' && state.noticeUi && state.noticeUi.editor) state.noticeUi.editor.notifyPush = !!ev.target.checked;
       if (ev.target && ev.target.classList && ev.target.classList.contains('admin-nas-enabled')) {
         toggleAdminMemberNas(ev.target.getAttribute('data-member'), !!ev.target.checked);

@@ -1,0 +1,152 @@
+{
+  "passed": 29,
+  "failed": 0,
+  "total": 29,
+  "checks": [
+    {
+      "name": "정적: 업무일지 프런트 블록에 localStorage/sessionStorage/indexedDB/caches 쓰기 없음(메모리 전용)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "정적: writeCache·applySnapshot 에 worklog 데이터 없음(sync 캐시 경로 미포함) · WORKLOG_VERSION 1.8.0",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "정적: CSS .wl-* 스타일 · .topbar-log 스타일 · 상단 일지 버튼 id topBarWorklog · 설정 링크 settingsWorklogLink",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "정적: 상단 일지 버튼은 탭바가 아니라 상단 바(하단 6탭 불변 · data-action switch-tab data-view worklog)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "로그인(pA): 첫 화면 채팅방 · 상단 일지 버튼 · 하단 6탭 그대로(늘리지 않음)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "일지 목록: 자동 정보(2026-12-31 · 박은혜 · 담당 교역자 · 은혜) · 카드 3장(제출됨 2·임시저장 1) · member_id pill",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "일지 목록에는 상담 상세 원문 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "일지 상세: 제출됨·v1·공개 요약·조직 스냅샷(1대교구 · 은혜 · 1속 · 2026) 표시 · 상담 상세 원문은 DOM 에 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "상세 열기 전까지 pastoral.detail.get 요청 0건(미리 불러오지 않음)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "「상담 상세 보기」 클릭 → pastoral.detail.get 1건 · 지정 권한자(작성자)에게 상담 상세 표시",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "작성 폼 자동 입력: 작성일 2026-12-31 · 작성자 박은혜 · 담당 부서·교구 '교역자 · 은혜' (직접 입력 칸 아님)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "성도 검색 '홍길동'(은혜): 동명이인 결과에 member_id·속회를 함께 표시해 구분(M-000001 1속 · M-000002 2속)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "명시적 선택 chip: 선택한 성도가 이름·member_id(M-000002)·교구/속회와 함께 표시(이름 자동 매칭 아님)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "폼 화면: 상담 상세 입력칸·열람 허용 교역자 지정(최담임) · 390px 가로 넘침 0",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "제출 중: 버튼 잠김('처리 중…') · 다시 눌러도 worklog.submit 요청은 1건(더블 클릭·중복 제출 0)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "요청 본문: idempotencyKey 포함 · 선택한 성도는 member_id(M-000002)로 전송(이름만 전송 아님)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "제출 후 상세: 제출됨 · v1 · 새 공개 요약 표시 · 상담 상세 원문은 DOM 에 없음 · 아직 새 상세 요청 0건",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "새 일지의 「상담 상세 보기」 클릭 → SECRET_3 표시(pastoral.detail.get +1)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "수정 폼: 기존 내용 불러옴 · 변경 사유 없이 저장하면 worklog.update 요청 0(사유 필수)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "수정 저장 → worklog.update 1건(사유·idempotencyKey 포함) · 상세 v2 · 내용 보완 반영",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "일지 취소 → worklog.delete 1건 · 상세에 취소됨 배지·취소 사유 표시(소프트 삭제)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "성도 정정 UI → worklog.reassignMember 1건(from M-000002 → to M-000001·사유) · 상세에 옛 연결 취소됨 + 새 M-000001 이력",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "성도별 목회 이력: 홍길동 [M-000001] 은혜 · 1속 · 2026 · 공개 요약 표시 · 상세 원문은 클릭 전 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "성도 이력에서 「상담 상세 보기」 클릭 → 그때만 pastoral.detail.get(+1) · 원문 표시(오선택 정정으로 옮겨진 상세)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "localStorage·sessionStorage·Cache Storage 어디에도 상담 상세 원문·교적 이름·업무일지 데이터 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "390px: 가로 넘침 0 · 콘솔·페이지 오류 0",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "관리자 목록: 다른 사람의 제출 일지는 보이지만 임시저장(초안)은 안 보임",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "관리자(역할 '목사'): 공개 요약은 보임 · 상담 상세 원문은 클릭 전 DOM 에 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "비인가 관리자 「상담 상세 보기」 → NOT_FOUND_OR_DENIED 문구(존재 비노출) · 원문 미노출 · 요청 1건",
+      "ok": true,
+      "detail": ""
+    }
+  ]
+}
