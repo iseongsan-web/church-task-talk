@@ -72,12 +72,12 @@ def main():
     sw_text = (ROOT / 'sw.js').read_text(encoding='utf-8')
     app_text = (ROOT / 'app.js').read_text(encoding='utf-8')
     css_text = (ROOT / 'styles.css').read_text(encoding='utf-8')
-    check('index.html: ?v=1.7.9 자산·앱 v1.7.9',
-          'app.js?v=1.7.9' in html_text and 'styles.css?v=1.7.9' in html_text and 'manifest.json?v=1.7.9' in html_text and '앱 v1.7.9' in html_text)
-    check('sw.js: v9 캐시·SW_VERSION 1.7.1·?v=1.7.9 셸',
-          "CACHE_NAME = 'church-task-talk-v17'" in sw_text and "SW_VERSION = '1.7.9'" in sw_text and './app.js?v=1.7.9' in sw_text)
+    check('index.html: ?v=1.8.0 자산·앱 v1.8.0',
+          'app.js?v=1.8.0' in html_text and 'styles.css?v=1.8.0' in html_text and 'manifest.json?v=1.8.0' in html_text and '앱 v1.8.0' in html_text)
+    check('sw.js: v9 캐시·SW_VERSION 1.7.1·?v=1.8.0 셸',
+          "CACHE_NAME = 'church-task-talk-v18'" in sw_text and "SW_VERSION = '1.8.0'" in sw_text and './app.js?v=1.8.0' in sw_text)
     check('app.js: v1.7.1 개인별 NAS 함수·관리자 목록·비밀번호 저장 안내',
-          "var APP_VERSION = '1.7.9'" in app_text and 'function renderMyNasCard' in app_text and 'function saveMyNas' in app_text
+          "var APP_VERSION = '1.8.0'" in app_text and 'function renderMyNasCard' in app_text and 'function saveMyNas' in app_text
           and 'function resetMyNasUrl' in app_text and 'function renderAdminNas' in app_text and 'function saveAdminMemberNas' in app_text
           and '비밀번호는 보안상 앱에 저장하지 않아요. 브라우저/휴대폰 자동완성을 써 주세요.' in app_text)
     check('styles.css: v1.7.1 NAS 카드·관리자 NAS 스타일', '.nas-settings-card' in css_text and '.admin-nas-member' in css_text and '.nas-disabled-note' in css_text)
@@ -188,7 +188,7 @@ def main():
         admin.set_default_timeout(30000)
         admin.goto(BASE + '#token=' + ta)
         admin.wait_for_selector('.rooms-view .room-item[data-room-id="group"]')
-        check('상단 v1.7.1 · NAS 주소 없음 → 헤더 NAS ↗ 버튼 숨김', admin.inner_text('#topbarVer').strip() == 'v1.7.9' and admin.locator('#topBarNas').count() == 0, admin.inner_text('#topBar'))
+        check('상단 v1.7.1 · NAS 주소 없음 → 헤더 NAS ↗ 버튼 숨김', admin.inner_text('#topbarVer').strip() == 'v1.8.0' and admin.locator('#topBarNas').count() == 0, admin.inner_text('#topBar'))
 
         admin.locator('#tabBar button[data-view="settings"]').click()
         admin.wait_for_selector('#myNasCard')
@@ -329,7 +329,7 @@ def main():
               and mem.locator('#myNasUrl').count() == 1 and mem.locator('#myNasFolderHint').count() == 1 and mem.locator('#myNasUserHint').count() == 1
               and '비밀번호는 보안상 앱에 저장하지 않아요. 브라우저/휴대폰 자동완성을 써 주세요.' in card1, card1)
 
-        # v1.7.9: 공통 URL 열기 — 기기별 NAS 시트(모바일→FTP 뷰) → PC 내부 접속망 보기 → 「열기 ↗」
+        # v1.8.0: 공통 URL 열기 — 기기별 NAS 시트(모바일→FTP 뷰) → PC 내부 접속망 보기 → 「열기 ↗」
         mem.locator('#topBarNas').click()
         mem.wait_for_selector('#nasMobilePanel')
         check('공통 기본값: 헤더 클릭 → 모바일 FTP 시트 즉시 열림·FTP 미설정 안내·PC 보기 토글',

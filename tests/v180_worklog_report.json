@@ -4,7 +4,7 @@
   "total": 93,
   "checks": [
     {
-      "name": "Code.gs: WORKLOG_VERSION '1.8.0' · 앱 버전(1.7.9)은 배포 전까지 유지(기존 회귀 테스트 보존)",
+      "name": "Code.gs: WORKLOG_VERSION '1.8.0' · 서버 APP.VERSION 1.8.0 (v1.8.0 라이브 배포)",
       "ok": true,
       "detail": ""
     },

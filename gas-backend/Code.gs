@@ -40,7 +40,7 @@
  *    요청 안에서 연 시트 객체 재사용(_sheetCache) · task.create 의 업무 ID 확인과 다음 빈 행을 한 번에(taskIdTakenAndNextRow_) ·
  *    file.thumbs 항목별 예외 격리(한 장이 실패해도 나머지 썸네일은 정상 반환) · 시트 스키마 변경 없음
  *
- *  · v1.8.0 (draft, feat/worklog-crm-mvp): 업무일지·교적 연동 1차 MVP — 새 격리 시트 WORKLOG_SHEETS(교적·업무일지·업무일지항목·일지교적연결·
+ *  · v1.8.0 (2026-12-31 라이브 배포): 업무일지·교적 연동 1차 MVP — 새 격리 시트 WORKLOG_SHEETS(교적·업무일지·업무일지항목·일지교적연결·
  *    목회이력·감사로그·일지권한·일지버전·일지요청키·결재) · 상담 상세는 WORKLOG_RESTRICTED_DB_ID 별도 스프레드시트에만(fail-closed) ·
  *    API worklog.list/get/saveDraft/submit/update/delete/reassignMember/audit.list · member.search · pastoral.history/detail.get ·
  *    교적 member_id 서버 발급 불변 PK · 이동 전 과거 이력은 담임목사·행정목사만 · 결재 유지 · 보존 3년(1095일)
@@ -51,8 +51,8 @@
 var APP = {
   NAME: '인천성산교회 업무지시',
   CODE: 'church-task-talk',
-  VERSION: '1.7.9',
-  WORKLOG_VERSION: '1.8.0',   // v1.8.0 업무일지·교적 연동(1차 MVP · 로컬 초안, 매일 배포 전까지 앱 버전은 1.7.9 유지)
+  VERSION: '1.8.0',
+  WORKLOG_VERSION: '1.8.0',   // v1.8.0 업무일지·교적 연동(1차 MVP · 라이브 배포 2026-12-31 · 앱 버전과 함께 1.8.0)
   TIME_ZONE: 'Asia/Seoul',
   PUBLIC_URL: 'https://iseongsan-web.github.io/church-task-talk/',
   PUBLIC_ORIGIN: 'https://iseongsan-web.github.io',

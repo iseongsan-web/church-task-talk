@@ -84,8 +84,8 @@ def main():
     # =================================================================
     # ⓪ 정적 — 버전·정책 상수·기존 스키마 불변
     # =================================================================
-    check("Code.gs: WORKLOG_VERSION '1.8.0' · 앱 버전(1.7.9)은 배포 전까지 유지(기존 회귀 테스트 보존)",
-          "var WORKLOG_VERSION = '1.8.0';" in code_text and "VERSION: '1.7.9'" in code_text and "WORKLOG_VERSION: '1.8.0'" in code_text)
+    check("Code.gs: WORKLOG_VERSION '1.8.0' · 서버 APP.VERSION 1.8.0 (v1.8.0 라이브 배포)",
+          "var WORKLOG_VERSION = '1.8.0';" in code_text and "VERSION: '1.8.0'" in code_text and "WORKLOG_VERSION: '1.8.0'" in code_text)
     check("정책 3: 보존 기간 상수 RETENTION_YEARS 3 · RETENTION_DAYS 1095",
           'RETENTION_YEARS: 3' in code_text and 'RETENTION_DAYS: 1095' in code_text and 'APPROVED_EDIT_KEEPS_APPROVAL: true' in code_text)
     check("정책 1: 과거 이력 허용 역할 PAST_HISTORY_ROLES = ['담임목사','행정목사'] · name 키 금지(NAME_AS_KEY: false)",

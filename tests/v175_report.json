@@ -4,12 +4,12 @@
   "total": 131,
   "checks": [
     {
-      "name": "서버 버전 v1.7.9",
+      "name": "서버 버전 v1.8.0",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "프런트 v1.7.9 · sw v13 · ?v=1.7.9 자산",
+      "name": "프런트 v1.8.0 · sw v13 · ?v=1.8.0 자산",
       "ok": true,
       "detail": ""
     },
@@ -99,12 +99,12 @@
       "detail": ""
     },
     {
-      "name": "styles.css: v1.7.9 NAS 시트·분리 카드 스타일",
+      "name": "styles.css: v1.8.0 NAS 시트·분리 카드 스타일",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "ping: version 1.7.9",
+      "name": "ping: version 1.8.0",
       "ok": true,
       "detail": ""
     },

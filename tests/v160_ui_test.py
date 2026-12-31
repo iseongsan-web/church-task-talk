@@ -74,13 +74,13 @@ def main():
     html_text = (ROOT / 'index.html').read_text(encoding='utf-8')
     sw_text = (ROOT / 'sw.js').read_text(encoding='utf-8')
     app_text = (ROOT / 'app.js').read_text(encoding='utf-8')
-    check('index.html: ?v=1.7.9 자산·앱 v1.7.9·전역 업로드 배지 요소',
-          'app.js?v=1.7.9' in html_text and 'styles.css?v=1.7.9' in html_text and 'manifest.json?v=1.7.9' in html_text
-          and '앱 v1.7.9' in html_text and 'id="uploadBadge"' in html_text)
-    check('sw.js: v7 캐시·SW_VERSION 1.7.1·?v=1.7.9 셸', "CACHE_NAME = 'church-task-talk-v17'" in sw_text and "SW_VERSION = '1.7.9'" in sw_text and './app.js?v=1.7.9' in sw_text)
+    check('index.html: ?v=1.8.0 자산·앱 v1.8.0·전역 업로드 배지 요소',
+          'app.js?v=1.8.0' in html_text and 'styles.css?v=1.8.0' in html_text and 'manifest.json?v=1.8.0' in html_text
+          and '앱 v1.8.0' in html_text and 'id="uploadBadge"' in html_text)
+    check('sw.js: v7 캐시·SW_VERSION 1.7.1·?v=1.8.0 셸', "CACHE_NAME = 'church-task-talk-v18'" in sw_text and "SW_VERSION = '1.8.0'" in sw_text and './app.js?v=1.8.0' in sw_text)
     check('sw.js notificationclick: view=group → openGroup 메시지', "data.view === 'group'" in sw_text and "type: 'openGroup'" in sw_text and "view: data.view || ''" in sw_text)
     check('app.js: APP_VERSION 1.7.1·4/8/60초 폴링 상수·document.hasFocus',
-          "var APP_VERSION = '1.7.9'" in app_text and 'SYNC_FOCUSED_MS = 4000' in app_text and 'SYNC_UNFOCUSED_MS = 8000' in app_text
+          "var APP_VERSION = '1.8.0'" in app_text and 'SYNC_FOCUSED_MS = 4000' in app_text and 'SYNC_UNFOCUSED_MS = 8000' in app_text
           and 'SYNC_HIDDEN_MS = 60000' in app_text and 'document.hasFocus' in app_text)
     check('app.js: group.poll·task.poll·clientMsgId·IndexedDB 복원·업로드 큐 코드 포함',
           "api('group.poll'" in app_text and "api('task.poll'" in app_text and 'clientMsgId' in app_text
@@ -190,7 +190,7 @@ def main():
         admin.wait_for_selector('.rooms-view .room-item[data-room-id="group"]')
         tab_labels = [re.sub(r'\s+', ' ', t).strip() for t in admin.locator('#tabBar button').all_inner_texts()]
         check('6탭: 채팅방·업무·일정·대상자별·알림·설정', [re.sub(r'[\d\s]+', '', x) for x in tab_labels] == ['채팅방', '업무', '일정', '대상자별', '알림', '설정'], tab_labels)
-        check('첫 화면: 기본 채팅방 탭(채팅방 목록)·상단 v1.7.1·＋ 채팅방 버튼', admin.locator('.rooms-view .room-item').count() >= 1 and admin.inner_text('#topbarVer').strip() == 'v1.7.9' and admin.is_visible('.rooms-add-btn') and not admin.is_visible('#fab'))
+        check('첫 화면: 기본 채팅방 탭(채팅방 목록)·상단 v1.7.1·＋ 채팅방 버튼', admin.locator('.rooms-view .room-item').count() >= 1 and admin.inner_text('#topbarVer').strip() == 'v1.8.0' and admin.is_visible('.rooms-add-btn') and not admin.is_visible('#fab'))
         check('채팅방 탭 data-view=group 이 첫 번째 탭', admin.locator('#tabBar button').first.get_attribute('data-view') == 'group')
         # 업무 탭: 기본 업무 카드·관리자 + 버튼
         admin.locator('#tabBar button[data-view="tasks"]').click()
@@ -369,7 +369,7 @@ def main():
         # 관리자: 멤버 유동 근무 pill·수정 폼·저장
         admin.locator('#tabBar button[data-view="settings"]').click()
         admin.wait_for_selector('#meForm')
-        check('설정 하단: 앱 v1.7.9 · 서버 v1.7.9', '앱 v1.7.9 · 서버 v1.7.9' in admin.inner_text('#main'), admin.inner_text('#main')[-120:])
+        check('설정 하단: 앱 v1.8.0 · 서버 v1.8.0', '앱 v1.8.0 · 서버 v1.8.0' in admin.inner_text('#main'), admin.inner_text('#main')[-120:])
         admin.locator('[data-action="admin-open"][data-admin="members"]').click()
         admin.wait_for_selector('#adminAddForm')
         check('교역자·직원 관리: 관리직원(최관리)에 「유동 근무」 pill·개별 N(한공통)에는 없음',

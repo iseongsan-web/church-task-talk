@@ -4,7 +4,7 @@
   "total": 77,
   "checks": [
     {
-      "name": "프런트 v1.7.9 · sw v17(church-task-talk-v17) · ?v=1.7.9 자산 · 앱 v1.7.9 표시",
+      "name": "프런트 v1.8.0 · sw v17(church-task-talk-v18) · ?v=1.8.0 자산 · 앱 v1.8.0 표시",
       "ok": true,
       "detail": ""
     },
@@ -19,7 +19,7 @@
       "detail": ""
     },
     {
-      "name": "Code.gs: 서버 버전 1.7.9",
+      "name": "Code.gs: 서버 버전 1.8.0",
       "ok": true,
       "detail": ""
     },
@@ -94,7 +94,7 @@
       "detail": ""
     },
     {
-      "name": "README 1장: 실제 v1.7.9 표기(church-task-talk-v17 · ?v=1.7.9 · v1.7.9 표시) · 폴링 4/8/60초",
+      "name": "README 1장: 실제 v1.8.0 표기(church-task-talk-v18 · ?v=1.8.0 · v1.8.0 표시) · 폴링 4/8/60초",
       "ok": true,
       "detail": ""
     },
@@ -119,12 +119,12 @@
       "detail": ""
     },
     {
-      "name": "README: v1.7.9 변경 사항 절 + 배포 안내(서버 1.7.9 → Apps Script 새 버전 15 + GitHub Pages main)",
+      "name": "README: v1.8.0 변경 사항 절 + 배포 안내(서버 1.8.0 → Apps Script 새 버전 16 + GitHub Pages main)",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "README §10 말미: 자산 쿼리 ?v=1.7.9 · CACHE_NAME v17 · 서버 1.7.9 안내(옛 1.7.8/v16 표기 제거)",
+      "name": "README §10 말미: 자산 쿼리 ?v=1.8.0 · CACHE_NAME v18 · 서버 1.8.0 안내(옛 1.7.8/v16 표기 제거)",
       "ok": true,
       "detail": ""
     },
@@ -329,7 +329,7 @@
       "detail": ""
     },
     {
-      "name": "ping: version 1.7.9 · meta.timings 5키(쓰기 아님 → lockWaitMs 0)",
+      "name": "ping: version 1.8.0 · meta.timings 5키(쓰기 아님 → lockWaitMs 0)",
       "ok": true,
       "detail": ""
     },
@@ -390,6 +390,6 @@
     }
   ],
   "generated": {
-    "timestamp": "2026-12-30T13:32:35"
+    "timestamp": "2026-12-31T13:57:27"
   }
 }

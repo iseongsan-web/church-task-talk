@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""v1.7.9 UI 검증 — 윈도우 탐색기 1클릭 열기(isgnas://) · 1회 연결 도우미 다운로드 · 연결 해제.
+"""v1.8.0 UI 검증 — 윈도우 탐색기 1클릭 열기(isgnas://) · 1회 연결 도우미 다운로드 · 연결 해제.
 
  · PC 1280×800 (공통 기본값 \\\\192.168.0.43):
     NAS ↗ → PC 내부 접속망 시트 — 「윈도우 탐색기로 열기 ↗」 앵커(href=isgnas://open/?path=%5C%5C192.168.0.43)가
@@ -72,16 +72,16 @@ def main():
     sw_text = (ROOT / 'sw.js').read_text(encoding='utf-8')
     app_text = (ROOT / 'app.js').read_text(encoding='utf-8')
     css_text = (ROOT / 'styles.css').read_text(encoding='utf-8')
-    check('index.html: ?v=1.7.9 자산·앱 v1.7.9',
-          'app.js?v=1.7.9' in html_text and 'styles.css?v=1.7.9' in html_text and 'manifest.json?v=1.7.9' in html_text and '앱 v1.7.9' in html_text)
-    check('sw.js: v16 캐시·SW_VERSION 1.7.9·?v=1.7.9 셸·wt-auth-v1·wt-thumb-v1 보존',
-          "CACHE_NAME = 'church-task-talk-v17'" in sw_text and "SW_VERSION = '1.7.9'" in sw_text and './app.js?v=1.7.9' in sw_text
+    check('index.html: ?v=1.8.0 자산·앱 v1.8.0',
+          'app.js?v=1.8.0' in html_text and 'styles.css?v=1.8.0' in html_text and 'manifest.json?v=1.8.0' in html_text and '앱 v1.8.0' in html_text)
+    check('sw.js: v16 캐시·SW_VERSION 1.8.0·?v=1.8.0 셸·wt-auth-v1·wt-thumb-v1 보존',
+          "CACHE_NAME = 'church-task-talk-v18'" in sw_text and "SW_VERSION = '1.8.0'" in sw_text and './app.js?v=1.8.0' in sw_text
           and "AUTH_CACHE_NAME = 'wt-auth-v1'" in sw_text and "THUMB_CACHE_NAME = 'wt-thumb-v1'" in sw_text)
-    check('app.js: v1.7.9 isgnas 1클릭·1회 연결 도우미 함수·액션',
-          "var APP_VERSION = '1.7.9'" in app_text and 'function nasIsgnasUri' in app_text and 'function nasOpenPs1Script' in app_text
+    check('app.js: v1.8.0 isgnas 1클릭·1회 연결 도우미 함수·액션',
+          "var APP_VERSION = '1.8.0'" in app_text and 'function nasIsgnasUri' in app_text and 'function nasOpenPs1Script' in app_text
           and 'function buildNasSetupCmd' in app_text and 'function buildNasUninstallCmd' in app_text
           and "case 'open-nas-pc-proto'" in app_text and "case 'download-nas-setup'" in app_text and "case 'download-nas-uninstall'" in app_text)
-    check('styles.css: v1.7.9 1클릭 버튼 스타일', '.nas-oneclick-btn' in css_text and '.nas-oneclick-box' in css_text and '.nas-allow-note' in css_text)
+    check('styles.css: v1.8.0 1클릭 버튼 스타일', '.nas-oneclick-btn' in css_text and '.nas-oneclick-box' in css_text and '.nas-allow-note' in css_text)
 
     server = start_server()
     env = T.Env()
@@ -167,7 +167,7 @@ def main():
         pc.set_default_timeout(30000)
         pc.goto(BASE + '#token=' + tp1)
         pc.wait_for_selector('.rooms-view .room-item[data-room-id="group"]')
-        check('PC 1280: 상단 v1.7.9 · 헤더 NAS ↗ 표시', pc.inner_text('#topbarVer').strip() == 'v1.7.9' and pc.is_visible('#topBarNas'), pc.inner_text('#topBar'))
+        check('PC 1280: 상단 v1.8.0 · 헤더 NAS ↗ 표시', pc.inner_text('#topbarVer').strip() == 'v1.8.0' and pc.is_visible('#topBarNas'), pc.inner_text('#topBar'))
 
         op = sync_open_ms(pc, '#topBarNas', "document.getElementById('nasPcPanel')")
         TIMINGS['pc_modal_open_ms'] = op['ms']
@@ -342,7 +342,7 @@ def main():
         mob.set_default_timeout(30000)
         mob.goto(BASE + '#token=' + tp1)
         mob.wait_for_selector('.rooms-view .room-item[data-room-id="group"]')
-        check('모바일 390: 상단 v1.7.9 · 헤더 NAS ↗ 표시', mob.inner_text('#topbarVer').strip() == 'v1.7.9' and mob.is_visible('#topBarNas'))
+        check('모바일 390: 상단 v1.8.0 · 헤더 NAS ↗ 표시', mob.inner_text('#topbarVer').strip() == 'v1.8.0' and mob.is_visible('#topBarNas'))
         op = sync_open_ms(mob, '#topBarNas', "document.getElementById('nasMobilePanel')")
         TIMINGS['mobile_modal_open_ms'] = op['ms']
         mob.wait_for_selector('#nasMobilePanel')
@@ -385,7 +385,7 @@ def main():
     report = {'passed': passed, 'failed': failed, 'total': len(CHECKS), 'checks': CHECKS, 'timings_ms': TIMINGS}
     (ROOT / 'tests' / 'v177_ui_report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
     print('\n[타이밍 ms] ' + json.dumps(TIMINGS, ensure_ascii=False))
-    print(f'\n=== v1.7.9 UI 결과: {passed}/{len(CHECKS)} 통과, 실패 {failed} ===')
+    print(f'\n=== v1.8.0 UI 결과: {passed}/{len(CHECKS)} 통과, 실패 {failed} ===')
     return 0 if failed == 0 else 1
 
 

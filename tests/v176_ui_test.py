@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""v1.7.9 UI 검증 — NAS 루트 UNC(\\\\192.168.0.43) · 휴대폰 http(s) 주소(http://iseongsan7.ipdisk.co.kr).
+"""v1.8.0 UI 검증 — NAS 루트 UNC(\\\\192.168.0.43) · 휴대폰 http(s) 주소(http://iseongsan7.ipdisk.co.kr).
  · PC 1280×800: NAS ↗ → PC 내부 접속망 시트에 루트 UNC \\\\192.168.0.43 표시 · 경로 복사 · .bat 연결 명령 · Win+R 안내 · 루트 안내
  · 모바일 390×844: NAS ↗ → 휴대폰 접속 시트에 http://iseongsan7.ipdisk.co.kr · 주소 복사 · 「열기 ↗」 window.open · FTP 앱 안내(ftp://host · 포트 21)
  · ftp:// 값은 기존 4행 복사 + 「FTP 앱으로 열기」 그대로
@@ -65,15 +65,15 @@ def main():
     sw_text = (ROOT / 'sw.js').read_text(encoding='utf-8')
     app_text = (ROOT / 'app.js').read_text(encoding='utf-8')
     css_text = (ROOT / 'styles.css').read_text(encoding='utf-8')
-    check('index.html: ?v=1.7.9 자산·앱 v1.7.9',
-          'app.js?v=1.7.9' in html_text and 'styles.css?v=1.7.9' in html_text and 'manifest.json?v=1.7.9' in html_text and '앱 v1.7.9' in html_text)
-    check('sw.js: v14 캐시·SW_VERSION 1.7.9·?v=1.7.9 셸·wt-auth-v1·wt-thumb-v1 보존',
-          "CACHE_NAME = 'church-task-talk-v17'" in sw_text and "SW_VERSION = '1.7.9'" in sw_text and './app.js?v=1.7.9' in sw_text
+    check('index.html: ?v=1.8.0 자산·앱 v1.8.0',
+          'app.js?v=1.8.0' in html_text and 'styles.css?v=1.8.0' in html_text and 'manifest.json?v=1.8.0' in html_text and '앱 v1.8.0' in html_text)
+    check('sw.js: v14 캐시·SW_VERSION 1.8.0·?v=1.8.0 셸·wt-auth-v1·wt-thumb-v1 보존',
+          "CACHE_NAME = 'church-task-talk-v18'" in sw_text and "SW_VERSION = '1.8.0'" in sw_text and './app.js?v=1.8.0' in sw_text
           and "AUTH_CACHE_NAME = 'wt-auth-v1'" in sw_text and "THUMB_CACHE_NAME = 'wt-thumb-v1'" in sw_text)
-    check('app.js: v1.7.9 루트 UNC·http 헬퍼·인라인 오류·열기 액션',
-          "var APP_VERSION = '1.7.9'" in app_text and 'function nasPcIsRootUnc' in app_text and 'function nasMobileIsWebUrl' in app_text
+    check('app.js: v1.8.0 루트 UNC·http 헬퍼·인라인 오류·열기 액션',
+          "var APP_VERSION = '1.8.0'" in app_text and 'function nasPcIsRootUnc' in app_text and 'function nasMobileIsWebUrl' in app_text
           and "case 'open-nas-mobile-url'" in app_text and 'function setNasFormError' in app_text and 'function setAdminNasError' in app_text)
-    check('styles.css: v1.7.9 .form-error 인라인 오류 스타일', '.form-error' in css_text and '.form-error[hidden]' in css_text)
+    check('styles.css: v1.8.0 .form-error 인라인 오류 스타일', '.form-error' in css_text and '.form-error[hidden]' in css_text)
 
     server = start_server()
     env = T.Env()
@@ -141,7 +141,7 @@ def main():
         pc.set_default_timeout(30000)
         pc.goto(BASE + '#token=' + tp1)
         pc.wait_for_selector('.rooms-view .room-item[data-room-id="group"]')
-        check('PC 1280: 상단 v1.7.9 · 헤더 NAS ↗ 표시(공통 기본값 있음)', pc.inner_text('#topbarVer').strip() == 'v1.7.9' and pc.is_visible('#topBarNas'), pc.inner_text('#topBar'))
+        check('PC 1280: 상단 v1.8.0 · 헤더 NAS ↗ 표시(공통 기본값 있음)', pc.inner_text('#topbarVer').strip() == 'v1.8.0' and pc.is_visible('#topBarNas'), pc.inner_text('#topBar'))
 
         op = sync_open_ms(pc, '#topBarNas', "document.getElementById('nasPcPanel')")
         TIMINGS['pc_modal_open_ms'] = op['ms']
@@ -191,7 +191,7 @@ def main():
         mob.set_default_timeout(30000)
         mob.goto(BASE + '#token=' + tp1)
         mob.wait_for_selector('.rooms-view .room-item[data-room-id="group"]')
-        check('모바일 390: 상단 v1.7.9 · 헤더 NAS ↗ 표시', mob.inner_text('#topbarVer').strip() == 'v1.7.9' and mob.is_visible('#topBarNas'))
+        check('모바일 390: 상단 v1.8.0 · 헤더 NAS ↗ 표시', mob.inner_text('#topbarVer').strip() == 'v1.8.0' and mob.is_visible('#topBarNas'))
 
         op = sync_open_ms(mob, '#topBarNas', "document.getElementById('nasMobilePanel')")
         TIMINGS['mobile_modal_open_ms'] = op['ms']
@@ -398,7 +398,7 @@ def main():
     report = {'passed': passed, 'failed': failed, 'total': len(CHECKS), 'checks': CHECKS, 'timings_ms': TIMINGS}
     (ROOT / 'tests' / 'v176_ui_report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
     print('\n[타이밍 ms] ' + json.dumps(TIMINGS, ensure_ascii=False))
-    print(f'\n=== v1.7.9 UI 결과: {passed}/{len(CHECKS)} 통과, 실패 {failed} ===')
+    print(f'\n=== v1.8.0 UI 결과: {passed}/{len(CHECKS)} 통과, 실패 {failed} ===')
     return 0 if failed == 0 else 1
 
 

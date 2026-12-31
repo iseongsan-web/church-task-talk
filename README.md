@@ -33,7 +33,7 @@
 | **유동 근무 (v1.6.0)** | 업무 시간 **화~토 09:30~17:30 · 주일 08:00~20:00 (월 휴무)**. 관리직원은 기본 **유동**(`설정.facilityFlexHours='Y'` — 업무 시간과 무관하게 언제든 사용, 알림도 즉시), 교역자·사무직원은 공통 시간. 직원 정보 수정에서 개인별 `교역자.flexHours`(`''` 자동 / `'Y'` 유동 / `'N'` 공통)로 따로 정할 수 있고, 유동 근무자는 설정 화면에 「유동 근무시간」 배지가 붙습니다 |
 | **속도·동시성 (v1.6.0)** | 캐시 최우선 렌더링 + **낙관적 UI**(`메시지.clientMsgId` 멱등: 임시 말풍선 → 서버 ID 교체, 실패 시 빨간 말풍선 + 「다시 보내기」/아웃박스). 폴링은 `document.hasFocus()` 기준 **포커스 4초 / 비포커스 8초 / 숨김 60초**. 읽기 API(`group.poll`·`task.poll`·`upload.list`·`upload.resume`·`sync`)는 `LockService` 없이 동작(`task.poll` 은 쓰기 0 — 열람 확인 처리 없음), `CacheService` 90KB 청크 스냅샷 캐시(`cachePutBig_`/`cacheGetBig_`), 웹 푸시 발송은 락 **밖**으로 옮기고 상태 기록만 짧게 다시 잠급니다 |
 | **백그라운드 업로드 큐 (v1.6.0)** | 대화방·단체창에서는 전송 버튼을 누르면 메시지가 먼저 나가고 파일은 큐로 올라갑니다 — 업로드 중에도 계속 채팅·다른 메시지 전송 가능, 상단 전역 배지 `📎 업로드 N건 · P%`, 실패한 파일만 「남은 파일 다시 시도」. 50MB 이하 파일은 IndexedDB(`wt_uploads_v1`)에 Blob 을 저장해 새로고침 후 자동 복원, 큰 파일은 `upload.list`/`upload.resume` 으로 재선택 안내 배너. 7일 지난 pending 세션은 자동 `expired` 정리(정원 누수 방지) |
-| **자동 업데이트·버전 표시 (v1.5.0)** | Service Worker `church-task-talk-v17`(v1.7.9) — 앱 핵심 파일(HTML·JS·CSS·manifest)은 **network-first**(오프라인일 때만 캐시)라 배포 즉시 최신 화면을 받습니다. `register('./sw.js', {updateViaCache:'none'})`, 페이지 진입·화면 복귀(`visibilitychange`)마다 `reg.update()`, 새 워커 활성화(`controllerchange`) 시 **한 번 자동 새로고침**(30초 가드·업로드 중 보류). 자산 URL `?v=1.7.9`, 상단·설정·새 업무 화면·관리자 시스템 정보에 `v1.7.9` 표시. v1.6.0 알림(`view:'group'`) 클릭은 `?view=group&roomId=<방 id>` 로 그 채팅방을 바로 엽니다(`sw.js` `notificationclick` → `openGroup` + `roomId`) |
+| **자동 업데이트·버전 표시 (v1.5.0)** | Service Worker `church-task-talk-v18`(v1.8.0) — 앱 핵심 파일(HTML·JS·CSS·manifest)은 **network-first**(오프라인일 때만 캐시)라 배포 즉시 최신 화면을 받습니다. `register('./sw.js', {updateViaCache:'none'})`, 페이지 진입·화면 복귀(`visibilitychange`)마다 `reg.update()`, 새 워커 활성화(`controllerchange`) 시 **한 번 자동 새로고침**(30초 가드·업로드 중 보류). 자산 URL `?v=1.8.0`, 상단·설정·새 업무 화면·관리자 시스템 정보에 `v1.8.0` 표시. v1.6.0 알림(`view:'group'`) 클릭은 `?view=group&roomId=<방 id>` 로 그 채팅방을 바로 엽니다(`sw.js` `notificationclick` → `openGroup` + `roomId`) |
 | **빠른 지시 보내기 (v1.5.0)** | `task.create` 가 시트별 **한 번의 setValues**(대상자·메시지·알림 배치)로 쓰고, 응답에 목록 요약(`task`)과 대화방 상세(`detail`)를 함께 돌려줍니다 → 프런트가 `task.get`·전체 `sync` 재호출 없이 대화방을 바로 열고 목록에 끼워 넣습니다. 버튼 즉시 「지시 보내는 중…」·비활성(중복 클릭 1회), 실패 시 작성 화면 유지 |
 | **경량 동기화 (v1.5.0)** | `CacheService`+ScriptProperties `WT_DATA_VERSION` — 모든 쓰기 성공 시 버전을 올리고, `sync` 에 `since=<버전>` 을 보내면 바뀐 게 없을 때 시트를 읽지 않고 `{unchanged:true, dataVersion}` 만 즉시 돌려줍니다. 폴링 간격은 `document.hasFocus()` 기준 **포커스 4초 / 비포커스 8초 / 숨김 60초**(v1.7.9: 같은 폴링이 진행 중이면 새 요청 없이 그 응답을 기다리고, 업무 대화방·채팅방을 보고 있지 않을 때는 그 폴링을 하지 않음), 창 포커스·인터넷 복귀·화면 복귀 시 즉시 동기화, 상단 **↻ 새로고침** 버튼 |
 | **계정 전환 가드 (v1.5.0)** | 이미 다른 계정으로 로그인된 기기에서 `#token=` 초대 링크를 열면 **「지금 [김은혜] 계정으로 로그인되어 있습니다. [박준호] 계정으로 전환할까요?」** 확인 창을 띄우고, 취소하면 기존 세션 유지(잘못된 링크도 로그아웃하지 않음) |
@@ -44,6 +44,16 @@
 | **복수 관리자** | `isAdmin` 교역자는 여러 명일 수 있습니다(관리자 추가·해제, 활성 관리자 최소 1명 보장). 관리자 전원이 전체 업무 작성·열람·상태 변경·관리 기능을 같게 가집니다. |
 | **알림함** | 앱 안 알림 목록(읽음 처리), 앱을 열고 있을 때도 새 알림을 로컬 알림으로 표시(웹 푸시 미지원 브라우저의 대체) |
 | **관리자** | 교역자·직원 추가(이름·직군·직분·관리자 권한)·초대 링크 복사·카톡용 문구·링크 재발급·정보(이름/직군/직분) 수정·비활성화·완전 삭제, 예배 시간 억제 구간 편집, 자료 폴더 이름 변경, VAPID/릴레이 상태 보기 |
+
+## v1.8.0 변경 사항
+
+| 기능 | 내용 |
+| --- | --- |
+| **업무일지·교적 연동 1차 MVP (v1.8.0)** | 상단 바 **「일지」**(`#topBarWorklog`) · `설정 → 바로가기 → 📝 업무일지`(`#settingsWorklogLink`)에서 업무일지 목록·작성(임시저장·제출)·상세·수정·취소·성도 정정·성도별 목회 이력을 씁니다. 업무일지·교적·목회이력·상담 상세는 브라우저 저장소가 아닌 `state.worklog` 메모리에만 둡니다. 하단 6탭과 `NAS ↗`·`행정도우미 ↗` 는 그대로입니다. 스키마·API·정책은 아래 「v1.8.0 업무일지·교적 연동 1차 MVP」 절 참고 |
+| **격리된 새 시트 10개 (v1.8.0)** | 기존 12개 시트(`SHEETS`)는 0열 변경. `WORKLOG_SHEETS`(교적·업무일지·업무일지항목·일지교적연결·목회이력·감사로그·일지권한·일지버전·일지요청키·결재)는 처음 쓰일 때 지연 생성되고 `CacheService` 스냅샷 캐시에 넣지 않습니다. `교적` 시트는 배포 시점에 비어 있습니다(실제 교우명부 이관은 별도 승인 후) |
+| **상담 상세 제한 저장소 (v1.8.0)** | 상담 상세는 메인 DB 에 넣지 않고 ScriptProperty `WORKLOG_RESTRICTED_DB_ID` 가 가리키는 **별도 스프레드시트**의 「상담상세보안」 시트에만 저장합니다. 편집기에서 `setupWorklogRestrictedDb()` 를 한 번 실행해 만들며, 미설정·열람 불가 시 fail-closed(`DETAIL_UNAVAILABLE` · `NOT_FOUND_OR_DENIED`)입니다 |
+| **정책 4가지 (v1.8.0)** | ① 교구·속회 이동 전(과거) 목회이력은 담임목사·행정목사만 ② 결재 완료된 일지 수정 시 기존 결재 유지(`approval_preserved: true`) · `version` +1 · 사유 필수 ③ 감사로그·백업 보존 3년(1095일) ④ `member_id` 불변 PK — 이름으로 대체·자동 매칭하지 않음 |
+| **배포 (v1.8.0)** | `gas-backend/Code.gs` 서버 1.8.0 → **Apps Script 새 버전(16) 재배포 필요** + GitHub Pages `main`. `app.js` `APP_VERSION 1.8.0` · `index.html` `?v=1.8.0` · `sw.js` `SW_VERSION 1.8.0` · `CACHE_NAME church-task-talk-v18`(`wt-auth-v1` · `wt-thumb-v1` 보존). 새 시트는 지연 생성(기존 12개 시트 스키마 0열 변경). 전체 시험 **2,245/2,245 통과**(v180 93 + v180 UI 29 포함) |
 
 ## v1.7.9 변경 사항
 
@@ -322,6 +332,8 @@ python3 tests/v177_ui_test.py       # v1.7.7 UI 39개 확인(PC 1클릭 버튼·
 python3 tests/v178_test.py          # v1.7.8 검증 81개 확인(isgnas://open/?path= 슬래시 정규형 · path 파라미터 추출 · 따옴표/공백 정리 · $args[0] · 거부 raw 로그 · 필수 허용 5사례·허용 11·거부 19 재현)
 python3 tests/v179_test.py          # v1.7.9 검증 77개 확인(진행 중 폴링 중복 방지·닫힌 화면 폴링 0·숨김/복귀 · 썸네일 중복 제거·10장 묶음·부분 실패 격리 · meta.timings 숫자 5개·PII 0 · task.create 시트 호출 절감 · 채팅방 권한·버전/README 정합성)
 python3 tests/v179_ui_test.py       # v1.7.9 UI 16개 확인(Playwright: rooms.list·task.poll·group.poll 진행 중 중복 0 · 닫힌 업무 폴링 0 · 화면 보이는 사진 우선 10+4 묶음 · 재진입/새로고침 0요청 · meta.timings)
+python3 tests/v180_worklog_test.py  # v1.8.0 업무일지·교적 백엔드 93개 확인(교적 member_id 불변 PK·격리 시트 10개·상담 상세 제한 저장소 fail-closed·정책 4가지·5대 엣지·보상 롤백)
+python3 tests/v180_worklog_ui_test.py  # v1.8.0 업무일지 UI 29개 확인(상단 일지·하단 6탭 불변·작성/상세/수정/취소/성도 정정·상세 클릭 전 요청 0·브라우저 저장소 저장 0·콘솔 오류 0)
 python3 tests/backup_test.py        # NAS 백업 스크립트 38개 확인(정적 검사 + 규칙 미러 시뮬레이션)
 python3 tests/rooms_test.py         # 다중 채팅방 백엔드 97개 확인(채팅방 시트·rooms.list/create/update·1:1 중복 방지·멤버 전용 격리·푸시 수신자·task.assign·보관·정렬·안 읽음·근무시간)
 python3 tests/rooms_ui_test.py      # 다중 채팅방·일정·행정도우미 UI 58개 확인(6탭 390px·목록·만들기 시트 프리셋·1:1·방 설정·배정 미리 선택·알림 딥링크·월간 달력·흰색 불투명 시트·데스크톱 1280, 스크린샷 rooms-01~05)
@@ -337,11 +349,11 @@ python3 tests/calendar_test.py      # 일정·행정도우미 백엔드 29개 �
 - 선택된 파일 목록은 `max-height` 스크롤 영역에 **총 N개 · 용량** 요약과 **전체 비우기** 버튼과 함께 표시됩니다. 10MB를 넘는 파일은 칩에 **드라이브 직접** 배지가 붙고, 전송 시 브라우저가 공유드라이브로 직접 청크 업로드합니다.
 - 전송 중에는 진행 바와 `파일 3/12 · 42% · 공유드라이브 직접 업로드 중` 상태가 표시되고, 업로드 중 탭을 닫으려 하면 브라우저가 이탈 경고(`beforeunload`)를 띄웁니다. 중간에 실패하면 「남은 파일 다시 시도」 버튼으로 멈춘 파일부터 이어서 올립니다(이미 만들어진 업무·메시지에 그대로 붙음).
 - 업무 상세 대화방의 댓글 입력 영역(`.composer`)에도 파일을 끌어다 놓을 수 있습니다.
-- v1.5.0 부터 앱 핵심 파일은 **network-first** 라 새 배포가 바로 반영됩니다. 그래도 `index.html` 의 자산 쿼리(`?v=1.7.9`)와 `sw.js` 의 `CACHE_NAME`(`church-task-talk-v17`), `app.js` 의 `APP_VERSION` 은 함께 올립니다. `gas-backend/Code.gs` 의 `APP.VERSION` 은 서버 변경이 있을 때만 올립니다 — v1.7.9 는 서버 1.7.9(시간 계측·시트 조회 캐시)라 **Apps Script 새 버전 배포가 필요**하고, v1.7.7·v1.7.8 은 화면만 배포(서버 1.7.6 유지)였습니다.
+- v1.5.0 부터 앱 핵심 파일은 **network-first** 라 새 배포가 바로 반영됩니다. 그래도 `index.html` 의 자산 쿼리(`?v=1.8.0`)와 `sw.js` 의 `CACHE_NAME`(`church-task-talk-v18`), `app.js` 의 `APP_VERSION` 은 함께 올립니다. `gas-backend/Code.gs` 의 `APP.VERSION` 은 서버 변경이 있을 때만 올립니다 — v1.8.0 은 서버 1.8.0(업무일지·교적 연동 1차 MVP)이라 **Apps Script 새 버전 배포가 필요**하고, v1.7.7·v1.7.8 은 화면만 배포(서버 1.7.6 유지)였습니다.
 
 ## 11. 배포 후 관리자 확인 2가지 (코드 아님)
 
-배포(Apps Script 새 버전 15 + GitHub Pages `main`) 뒤에 손으로 한 번만 해 주면 되는 두 가지입니다.
+배포(Apps Script 새 버전 16 + GitHub Pages `main`) 뒤에 손으로 한 번만 해 주면 되는 두 가지입니다.
 
 - [ ] **① 교회 통합 캘린더 `calendar.readonly` 승인** — `일정` 탭에 교회 일정(주황 점)이 보이게
   1. 교회 Workspace 계정(`iseongsan@i-seongsan.or.kr`)으로 Apps Script 프로젝트 「교회 업무지시 API」 편집기를 엽니다.
@@ -361,9 +373,9 @@ python3 tests/calendar_test.py      # 일정·행정도우미 백엔드 29개 �
 - **HTTP/FTP 주소로는 교인 개인정보·주민번호·연락처 명단·계약서·재정 문서 같은 민감한 파일을 주고받지 마세요.** 첨부와 민감 자료는 앱 안(비공개 공유드라이브 `업무지시_자료`, 로그인 토큰 인증)과 교회 PC 내부망(SMB `\\192.168.x.x\공유폴더`, `isgnas://` 1클릭 열기)으로만 다룹니다.
 - 공용 Wi-Fi 에서 HTTP/FTP NAS 주소를 열지 말고, 가능하면 NAS 에서 HTTPS 인증서나 WireGuard VPN 을 켜세요.
 
-## v1.8.0 (draft · `feat/worklog-crm-mvp`) 업무일지·교적 연동 1차 MVP
+## v1.8.0 업무일지·교적 연동 1차 MVP (상세 설계)
 
-> **로컬 초안입니다.** `main`·라이브 GitHub Pages·라이브 Apps Script·「교회 업무지시 DB」·실제 교적/교인 데이터는 건드리지 않았습니다. 앱 버전 표시(`APP_VERSION` 1.7.9 · `CACHE_NAME` church-task-talk-v17 · 자산 쿼리 ?v=1.7.9 · 서버 `APP.VERSION` 1.7.9)는 배포 전까지 그대로 두고, 새 모듈 표시는 `WORKLOG_VERSION` = `1.8.0` · `APP.WORKLOG_VERSION` = `1.8.0` 으로 합니다. 가상(더미) 성도 데이터로만 검증합니다.
+> **2026-12-31 라이브 배포(v1.8.0 · Apps Script 버전 16).** 앱 버전 표시 `APP_VERSION 1.8.0` · `CACHE_NAME` `church-task-talk-v18` · 자산 쿼리 `?v=1.8.0` · 서버 `APP.VERSION` 1.8.0 · 모듈 표시 `WORKLOG_VERSION` = `1.8.0` · `APP.WORKLOG_VERSION` = `1.8.0`. 실제 교적(`교우명부`)은 아직 이관하지 않아 `교적` 시트가 비어 있고, 코드·시험은 가상(더미) 성도 데이터로만 검증합니다.
 
 ### 1차 MVP 범위 (구현됨)
 - **진입점**: 상단 바 `일지` 버튼(`#topBarWorklog`)과 `설정 → 바로가기 → 📝 업무일지`(`#settingsWorklogLink`). 기존 `채팅방·업무·일정·대상자별·알림·설정` 6탭과 `NAS ↗`·`행정도우미 ↗` 는 그대로입니다(하단 탭은 6개 고정 회귀 테스트를 깨지 않도록 늘리지 않았습니다).
@@ -409,10 +421,10 @@ python3 tests/calendar_test.py      # 일정·행정도우미 백엔드 29개 �
 - `python3 tests/v180_worklog_test.py` — 위 5대 엣지·정책 4가지를 가상 성도 데이터로 검증(상세 원문이 새는지 메인 DB 전 셀·CacheService·감사로그·응답 전수 검사 포함).
 - 같은 기능은 `python3 tests/v180_worklog_ui_test.py`(Playwright 390×844)와 기존 회귀 테스트 전체로도 확인합니다.
 
-### 배포 전에 필요한 것 (아직 하지 않음 — 사용자 승인 필요)
+### 배포 후 남은 운영 작업 (2026-12-31 v1.8.0 배포 기준)
 - 실제 교적 이관(교우명부 → `교적` 시트, 2026 속회 기준 `affiliation_year=2026`, 2027 개편 시 같은 `member_id` 로 조직만 갱신), `일지권한` 범위 행 등록.
-- Apps Script 새 버전 배포·GitHub Pages `main` 병합·`sw.js` 캐시 이름/자산 쿼리/`APP_VERSION` 1.8.0 상향.
-- `WORKLOG_RESTRICTED_DB_ID` 전용 스프레드시트 공유 범위(교회 계정만)와 3년 백업·파기 절차 확정.
+- `WORKLOG_RESTRICTED_DB_ID` 전용 스프레드시트 공유 범위(교회 계정만 · 제한됨) 확인과 3년 백업·파기 절차 확정.
+- 앱 버전 상향(`APP_VERSION` 1.8.0 · `sw.js` 캐시 이름 `church-task-talk-v18` · 자산 쿼리 `?v=1.8.0` · 서버 `APP.VERSION` 1.8.0)과 Apps Script 새 버전(16)·GitHub Pages `main` 배포 완료.
 
 ### 2차·3차로 남긴 것 (1차는 확장 훅만)
 - **2차**: 미완료 업무 이월·반복 업무, 확인·결재·반려·재제출 흐름(`결재` 시트 활용), 교적 변경 요청 큐, 필요한 대상만 알림(상담 내용 제외), 일지권한 관리 화면.
