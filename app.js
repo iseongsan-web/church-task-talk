@@ -351,7 +351,7 @@
       }
       // sync 가 아닌 쓰기 요청이 성공하면 데이터 버전이 바뀌었을 수 있으니 다음 sync 는 전체로 받는다(응답에 새 버전이 있으면 바로 쓴다)
       // 읽기 요청(폴링·업로드 목록)은 버전을 건드리지 않는다 — 호출부가 응답의 dataVersion 으로 갱신한다.
-      var readOnly = (action === 'sync' || action === 'file.get' || action === 'file.thumb' || action === 'file.thumbs' || action === 'ping' || action === 'group.poll' || action === 'task.poll' || action === 'upload.list' || action === 'upload.resume' || action === 'worklog.list' || action === 'worklog.get' || action === 'member.search' || action === 'pastoral.history' || action === 'pastoral.detail.get' || action === 'worklog.audit.list');
+      var readOnly = (action === 'sync' || action === 'file.get' || action === 'file.thumb' || action === 'file.thumbs' || action === 'ping' || action === 'group.poll' || action === 'task.poll' || action === 'upload.list' || action === 'upload.resume' || action === 'worklog.list' || action === 'worklog.get' || action === 'member.search' || action === 'pastoral.history' || action === 'pastoral.detail.get' || action === 'worklog.audit.list' || action === 'worklog.scopes.list' || action === 'profile.assignment.get');
       if (!readOnly) {
         state.dataVersion = (parsed.data && parsed.data.dataVersion) ? String(parsed.data.dataVersion) : '';
       }
@@ -2077,6 +2077,8 @@
     }
     if (state.view === 'group' || state.view === 'tasks') renderUploadProgress();
     if (state.view === 'settings') refreshPushStatus();
+    // v1.8.1: 설정 → 내 정보의 담당 부서·교구(표시)를 한 번 불러온다(메모리 전용)
+    if (state.view === 'settings' && state.loggedIn && !state.worklog.profile.loaded && !state.worklog.profile.loading) loadMyAssignment();
   }
 
   function taskBaseMatch(t) {
@@ -2634,6 +2636,9 @@
       '<input class="input" id="meRole" value="' + esc(me.role || '') + '" placeholder="직분" maxlength="20" aria-label="직분">' +
       '<button type="submit" class="btn btn-yellow btn-sm">저장</button></form></div>';
 
+    // v1.8.1: 내 담당 부서·교구(업무일지 표시 이름) — 본인만 바꾼다 · 열람 권한과 무관
+    html += '<div class="card" id="myAssignmentCard">' + myAssignmentCardInner() + '</div>';
+
     html += '<div class="card"><div class="card-title">알림 <span id="pushStatusPill">' + pushStatusText() + '</span></div><div id="pushCardBody">' + renderPushCardBody() + '</div></div>';
 
     html += renderNotifyFeedbackCard();   // v1.7.2: 알림 소리 · 진동 (기기별 설정)
@@ -2659,6 +2664,7 @@
     if (me.isAdmin) {
       html += '<div class="card"><div class="card-title">관리자</div><div class="menu-list">' +
         '<button type="button" class="menu-item" data-action="admin-open" data-admin="members">👥 교역자·직원 관리 · 초대 링크 <span class="chev">›</span></button>' +
+        '<button type="button" class="menu-item" id="adminScopesBtn" data-action="wl-scopes-open">📋 일지 담당 부서·교구 설정 <span class="chev">›</span></button>' +
         '<button type="button" class="menu-item" data-action="admin-open" data-admin="nas">📁 멤버별 NAS 권한·기본값 관리 <span class="chev">›</span></button>' +
         '<button type="button" class="menu-item" data-action="admin-open" data-admin="worship">⏰ 예배 시간 알림 억제 구간 <span class="chev">›</span></button>' +
         '<button type="button" class="menu-item" data-action="admin-open" data-admin="system">🗂 자료 폴더 · 시스템 정보 <span class="chev">›</span></button>' +
@@ -5981,11 +5987,18 @@
     state.memberEditId = null;
     state.nasEditId = null;
     state.overlayMode = 'admin';
+    if (view === 'scopes') {
+      // v1.8.1: 일지권한 목록은 열 때마다 서버에서 최신으로 받는다(메모리 전용)
+      state.worklog.scopeAdmin.editId = '';
+      state.worklog.scopeAdmin.busy = false;
+      loadWorklogScopes();
+    }
     renderOverlay();
   }
 
   function renderAdmin() {
     if (state.adminView === 'members') return renderAdminMembers();
+    if (state.adminView === 'scopes') return renderAdminScopes();
     if (state.adminView === 'nas') return renderAdminNas();
     if (state.adminView === 'worship') return renderAdminWorship();
     return renderAdminSystem();
@@ -6997,7 +7010,10 @@
       view: 'list', list: [], context: null,
       form: null, detail: null, detailId: '', detailSeq: 0, detailLoading: false, detailError: '',
       member: null, memberSeq: 0, memberSearch: null,
-      detailUi: {}, cancelUi: null, reassign: null, busy: false
+      detailUi: {}, cancelUi: null, reassign: null, busy: false,
+      // v1.8.1: 본인 담당 부서·교구(표시) · 관리자 일지권한 설정 — 모두 메모리 전용(브라우저 저장 금지)
+      profile: { loaded: false, loading: false, error: '', dept: '', parish: '', saving: false },
+      scopeAdmin: { loaded: false, loading: false, error: '', members: [], options: { grand_parishes: [], parishes: [], cells: [] }, editId: '', busy: false }
     };
   }
 
@@ -7092,6 +7108,7 @@
       '<button type="button" class="btn btn-yellow btn-sm" id="wlNewBtn" data-action="wl-new">＋ 새 일지</button></div>';
     html += '<div class="wl-quick">' +
       '<button type="button" class="btn btn-soft btn-sm" id="wlMemberSearchBtn" data-action="wl-member-search-open">🔍 성도별 목회 이력</button>' +
+      (state.me && state.me.isAdmin ? '<button type="button" class="btn btn-ghost btn-sm" id="wlScopesOpenBtn" data-action="wl-scopes-open">⚙ 일지 담당 부서·교구 설정</button>' : '') +
       '<span class="wl-policy-note">상담 상세는 지정 권한자만 · 보존 ' + esc(String(ctx.retention_years || 3)) + '년</span></div>';
     if (wl.loading && !wl.loaded) html += '<div class="card wl-empty">불러오는 중…</div>';
     else if (wl.error) html += '<div class="card wl-empty">' + esc(wl.error) + '</div>';
@@ -7845,6 +7862,295 @@
     });
   }
 
+  /* ---------- 8.5.6 v1.8.1 내 담당 부서·교구(표시) · 관리자 일지권한 설정 ----------
+   *  · 둘 다 state.worklog 메모리에만 둔다(localStorage·IndexedDB·Cache Storage 쓰기 없음).
+   *  · 내 정보의 담당 부서·교구는 「표시 이름」만 바꾼다(profile.assignment.update) — 열람 권한은 넓어지지 않는다.
+   *  · 관리자 「일지 담당 부서·교구 설정」은 일지권한(SCOPES)을 편집한다(worklog.scopes.list · worklog.scopes.update).
+   * ===================================================================== */
+  var WL_SCOPE_BROAD = ['교역자', '사무직원', '관리직원'];
+
+  function wlJoinHas(list, v) {
+    for (var i = 0; i < (list || []).length; i++) if (String(list[i]) === String(v)) return true;
+    return false;
+  }
+
+  /* ----- 내 정보: 담당 부서·교구(표시 이름) ----- */
+  function myAssignmentCardInner() {
+    var pr = state.worklog.profile;
+    var admin = !!(state.me && state.me.isAdmin);
+    var head = '<div class="card-title">담당 부서 · 교구 <span class="hint">업무일지 표시</span></div>';
+    if (pr.loading && !pr.loaded) {
+      return head + '<p class="card-sub" id="myAssignmentLoading">불러오는 중…</p>';
+    }
+    if (!pr.loaded && pr.error) {
+      return head + '<p class="card-sub">' + esc(pr.error) + '</p>' +
+        '<button type="button" class="btn btn-soft btn-sm" id="myAssignmentRetry" data-action="my-assignment-retry">다시 불러오기</button>';
+    }
+    var org = (state.worklog.context && state.worklog.context.org) || {};
+    var orgText = (org.dept || '') + (org.parish ? (org.dept ? ' · ' : '') + org.parish : '');
+    return head +
+      '<p class="card-sub">「＋ 새 일지」의 담당 부서·교구 칸에 표시되는 이름이에요. 비워 두면 관리자가 정한 일지권한의 첫 값(또는 직군)으로 보여요.</p>' +
+      '<form id="myAssignmentForm" class="form my-assign-form" autocomplete="off">' +
+      '<div class="wl-grid2">' +
+      '<label class="wl-field"><span class="field-label">담당 부서</span><input class="input" id="myDeptInput" data-my-assign="dept" value="' + esc(pr.dept || '') + '" maxlength="40" placeholder="예: 교육부" spellcheck="false" autocomplete="off" aria-label="담당 부서"></label>' +
+      '<label class="wl-field"><span class="field-label">담당 교구</span><input class="input" id="myParishInput" data-my-assign="parish" value="' + esc(pr.parish || '') + '" maxlength="40" placeholder="예: 은혜" spellcheck="false" autocomplete="off" aria-label="담당 교구"></label>' +
+      '</div>' +
+      (pr.error ? '<p class="form-error my-assign-error" id="myAssignmentError" role="alert">' + esc(pr.error) + '</p>' : '') +
+      '<p class="wl-policy-note" id="myAssignmentNote">성도 검색·열람 권한은 관리자가 「일지 담당 부서·교구 설정」에서 확정합니다.</p>' +
+      '<div class="my-assign-row"><button type="submit" class="btn btn-yellow btn-sm" id="myAssignmentSaveBtn"' + (pr.saving ? ' disabled' : '') + '>' + (pr.saving ? '저장 중…' : '담당 부서·교구 저장') + '</button>' +
+      (orgText ? '<span class="my-assign-org" id="myAssignmentOrg">지금 표시: <b>' + esc(orgText) + '</b></span>' : '') + '</div>' +
+      '</form>' +
+      (admin ? '<button type="button" class="btn btn-ghost btn-sm btn-block my-assign-scope-link" id="myScopeAdminLink" data-action="wl-scopes-open">일지 담당 부서·교구 설정(열람 권한) 열기 ›</button>' : '');
+  }
+
+  function paintMyAssignmentCard() {
+    var el = $('myAssignmentCard');
+    if (el) el.innerHTML = myAssignmentCardInner();
+  }
+
+  function loadMyAssignment(opts) {
+    opts = opts || {};
+    var pr = state.worklog.profile;
+    if (!state.loggedIn || pr.loading) return;
+    if (opts.force) { pr.loaded = false; }
+    if (pr.loaded && !opts.force) return;
+    pr.loading = true; if (!opts.silent) pr.error = '';
+    paintMyAssignmentCard();
+    api('profile.assignment.get', {}).then(function (res) {
+      pr.loading = false; pr.loaded = true;
+      pr.dept = (res && res.assignment && res.assignment.dept) || '';
+      pr.parish = (res && res.assignment && res.assignment.parish) || '';
+      pr.error = '';
+      if (res && res.context) state.worklog.context = res.context;
+      paintMyAssignmentCard();
+    }).catch(function (e) {
+      pr.loading = false; pr.loaded = true;
+      if (e && e.code === 'AUTH') { handleAuthError(e); return; }
+      pr.error = (e && e.message) || '담당 부서·교구를 불러오지 못했어요.';
+      paintMyAssignmentCard();
+    });
+  }
+
+  function saveMyAssignment() {
+    var pr = state.worklog.profile;
+    if (pr.saving) return;
+    var deptEl = $('myDeptInput'), parishEl = $('myParishInput');
+    var dept = deptEl ? String(deptEl.value || '').replace(/\s+/g, ' ').trim() : '';
+    var parish = parishEl ? String(parishEl.value || '').replace(/\s+/g, ' ').trim() : '';
+    if (/[\u0000-\u001F\u007F]/.test(dept) || /[\u0000-\u001F\u007F]/.test(parish)) { toast('담당 부서·교구에 사용할 수 없는 문자가 들어 있어요.', 3000); return; }
+    if (/^[=+\-@]/.test(dept) || /^[=+\-@]/.test(parish)) { toast('담당 부서·교구는 =, +, -, @ 로 시작할 수 없어요.', 3200); return; }
+    if (dept.length > 40 || parish.length > 40) { toast('담당 부서·교구는 40자까지 입력할 수 있어요.', 3000); return; }
+    pr.saving = true; pr.error = '';
+    paintMyAssignmentCard();
+    api('profile.assignment.update', { dept: dept, parish: parish }).then(function (res) {
+      pr.saving = false; pr.loaded = true;
+      pr.dept = (res && res.assignment && res.assignment.dept) || '';
+      pr.parish = (res && res.assignment && res.assignment.parish) || '';
+      if (res && res.context) state.worklog.context = res.context;
+      var sa = state.worklog.scopeAdmin;
+      if (sa && sa.members && sa.members.length) {
+        sa.members.forEach(function (m) { if (String(m.user_id) === String(state.me && state.me.id)) { m.display_dept = pr.dept; m.display_parish = pr.parish; } });
+      }
+      paintMyAssignmentCard();
+      if (state.worklog.loaded) loadWorklogList({ silent: true });
+      toast('담당 부서·교구를 저장했어요.', 2600);
+    }).catch(function (e) {
+      pr.saving = false;
+      if (e && e.code === 'AUTH') { handleAuthError(e); return; }
+      pr.error = (e && e.message) || '담당 부서·교구를 저장하지 못했어요.';
+      paintMyAssignmentCard();
+      toast(pr.error, 3600);
+    });
+  }
+
+  /* ----- 관리자: 일지 담당 부서·교구(일지권한) 설정 ----- */
+  function openWorklogScopesAdmin() {
+    if (!state.me || !state.me.isAdmin) { toast('관리자만 할 수 있는 작업이에요.', 2600); return; }
+    openAdmin('scopes');
+  }
+
+  function loadWorklogScopes(opts) {
+    opts = opts || {};
+    var sa = state.worklog.scopeAdmin;
+    if (!state.me || !state.me.isAdmin) return;
+    if (sa.loading) return;
+    sa.loading = true; if (!opts.silent) sa.error = '';
+    if (state.overlayMode === 'admin' && state.adminView === 'scopes') renderOverlay();
+    api('worklog.scopes.list', {}).then(function (res) {
+      sa.loading = false; sa.loaded = true;
+      sa.members = (res && res.members) || [];
+      sa.options = (res && res.options) || { grand_parishes: [], parishes: [], cells: [] };
+      sa.error = '';
+      if (state.overlayMode === 'admin' && state.adminView === 'scopes') renderOverlay();
+    }).catch(function (e) {
+      sa.loading = false;
+      if (e && e.code === 'AUTH') { handleAuthError(e); return; }
+      sa.error = (e && e.message) || '일지권한 목록을 불러오지 못했어요.';
+      if (state.overlayMode === 'admin' && state.adminView === 'scopes') renderOverlay();
+    });
+  }
+
+  function wlScopeBadgesHtml(m) {
+    var sc = m.scope || {};
+    var html = '';
+    if (m.is_admin) html += '<span class="pill y">관리자 · 전체 열람 기본</span>';
+    if (sc.view_all) html += '<span class="wl-scope-badge all">전체 열람</span>';
+    if (sc.view_past_history) html += '<span class="wl-scope-badge past">과거이력</span>';
+    if ((sc.grand_parishes || []).length) html += '<span class="wl-scope-badge">대교구: ' + esc(sc.grand_parishes.join('·')) + '</span>';
+    if ((sc.parishes || []).length) html += '<span class="wl-scope-badge">교구: ' + esc(sc.parishes.join('·')) + '</span>';
+    if ((sc.cells || []).length) html += '<span class="wl-scope-badge">속회: ' + esc(sc.cells.join('·')) + '</span>';
+    if ((sc.depts || []).length) html += '<span class="wl-scope-badge">부서: ' + esc(sc.depts.join('·')) + '</span>';
+    if ((sc.delegated_member_ids || []).length) html += '<span class="wl-scope-badge">위임 성도 ' + sc.delegated_member_ids.length + '명</span>';
+    if (!html) html = '<span class="wl-scope-badge none">미설정(본인만)</span>';
+    (m.warnings || []).forEach(function (w) {
+      html += '<span class="wl-scope-badge warn">⚠ ' + esc(w.value || '') + ' 직군 공통 라벨</span>';
+    });
+    return html;
+  }
+
+  function wlScopeChipsHtml(field, values, curList) {
+    if (!values || !values.length) return '';
+    var html = '<div class="wl-scope-chips" data-scope-chips="' + esc(field) + '">';
+    values.forEach(function (v) {
+      html += '<button type="button" class="wl-chip' + (wlJoinHas(curList, v) ? ' on' : '') + '" data-action="wl-scope-chip" data-field="' + esc(field) + '" data-val="' + esc(v) + '">' + esc(v) + '</button>';
+    });
+    return html + '</div>';
+  }
+
+  function wlScopeEditFormHtml(m) {
+    var sa = state.worklog.scopeAdmin;
+    var sc = m.scope || {};
+    var opts = sa.options || {};
+    var uid = String(m.user_id);
+    var self = state.me && String(state.me.id) === uid;
+    var bro = (sc.depts || []).filter(function (d) { return WL_SCOPE_BROAD.indexOf(String(d)) >= 0; });
+    var warnLine = bro.length
+      ? '<span class="wl-scope-warn-on">⚠ 「' + esc(bro.join('·')) + '」는 직군 공통 라벨이라 그 직군의 일지 전체가 보입니다.</span> 교구별로 나누려면 ‘교역자’ 같은 공통 라벨은 비워 두세요.'
+      : '교구별로 나누려면 ‘교역자’ 같은 공통 라벨은 비워 두세요.';
+    return '<form class="form wl-scope-form" data-uid="' + esc(uid) + '" autocomplete="off">' +
+      '<div class="wl-scope-form-title">' + esc(m.name) + ' 님 열람 범위</div>' +
+      '<label class="wl-field"><span class="field-label">대교구 <span class="hint">쉼표로 구분 · 교적의 대교구와 일치</span></span>' +
+      '<input class="input" id="wlScopeGrand_' + esc(uid) + '" data-scope-field="grand_parishes" value="' + esc((sc.grand_parishes || []).join(', ')) + '" placeholder="예: 1대교구" spellcheck="false" autocomplete="off"></label>' +
+      wlScopeChipsHtml('grand_parishes', opts.grand_parishes, sc.grand_parishes) +
+      '<label class="wl-field"><span class="field-label">교구 <span class="hint">쉼표로 구분 · 교적의 교구와 일치</span></span>' +
+      '<input class="input" id="wlScopeParish_' + esc(uid) + '" data-scope-field="parishes" value="' + esc((sc.parishes || []).join(', ')) + '" placeholder="예: 은혜, 지혜" spellcheck="false" autocomplete="off"></label>' +
+      wlScopeChipsHtml('parishes', opts.parishes, sc.parishes) +
+      '<label class="wl-field"><span class="field-label">속회 <span class="hint">쉼표로 구분 · 교적의 속회와 일치</span></span>' +
+      '<input class="input" id="wlScopeCell_' + esc(uid) + '" data-scope-field="cells" value="' + esc((sc.cells || []).join(', ')) + '" placeholder="예: 1속, 2속" spellcheck="false" autocomplete="off"></label>' +
+      wlScopeChipsHtml('cells', opts.cells, sc.cells) +
+      '<label class="wl-field"><span class="field-label">담당 부서 <span class="hint">일지의 부서 칸과 일치</span></span>' +
+      '<input class="input wl-scope-depts" id="wlScopeDepts_' + esc(uid) + '" data-scope-field="depts" value="' + esc((sc.depts || []).join(', ')) + '" placeholder="예: 교육부, 청년부" spellcheck="false" autocomplete="off"></label>' +
+      '<p class="wl-scope-dept-warn" id="wlScopeDeptWarn_' + esc(uid) + '">' + warnLine + '</p>' +
+      '<label class="switch-row wl-scope-switch"><span class="switch-label">전체 교적 열람 <span class="hint">관리자만 부여 · 모든 성도 검색·열람</span></span>' +
+      '<span class="switch"><input type="checkbox" id="wlScopeViewAll_' + esc(uid) + '" data-scope-field="view_all"' + (sc.view_all ? ' checked' : '') + ' aria-label="전체 교적 열람"><span class="slider"></span></span></label>' +
+      '<label class="switch-row wl-scope-switch"><span class="switch-label">과거(이동 전) 목회이력 열람 <span class="hint">담임목사·행정목사 전용 권장</span></span>' +
+      '<span class="switch"><input type="checkbox" id="wlScopeViewPast_' + esc(uid) + '" data-scope-field="view_past_history"' + (sc.view_past_history ? ' checked' : '') + ' aria-label="과거 목회이력 열람"><span class="slider"></span></span></label>' +
+      '<p class="form-error wl-scope-error hidden" role="alert" aria-live="polite" hidden></p>' +
+      '<div class="wl-scope-actions">' +
+      '<button type="submit" class="btn btn-yellow btn-sm wl-scope-save" id="wlScopeSave_' + esc(uid) + '">저장</button>' +
+      '<button type="button" class="btn btn-ghost btn-sm" data-action="wl-scope-cancel">취소</button>' +
+      (self ? '<button type="button" class="btn btn-ghost btn-sm" data-action="wl-scope-go-profile">내 정보의 담당 부서·교구(표시) 고치기</button>' : '') +
+      '</div></form>';
+  }
+
+  function renderAdminScopes() {
+    var sa = state.worklog.scopeAdmin;
+    var html = '<div class="overlay-head"><button type="button" class="icon-btn" data-action="admin-back" aria-label="뒤로">←</button>' +
+      '<div class="overlay-title wl-scope-overlay-title">일지 담당 부서·교구 설정<span class="overlay-sub">누가 어떤 일지·성도를 볼지 정합니다 · 관리자 전용</span></div></div>' +
+      '<div class="overlay-body"><div class="section" style="padding-bottom:0"><div class="card wl-scope-help"><div class="card-title">열람 범위 안내</div>' +
+      '<p class="card-sub">· <b>담당 부서</b>는 일지의 부서 칸, <b>교구</b>는 일지의 교구 칸과 맞을 때 열람이 열립니다.<br>· <b>전체 교적 열람</b>·<b>과거(이동 전) 목회이력</b>은 관리자만 부여할 수 있어요.<br>· 설정이 비어 있으면 그 사람은 <b>자기 일지만</b> 봅니다(미설정 = 본인만).<br>· 변경 내용은 감사로그에 before/after 로 남습니다.<br>· 일지에 보이는 <b>담당 부서·교구 표시</b>는 각자 <b>설정 → 내 정보</b>에서도 바꿀 수 있어요(열람 권한과 별개).</p></div></div>' +
+      '<div class="section"><div class="card"><div class="card-title">교역자·직원 ' + sa.members.length + '명' + (sa.loading ? ' <span class="hint">불러오는 중…</span>' : '') + '</div>';
+    if (sa.error && !sa.members.length) {
+      html += '<p class="card-sub">' + esc(sa.error) + '</p><button type="button" class="btn btn-soft btn-sm" id="wlScopeReloadBtn" data-action="wl-scope-reload">다시 불러오기</button>';
+    } else if (!sa.loaded && sa.loading) {
+      html += '<p class="card-sub">불러오는 중…</p>';
+    } else {
+      sa.members.forEach(function (m) {
+        var uid = String(m.user_id);
+        var self = state.me && String(state.me.id) === uid;
+        var disp = (m.display_dept || '') + (m.display_parish ? (m.display_dept ? ' · ' : '') + m.display_parish : '');
+        html += '<div class="admin-member wl-scope-member" data-scope-member="' + esc(uid) + '">' + avatarHtml(m.name, uid) +
+          '<div class="grow"><div class="admin-member-name">' + esc(m.name) + (m.role ? '<span class="member-role">' + esc(m.role) + '</span>' : '') + ' ' + groupPillHtml(m.group) +
+          (self ? ' <span class="pill b">나</span>' : '') + '</div>' +
+          '<div class="wl-scope-badges">' + wlScopeBadgesHtml(m) + '</div>' +
+          (disp ? '<div class="admin-member-sub wl-scope-display">표시 담당: ' + esc(disp) + '</div>' : '') +
+          '<div class="admin-actions"><button type="button" class="btn ' + (sa.editId === uid ? 'btn-ghost' : 'btn-soft') + ' btn-sm" data-action="wl-scope-edit" data-uid="' + esc(uid) + '">' + (sa.editId === uid ? '닫기' : '열람 범위 수정') + '</button></div>' +
+          (sa.editId === uid ? wlScopeEditFormHtml(m) : '') +
+          '</div></div>';
+      });
+    }
+    html += '</div><p class="card-sub" style="padding:4px 4px 24px">열람 범위는 저장한 즉시 적용됩니다. 「＋ 새 일지」에 보이는 담당 부서·교구 표시는 설정 → 내 정보에서도 바꿀 수 있고, 열람 권한과는 별개입니다.</p></div></div>';
+    $('overlay').innerHTML = html;
+  }
+
+  function toggleScopeChip(btn) {
+    var form = btn.closest ? btn.closest('.wl-scope-form') : null; if (!form) return;
+    var field = btn.getAttribute('data-field') || '';
+    if (['grand_parishes', 'parishes', 'cells'].indexOf(field) < 0) return;
+    var val = btn.getAttribute('data-val') || '';
+    var input = form.querySelector('[data-scope-field="' + field + '"]');
+    if (!input) return;
+    var list = String(input.value || '').split(/[,，\n]/).map(function (x) { return String(x).trim(); }).filter(function (x) { return !!x; });
+    var pos = list.indexOf(val);
+    if (pos >= 0) list.splice(pos, 1); else list.push(val);
+    input.value = list.join(', ');
+    if (pos >= 0) btn.classList.remove('on'); else btn.classList.add('on');
+  }
+
+  function updateScopeDeptWarn(form) {
+    if (!form) return;
+    var input = form.querySelector('[data-scope-field="depts"]');
+    var el = form.querySelector('.wl-scope-dept-warn');
+    if (!input || !el) return;
+    var list = String(input.value || '').split(/[,，\n]/).map(function (x) { return String(x).trim(); }).filter(function (x) { return !!x; });
+    var hit = list.filter(function (x) { return WL_SCOPE_BROAD.indexOf(x) >= 0; });
+    var base = '교구별로 나누려면 ‘교역자’ 같은 공통 라벨은 비워 두세요.';
+    if (hit.length) el.innerHTML = '<span class="wl-scope-warn-on">⚠ 「' + esc(hit.join('·')) + '」는 직군 공통 라벨이라 그 직군의 일지 전체가 보입니다.</span> ' + esc(base);
+    else el.textContent = base;
+  }
+
+  function setScopeError(form, msg) {
+    if (!form) return;
+    var el = form.querySelector('.wl-scope-error');
+    if (!el) return;
+    if (msg) { el.textContent = msg; el.hidden = false; el.classList.remove('hidden'); }
+    else { el.textContent = ''; el.hidden = true; el.classList.add('hidden'); }
+  }
+
+  function saveWorklogScope(uid, form) {
+    var sa = state.worklog.scopeAdmin;
+    if (!form || sa.busy) return;
+    var val = function (field) { var el = form.querySelector('[data-scope-field="' + field + '"]'); return el ? String(el.value || '') : ''; };
+    var chk = function (field) { var el = form.querySelector('[data-scope-field="' + field + '"]'); return !!(el && el.checked); };
+    var payload = {
+      userId: uid,
+      grand_parishes: val('grand_parishes'), parishes: val('parishes'), cells: val('cells'), depts: val('depts'),
+      view_all: chk('view_all') ? 'Y' : 'N', view_past_history: chk('view_past_history') ? 'Y' : 'N'
+    };
+    setScopeError(form, '');
+    sa.busy = true;
+    var btn = form.querySelector('button[type="submit"]');
+    if (btn) { btn.disabled = true; btn.textContent = '저장 중…'; }
+    api('worklog.scopes.update', payload).then(function (res) {
+      sa.busy = false;
+      if (res && res.member) {
+        for (var i = 0; i < sa.members.length; i++) if (String(sa.members[i].user_id) === String(uid)) { sa.members[i] = res.member; break; }
+      }
+      sa.editId = '';
+      if (res && res.context) state.worklog.context = res.context;
+      if (state.overlayMode === 'admin' && state.adminView === 'scopes') renderOverlay();
+      var nm = (res && res.member && res.member.name) || '교역자·직원';
+      toast(nm + ' 님의 일지 권한을 저장했어요.', 2800);
+      if (state.worklog.loaded) loadWorklogList({ silent: true });
+    }).catch(function (e) {
+      sa.busy = false;
+      if (e && e.code === 'AUTH') { handleAuthError(e); return; }
+      if (btn) { btn.disabled = false; btn.textContent = '저장'; }
+      setScopeError(form, (e && e.message) || '일지권한을 저장하지 못했어요.');
+      toast((e && e.message) || '일지권한을 저장하지 못했어요.', 3600);
+    });
+  }
+
   function renderWorklogView() {
     var wl = state.worklog;
     if (wl.view === 'form' && wl.form) return renderWorklogForm();
@@ -8053,7 +8359,7 @@
       case 'test-push': testPush(); break;
       case 'install-app': doInstall(); break;
       case 'admin-open': openAdmin(t.getAttribute('data-admin')); break;
-      case 'admin-back': state.adminView = null; state.memberEditId = null; state.nasEditId = null; state.overlayMode = null; renderOverlay(); renderChrome(); renderMain(); break;
+      case 'admin-back': state.adminView = null; state.memberEditId = null; state.nasEditId = null; state.worklog.scopeAdmin.editId = ''; state.worklog.scopeAdmin.busy = false; state.overlayMode = null; renderOverlay(); renderChrome(); renderMain(); break;
       case 'refresh-now': refreshNow(); break;
       case 'copy-invite': {
         var m = memberById(t.getAttribute('data-member'));
@@ -8133,6 +8439,33 @@
       case 'wl-reassign-pick': pickReassign(t.getAttribute('data-mid') || ''); break;
       case 'wl-reassign-repick': if (state.worklog.reassign) { state.worklog.reassign.toMemberId = ''; state.worklog.reassign.toName = ''; state.worklog.reassign.results = null; wlRerender(); } break;
       case 'wl-reassign-confirm': doReassign(); break;
+      /* v1.8.1 내 담당 부서·교구(표시) · 관리자 일지권한 설정 */
+      case 'my-assignment-retry': { var pr0 = state.worklog.profile; pr0.error = ''; loadMyAssignment({ force: true }); break; }
+      case 'wl-scopes-open': openWorklogScopesAdmin(); break;
+      case 'wl-scope-reload': loadWorklogScopes(); break;
+      case 'wl-scope-edit': {
+        var sa0 = state.worklog.scopeAdmin;
+        var u0 = t.getAttribute('data-uid') || '';
+        if (sa0.busy) break;
+        sa0.editId = (sa0.editId === u0) ? '' : u0;
+        if (state.overlayMode === 'admin' && state.adminView === 'scopes') renderOverlay();
+        break;
+      }
+      case 'wl-scope-cancel': if (!state.worklog.scopeAdmin.busy) { state.worklog.scopeAdmin.editId = ''; if (state.overlayMode === 'admin' && state.adminView === 'scopes') renderOverlay(); } break;
+      case 'wl-scope-chip': toggleScopeChip(t); break;
+      case 'wl-scope-go-profile': {
+        if (state.worklog.scopeAdmin.busy) break;
+        state.overlayMode = null; state.adminView = null; state.worklog.scopeAdmin.editId = '';
+        renderOverlay();
+        switchTab('settings');
+        setTimeout(function () {
+          var card = $('myAssignmentCard');
+          if (card && card.scrollIntoView) { try { card.scrollIntoView({ block: 'center' }); } catch (eSc) { /* ignore */ } }
+          var inp = $('myDeptInput');
+          if (inp) { try { inp.focus(); } catch (eF) { /* ignore */ } }
+        }, 80);
+        break;
+      }
       default: break;
     }
   }
@@ -8316,7 +8649,9 @@
       var form = ev.target;
       if (!form) return;
       if (form.classList && form.classList.contains('admin-nas-form')) { ev.preventDefault(); saveAdminMemberNas(form.getAttribute('data-member'), form); return; }
+      if (form.classList && form.classList.contains('wl-scope-form')) { ev.preventDefault(); saveWorklogScope(form.getAttribute('data-uid'), form); return; }
       if (!form.id) return;
+      if (form.id === 'myAssignmentForm') { ev.preventDefault(); saveMyAssignment(); return; }
       if (form.id === 'loginForm') {
         ev.preventDefault();
         var tok = ($('loginToken') ? $('loginToken').value : '').trim();
@@ -8362,6 +8697,7 @@
           if (t.id === 'composeDue') state.compose.dueDate = t.value;
         }
       }
+      else if (t.getAttribute && t.getAttribute('data-scope-field') === 'depts') { updateScopeDeptWarn(t.closest ? t.closest('.wl-scope-form') : null); }
       else if (t.getAttribute && t.getAttribute('data-wl-field')) { onWorklogFieldChange(t); }
     });
 

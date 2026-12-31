@@ -1,0 +1,367 @@
+{
+  "passed": 72,
+  "failed": 0,
+  "total": 72,
+  "checks": [
+    {
+      "name": "API_ACTIONS 에 v1.8.1 API 4종 등록(scopes.list·scopes.update·profile.assignment.get·update)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "일지권한 시트(SCOPES) 10열 그대로 · 기존 12개 시트 스키마 변경 없음 · PROFILE(일지표시설정) 별도 시트",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "정적: 일지권한·표시설정 코드 블록에 CacheService 호출·스냅샷 캐시 없음(요청 안 메모리 캐시만)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "정적: 목록·수정 모두 wlRequireScopeAdmin_(isAdmin_) 가드 · 감사로그 SCOPE_UPDATE · before/after",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "정적: 프로필 수정은 권한 필드·다른 사람 지정 키를 FORBIDDEN 으로 거부(표시 이름만)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "정적: 프런트 — 설정 → 내 정보 담당 부서·교구 카드(myAssignmentCard) · 관리자 「일지 담당 부서·교구 설정」(wl-scopes-open) · 비관리자 숨김",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "정적: README v1.8.1 절 — 엔드포인트·일지표시설정 시트·배포(Apps Script v17·main)·표시 이름은 권한 아님",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "버전은 아직 1.8.0 유지(배포 때 1.8.1 · sw v19 · 서버 1.8.1 로 올린다)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "worklog.scopes.list: 비관리자(박은혜) → FORBIDDEN",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "worklog.scopes.list: isAdmin='N' 행정목사 → FORBIDDEN (역할만으로는 관리자 아님)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "worklog.scopes.list: 토큰 없음 → AUTH",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "worklog.scopes.update: 비관리자가 자기 권한을 넓히려 하면 FORBIDDEN · 시트 값 그대로(parishes '은혜' · view_all 'N')",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "worklog.scopes.update: 비관리자(사무직원) → FORBIDDEN · 자기 행 변화 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "비관리자 거부 시 SCOPES 행 수 변화 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "worklog.scopes.list(관리자): 활성 멤버만(비활성 한비활 제외) · 관리자 포함 7명",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "목록: 박은혜 행 병합 — parishes ['은혜'] · has_row true · role/dept/is_admin",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "목록: 일지권한 행이 없는 이관리 → 빈 기본값(has_row false · [] · view_all/view_past_history false)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "목록: 최담임(관리자·view_all Y) → view_all true · is_admin true",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "목록 응답에 초대 토큰(비밀) 미노출",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "교적 선택지: 대교구 ['1대교구','2대교구'] · 교구 ['사랑','은혜','지혜'] · 속회 ['1속','2속','5속','7속'](중복 제거·정렬)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "목록 정책 메타: admin_only_flags ['view_all','view_past_history'] · fail_closed true",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "fail-closed: 미설정 이관리 — context view_all false · parishes/depts [] · can_view_past_history false",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "fail-closed: 미설정 이관리 목록에 pB 일지 없음 · org.dept 기본 직군 라벨 '관리직원'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "fail-closed: 미설정 이관리 성도 검색 0건",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "fail-closed: 미설정 이관리 성도 이력 접근 거부(NOT_FOUND_OR_DENIED)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "기준선: pA(은혜)에게 pB(지혜) 제출 일지는 아직 안 보임",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "scopes.update(생성): 이관리 행 upsert — parishes '은혜,지혜'(공백·중복 제거) · depts '교육부' · updated_by 관리자",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "scopes.update 응답: member.scope.parishes ['은혜','지혜'] · changed 에 parishes/grand_parishes/depts 포함 · warnings []",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "scopes.update: 배열 입력 ['지혜',' 은혜 ','지혜'] → '지혜,은혜' 로 정규화 · 행 수 그대로(수정)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "scopes.update 즉시 적용: 이관리 context parishes ['지혜','은혜'] · depts ['교육부'] · org '교육부 · 지혜'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "scopes.update 즉시 적용: 이관리 성도 검색 '홍길동' → 은혜 2명(M-000001·2) · 지혜 김새가족(M-000003)은 보이고 사랑 교구 박사랑(M-000004)은 제외",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "scopes.update(수정): 박은혜 행 1개 그대로 · parishes '은혜,지혜' · depts '교육부' · updated_by 관리자",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "scopes.update(수정) 응답: changed 에 parishes·depts 포함 · view_all false 유지",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "scopes.update 즉시 적용: pA(교구 은혜·지혜)에게 pB(지혜) 제출 일지가 보임",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "pA context: depts ['교육부'] · parishes ['은혜','지혜'] · view_all false · org '교육부 · 은혜'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "view_all·view_past_history 부여(관리자): 'Y' 로 저장 · 응답 true",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "pB context: view_all true · can_view_past_history true",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "view_all·view_past_history 해제: 'N' 저장",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "수식 주입(=,+,-,@)·제어문자(탭·벨)·41자·41개·위임 ID 형식오류 → 모두 BAD_REQUEST",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "거부된 요청 뒤 박은혜 일지권한 행 완전히 그대로(부분 저장 없음·updated_at 불변)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "위임 성도(delegated_member_ids): 'M-000001,M-000002' 저장 · parishes 만 보낸 수정 뒤에도 유지",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "목록 응답에 위임 성도 번호 배열(delegated_member_ids ['M-000001','M-000002'])",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "scopes.update: 없는 user_id → NOT_FOUND",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "scopes.update: userId 없음 → BAD_REQUEST",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "depts 에 '교역자' → 저장은 되고 warnings 에 DEPT_BROAD_GROUP · value '교역자' 안내",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "목록에도 같은 경고 — 사무직원 김사무 warnings DEPT_BROAD_GROUP · '교구별로 나누려면' 문구",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "'사무실' 처럼 공통 라벨이 아니면 warnings []",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "감사로그 SCOPE_UPDATE 기록됨(행 수 증가) · actor_id 관리자 · target_type SCOPE",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "SCOPE_UPDATE meta_json: before.parishes ['은혜'] → after.parishes ['은혜','지혜'] · changed ['parishes', ...]",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "SCOPE_UPDATE 감사로그에 초대 토큰·상담 상세·성도 이름 없음(조직 라벨·플래그만)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "worklog.audit.list(actionFilter='SCOPE_UPDATE'): 관리자 조회 · meta before/after 포함 · 비관리자 FORBIDDEN",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "CacheService·ScriptProperties 에 일지권한 값('교육부'·SCOPE_UPDATE·일지표시설정) 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "profile.assignment.get(pA): 행 없음 — dept/parish '' · org 는 일지권한으로 '교육부 · 은혜'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "profile.assignment.update(pA·비관리자): 자기 표시 이름 저장 — 일지표시설정 시트 행 생성(청년부/새벽교구 · updated_by 본인)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "표시 이름 반영: pA context.org '청년부 · 새벽교구' · my_dept '청년부' · my_parish '새벽교구'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "표시 이름 저장은 일지권한(SCOPES)을 1비트도 바꾸지 않는다 · context 범위(parishes·depts·view_all) 그대로",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "표시 이름은 성도 검색 범위를 넓히지 않는다 — pA 검색에 사랑 교구 박사랑(M-000004) 여전히 제외",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "pA 새 일지 저장: 보낸 표시 이름(dept '청년부' · parish '새벽교구')이 그대로 허용되어 기록됨",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "profile.assignment.update: 권한 필드(view_all·view_past_history·parishes·depts·cells·grand_parishes·scope)·다른 사람(userId/memberId) → 모두 FORBIDDEN",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "경계 시도 뒤에도 pA 권한·표시 그대로(view_all false · parishes ['은혜','지혜'] · org '청년부 · 새벽교구') · pB 표시 행 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "비관리자 거부 감사로그 DENY(target_type PROFILE) 기록",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "pB 본인 표시 저장 성공 · pA 행은 그대로(청년부/새벽교구)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "표시 이름 저장은 SCOPES 행을 만들지 않는다 — 이관리 SCOPES 그대로 1행(교육부·지혜,은혜)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "이관리 SCOPES 행 내용은 그대로(parishes '지혜,은혜' · depts '교육부') · 표시는 '시설팀'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "profile.assignment.update 검증: 수식 주입(=,+,-,@)·제어문자·41자 → BAD_REQUEST",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "표시 이름 비우기 → 일지권한 값으로 대체(org '교육부 · 은혜') · 행은 1개 그대로",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "표시 이름 앞뒤 공백 제거 저장('청년부'/'새벽교구')",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "관리자 본인 표시 저장 → 일지권한 목록에도 display_dept '목사실' · display_parish '전체' 로 함께 보임 · 관리자 전체 열람은 그대로",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "관리자 context.org '목사실 · 전체'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "PROFILE_UPDATE 감사로그: actor_id 본인 · before/after dept·parish 만(표시 이름) · 토큰·성도 이름 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "일지표시설정 시트가 별도 시트로 생성됨 · 기존 12개 시트 이름 그대로",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "교역자(MEMBERS) 시트 열 17개 그대로 — 표시 이름은 MEMBERS 에 섞지 않는다(일지표시설정 시트에만)",
+      "ok": true,
+      "detail": ""
+    }
+  ]
+}

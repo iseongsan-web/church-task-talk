@@ -615,7 +615,7 @@
     }
   ],
   "timings_ms": {
-    "sync_ms": 0.41,
-    "my_nas_update_ms": 0.22
+    "sync_ms": 0.39,
+    "my_nas_update_ms": 0.21
   }
 }

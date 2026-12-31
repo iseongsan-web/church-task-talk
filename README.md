@@ -55,6 +55,19 @@
 | **정책 4가지 (v1.8.0)** | ① 교구·속회 이동 전(과거) 목회이력은 담임목사·행정목사만 ② 결재 완료된 일지 수정 시 기존 결재 유지(`approval_preserved: true`) · `version` +1 · 사유 필수 ③ 감사로그·백업 보존 3년(1095일) ④ `member_id` 불변 PK — 이름으로 대체·자동 매칭하지 않음 |
 | **배포 (v1.8.0)** | `gas-backend/Code.gs` 서버 1.8.0 → **Apps Script 새 버전(16) 재배포 필요** + GitHub Pages `main`. `app.js` `APP_VERSION 1.8.0` · `index.html` `?v=1.8.0` · `sw.js` `SW_VERSION 1.8.0` · `CACHE_NAME church-task-talk-v18`(`wt-auth-v1` · `wt-thumb-v1` 보존). 새 시트는 지연 생성(기존 12개 시트 스키마 0열 변경). 전체 시험 **2,245/2,245 통과**(v180 93 + v180 UI 29 포함) |
 
+## v1.8.1 변경 사항 (draft · `feat/worklog-scope-admin` — 아직 배포 안 함)
+
+> 사용자 요청: **「담당 부서 교구는 수정이 가능하도록 설정할 수 있게해줘」** · **「내 정보에서 담당 부서 교구 를 입력하도록 해줘」**
+
+| 기능 | 내용 |
+| --- | --- |
+| **관리자: 일지 담당 부서·교구 설정 (`worklog.scopes.list` · `worklog.scopes.update`)** | `설정 → 관리자 → 📋 일지 담당 부서·교구 설정`(`data-action="wl-scopes-open"` · 업무일지 목록의 `⚙ 일지 담당 부서·교구 설정`) — **관리자(isAdmin='Y')에게만 보입니다.** 활성 교역자·직원마다 현재 `일지권한`(SCOPES) 배지(전체 열람·과거이력·대교구·교구·속회·부서·미설정=본인만)를 보여 주고, 탭하면 **대교구·교구·속회·담당 부서**(쉼표 구분 + 교적의 서로 다른 값 선택 칩)와 **전체 교적 열람(view_all)** · **과거(이동 전) 목회이력 열람(view_past_history)** 토글을 편집합니다. 저장 결과는 서버가 확인한 뒤에만 화면에 반영하고, 실패하면 오류 문구·토스트를 보여 줍니다. 가상 교적이 비어 있으면 선택 칩 없이 자유 입력만 보입니다. |
+| **권한·검증 규칙** | 두 엔드포인트 모두 `isAdmin='Y'` 만 통과(`wlRequireScopeAdmin_` — 비관리자는 `FORBIDDEN`). 대상 `user_id` 는 `MEMBERS` 에 있어야 합니다(`NOT_FOUND`). 목록 입력은 쉼표(전각 쉼표·줄바꿈 포함)·배열을 받아 앞뒤 공백 제거·중복 제거 후 쉼표로 저장하고, **제어문자 및 수식 주입(`=`, `+`, `-`, `@` 로 시작)**·항목 40자 초과·40개 초과는 `BAD_REQUEST` 로 거부하며 부분 저장은 트랜잭션 보상 롤백합니다. `delegated_member_ids` 는 영문·숫자·`_`·`-` 형식만(생략하면 기존 값 유지). `view_all`·`view_past_history` 부여는 관리자만 가능하고 `SCOPE_UPDATE` 감사로그에 **before/after JSON diff**(`meta_json`: before·after·changed)를 남깁니다. `일지권한`·`일지표시설정` 은 `CacheService` 스냅샷 캐시에 넣지 않습니다(요청 안 `_wlTableCache` 만). `depts` 에 `교역자`·`사무직원`·`관리직원` 같은 직군 공통 라벨이 들어 있으면 저장은 하되 `warnings`(`DEPT_BROAD_GROUP`)로 「교구별로 나누려면 ‘교역자’ 같은 공통 라벨은 비워 두세요」를 안내합니다. |
+| **본인: 설정 → 내 정보 `담당 부서 · 교구` (`profile.assignment.get` · `profile.assignment.update`)** | 로그인한 누구나 `내 정보` 바로 아래 카드(`#myAssignmentCard` · `#myDeptInput` · `#myParishInput`)에서 **업무일지에 표시될 담당 부서·교구 이름**을 저장합니다. 새 격리 시트 **`일지표시설정`**(WORKLOG_SHEETS.PROFILE: user_id·display_dept·display_parish·updated_at·updated_by)에만 저장하며 기존 12개 시트(교역자 17열 포함)는 그대로입니다. 비워 두면 일지권한의 첫 값(또는 직군)으로 보입니다. 안내 문구: `성도 검색·열람 권한은 관리자가 「일지 담당 부서·교구 설정」에서 확정합니다.` |
+| **표시 이름은 권한이 아니다(중요)** | `profile.assignment.update` 는 **본인 행의 표시 이름 두 개만** 바꿉니다. 요청에 권한 필드(`view_all`·`view_past_history`·`grand_parishes`·`parishes`·`cells`·`depts`·`delegated_member_ids`·`scope` 등)나 다른 사람 지정(`userId`·`memberId`·`user_id`·`member_id`·`targetId`·`id`)이 하나라도 있으면 `FORBIDDEN` 으로 거부하고 `DENY` 감사로그를 남깁니다. 일지권한(SCOPES) 행은 만들지도 바꾸지도 않으며, 성도 검색·열람 범위(`wlCanViewMember_`·`wlCanViewWorklog_`)는 일지권한만 봅니다. 표시 이름은 `wlResolveOrg_` 가 `+ 새 일지` 의 담당 부서·교구 제목줄에만 먼저 쓰고(없으면 일지권한 → 직군 기본값), `PROFILE_UPDATE` 감사로그가 남습니다. |
+| **관리자 본인 표시** | 관리자가 `내 정보` 에서 자기 담당 부서·교구를 바꾸면 `일지권한 목록`의 `표시 담당` 줄에도 함께 보이고, `일지 담당 부서·교구 설정` 편집 카드의 「내 정보의 담당 부서·교구(표시) 고치기」로 바로 이동할 수 있습니다. |
+| **배포 (v1.8.1 예정 — 아직 안 함)** | 이 브랜치는 로컬 전용입니다. 배포에는 **`gas-backend/Code.gs` 서버 1.8.0 → 1.8.1 · Apps Script 버전 17 재배포** + GitHub Pages `main` 반영이 필요합니다. 배포 때 `app.js APP_VERSION 1.8.1` · `index.html ?v=1.8.1` · `sw.js SW_VERSION 1.8.1 · CACHE_NAME church-task-talk-v19` · `APP.VERSION 1.8.1` 로 올립니다(지금 브랜치는 1.8.0 유지). 새 시트 `일지표시설정` 은 지연 생성. 시험: `tests/v181_scope_admin_test.py` · `tests/v181_scope_admin_ui_test.py` — 전체 **2,361/2,361 통과**(v181 72 + v181 UI 44 포함) |
+
 ## v1.7.9 변경 사항
 
 | 기능 | 내용 |
@@ -334,6 +347,8 @@ python3 tests/v179_test.py          # v1.7.9 검증 77개 확인(진행 중 폴�
 python3 tests/v179_ui_test.py       # v1.7.9 UI 16개 확인(Playwright: rooms.list·task.poll·group.poll 진행 중 중복 0 · 닫힌 업무 폴링 0 · 화면 보이는 사진 우선 10+4 묶음 · 재진입/새로고침 0요청 · meta.timings)
 python3 tests/v180_worklog_test.py  # v1.8.0 업무일지·교적 백엔드 93개 확인(교적 member_id 불변 PK·격리 시트 10개·상담 상세 제한 저장소 fail-closed·정책 4가지·5대 엣지·보상 롤백)
 python3 tests/v180_worklog_ui_test.py  # v1.8.0 업무일지 UI 29개 확인(상단 일지·하단 6탭 불변·작성/상세/수정/취소/성도 정정·상세 클릭 전 요청 0·브라우저 저장소 저장 0·콘솔 오류 0)
+python3 tests/v181_scope_admin_test.py  # v1.8.1 일지권한·표시 담당 백엔드 72개 확인(관리자 전용 scopes.list/update·비관리자 FORBIDDEN·정규화·수식 주입 거부·SCOPE_UPDATE before/after·교역자 공통 라벨 경고·CacheService 미사용·profile.assignment 본인 표시 이름만·권한 필드/타인 FORBIDDEN·SCOPES 불변)
+python3 tests/v181_scope_admin_ui_test.py  # v1.8.1 UI 44개 확인(Playwright 390×844: 내 정보 담당 부서·교구 입력/저장/즉시 반영·비관리자 관리자 메뉴 없음·관리자 일지권한 목록/편집/칩/경고/저장 잠금/오류·토스트·저장소 위생·오류 0, 스크린샷 v181-*.png 3장)
 python3 tests/backup_test.py        # NAS 백업 스크립트 38개 확인(정적 검사 + 규칙 미러 시뮬레이션)
 python3 tests/rooms_test.py         # 다중 채팅방 백엔드 97개 확인(채팅방 시트·rooms.list/create/update·1:1 중복 방지·멤버 전용 격리·푸시 수신자·task.assign·보관·정렬·안 읽음·근무시간)
 python3 tests/rooms_ui_test.py      # 다중 채팅방·일정·행정도우미 UI 58개 확인(6탭 390px·목록·만들기 시트 프리셋·1:1·방 설정·배정 미리 선택·알림 딥링크·월간 달력·흰색 불투명 시트·데스크톱 1280, 스크린샷 rooms-01~05)

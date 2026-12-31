@@ -200,8 +200,8 @@
     }
   ],
   "timings_ms": {
-    "pc_modal_open_ms": 1.6,
+    "pc_modal_open_ms": 1.5,
     "setup_download_bytes": 5098,
-    "mobile_modal_open_ms": 1.3
+    "mobile_modal_open_ms": 1.1
   }
 }

@@ -4459,6 +4459,8 @@ var WORKLOG_SHEETS = {
   HISTORY: { name: '목회이력', cols: ['history_id', 'member_id', 'item_id', 'occurred_date', 'pastor_id', 'category', 'public_summary', 'follow_up_date', 'org_grand_parish_snapshot', 'org_parish_snapshot', 'org_cell_snapshot', 'org_year_snapshot', 'status', 'version', 'updated_at'] },
   AUDIT: { name: '감사로그', cols: ['audit_id', 'actor_id', 'action', 'target_type', 'target_id', 'result', 'reason', 'meta_json', 'created_at'] },
   SCOPES: { name: '일지권한', cols: ['user_id', 'grand_parishes', 'parishes', 'cells', 'depts', 'view_all', 'view_past_history', 'delegated_member_ids', 'updated_at', 'updated_by'] },
+  // v1.8.1: 본인 담당 부서·교구(표시 이름 전용 — 열람 권한과 무관 · 권한 필드는 거부)
+  PROFILE: { name: '일지표시설정', cols: ['user_id', 'display_dept', 'display_parish', 'updated_at', 'updated_by'] },
   REVISIONS: { name: '일지버전', cols: ['revision_id', 'worklog_id', 'version', 'reason', 'author_id', 'snapshot_json', 'created_at'] },
   IDEMPOTENCY: { name: '일지요청키', cols: ['idempotency_key', 'user_id', 'action', 'payload_hash', 'worklog_id', 'result_json', 'created_at'] },
   APPROVALS: { name: '결재', cols: ['approval_id', 'target_type', 'target_id', 'approver_id', 'status', 'reason', 'decided_at', 'updated_at'] }
@@ -4937,22 +4939,28 @@ function wlCanViewHistory_(me, scope, h, member) {
 function wlResolveOrg_(me, scope, req) {
   var deptIn = cleanText_(req && req.dept, 60);
   var parishIn = cleanText_(req && req.parish, 60);
+  var prof = wlProfileOf_(me && me.id);   // v1.8.1: 본인 표시 이름(권한 아님) — 비어 있으면 일지권한 값으로 대체
   var dept = '';
-  if (deptIn && (scope.viewAll || wlListHas_(scope.depts, deptIn))) dept = deptIn;
+  if (deptIn && (scope.viewAll || wlListHas_(scope.depts, deptIn) || (prof.dept && deptIn === prof.dept))) dept = deptIn;
+  else if (prof.dept) dept = prof.dept;
   else if (scope.depts.length) dept = scope.depts[0];
   else dept = groupLabel_(memberGroup_(me)) || '';
   var parish = '';
-  if (parishIn && (scope.viewAll || wlListHas_(scope.parishes, parishIn))) parish = parishIn;
+  if (parishIn && (scope.viewAll || wlListHas_(scope.parishes, parishIn) || (prof.parish && parishIn === prof.parish))) parish = parishIn;
+  else if (prof.parish) parish = prof.parish;
   else if (scope.parishes.length) parish = scope.parishes[0];
   return { dept: dept, parish: parish };
 }
 
 function wlContext_(me, scope) {
   var org = wlResolveOrg_(me, scope, {});
+  var prof = wlProfileOf_(me && me.id);
   return {
     today: todayKst_(),
     author_name: me.name || '',
     org: org,
+    my_dept: prof.dept,
+    my_parish: prof.parish,
     view_all: scope.viewAll,
     parishes: scope.parishes.slice(),
     depts: scope.depts.slice(),
@@ -4961,6 +4969,311 @@ function wlContext_(me, scope) {
     retention_years: WORKLOG_POLICY.RETENTION_YEARS,
     retention_days: WORKLOG_POLICY.RETENTION_DAYS
   };
+}
+
+/* ---------- 9.5.5-B v1.8.1 일지권한 관리자 편집 · 본인 담당 부서·교구(표시) ----------
+ *  · 일지권한(SCOPES) 조회·수정은 관리자(isAdmin='Y')만 — worklog.scopes.list / worklog.scopes.update.
+ *    view_all·view_past_history 부여도 관리자만 가능하고, 변경은 감사로그(SCOPE_UPDATE · before/after diff)에 남긴다.
+ *  · 본인 담당 부서·교구(profile.assignment.get / profile.assignment.update)는 「표시 이름」만 바꾼다 —
+ *    성도 검색·열람 범위(일지권한)는 넓히지 않는다(권한 필드를 보내면 FORBIDDEN).
+ *  · SCOPES·PROFILE 모두 CacheService 스냅샷 캐시에 넣지 않는다(요청 안 _wlTableCache 만). */
+var WL_SCOPE_LIMITS = { ITEMS: 40, ITEM_LEN: 40, PROFILE_LEN: 40 };
+var WL_SCOPE_BROAD_DEPTS = ['교역자', '사무직원', '관리직원'];
+var WL_SCOPE_FIELDS = ['grand_parishes', 'parishes', 'cells', 'depts', 'delegated_member_ids', 'view_all', 'view_past_history'];
+var WL_PROFILE_FORBIDDEN_KEYS = ['view_all', 'viewAll', 'view_past_history', 'viewPastHistory', 'grand_parishes', 'grandParishes', 'parishes', 'cells', 'depts', 'delegated_member_ids', 'delegatedMemberIds', 'scope', 'scopes', 'memberId', 'member_id', 'userId', 'user_id', 'targetId', 'id'];
+
+function wlRequireScopeAdmin_(me) {
+  if (!isAdmin_(me)) throw appError_('관리자만 할 수 있는 작업입니다.', 'FORBIDDEN');
+  return me;
+}
+
+/** 일지권한 목록 입력 정규화 — 쉼표(또는 배열) 구분 · 앞뒤 공백 제거 · 중복 제거 · 제어문자/수식 주입 거부. */
+function wlScopeListInput_(raw, label) {
+  var arr;
+  if (Array.isArray(raw)) arr = raw;
+  else arr = String(raw == null ? '' : raw).split(/[,，\n]/);
+  var out = [], seen = {};
+  for (var i = 0; i < arr.length; i++) {
+    var rawS = String(arr[i] == null ? '' : arr[i]).trim();
+    if (!rawS) continue;
+    if (/[\u0000-\u001F\u007F]/.test(rawS)) throw appError_(label + '에 사용할 수 없는 제어문자가 들어 있습니다.', 'BAD_REQUEST');
+    var s = rawS.replace(/[ \u00A0]+/g, ' ');
+    if (/^[=+\-@]/.test(s)) throw appError_(label + '은(는) =, +, -, @ 로 시작할 수 없습니다.', 'BAD_REQUEST');
+    if (s.length > WL_SCOPE_LIMITS.ITEM_LEN) throw appError_(label + ' 항목은 ' + WL_SCOPE_LIMITS.ITEM_LEN + '자까지입니다.', 'BAD_REQUEST');
+    if (!seen[s]) { seen[s] = true; out.push(s); }
+    if (out.length > WL_SCOPE_LIMITS.ITEMS) throw appError_(label + '은(는) 최대 ' + WL_SCOPE_LIMITS.ITEMS + '개까지입니다.', 'BAD_REQUEST');
+  }
+  return out.join(',');
+}
+
+/** 위임 성도 ID 목록 — 교적 고유번호 형식(영문·숫자·_·-)만. */
+function wlScopeMemberIdsInput_(raw) {
+  var list = wlScopeListInput_(raw, '위임 성도').split(',').filter(function (x) { return !!x; });
+  for (var i = 0; i < list.length; i++) {
+    if (!/^[A-Za-z0-9_-]{1,40}$/.test(list[i])) throw appError_('위임 성도 번호 형식이 올바르지 않습니다.', 'BAD_REQUEST');
+  }
+  return list.join(',');
+}
+
+function wlScopeFlagInput_(raw, cur) {
+  if (raw === undefined) return cur;
+  if (raw === null || raw === '') return 'N';
+  return wlIsEmptyFlag_(raw) ? 'Y' : 'N';
+}
+
+function wlScopeNormalizeRow_(row) {
+  return {
+    grand_parishes: row ? wlParseList_(row.grand_parishes) : [],
+    parishes: row ? wlParseList_(row.parishes) : [],
+    cells: row ? wlParseList_(row.cells) : [],
+    depts: row ? wlParseList_(row.depts) : [],
+    delegated_member_ids: row ? wlParseList_(row.delegated_member_ids) : [],
+    view_all: !!row && isY_(row.view_all),
+    view_past_history: !!row && isY_(row.view_past_history),
+    has_row: !!row,
+    updated_at: row ? String(row.updated_at || '') : '',
+    updated_by: row ? String(row.updated_by || '') : ''
+  };
+}
+
+/** 담당 부서(depts)에 직군 공통 라벨(교역자·사무직원·관리직원)이 들어 있으면 안내 — 저장은 막지 않는다. */
+function wlScopeWarnings_(scope) {
+  var out = [];
+  var broad = [];
+  (scope.depts || []).forEach(function (d) {
+    var s = String(d);
+    if (WL_SCOPE_BROAD_DEPTS.indexOf(s) >= 0 && broad.indexOf(s) < 0) broad.push(s);
+  });
+  if (broad.length) {
+    out.push({
+      code: 'DEPT_BROAD_GROUP', field: 'depts', value: broad.join(','),
+      message: '「' + broad.join('·') + '」는 직군 공통 라벨이라 그 직군의 일지 전체가 보입니다. 교구별로 나누려면 비워 두세요.'
+    });
+  }
+  return out;
+}
+
+function wlScopeEntry_(m, row, prof) {
+  var scope = wlScopeNormalizeRow_(row);
+  return {
+    user_id: String(m.id), name: m.name || '', role: m.role || '',
+    dept: groupLabel_(memberGroup_(m)) || '', group: memberGroup_(m),
+    is_admin: isAdmin_(m), active: isActive_(m),
+    display_dept: prof ? String(prof.dept || '') : '', display_parish: prof ? String(prof.parish || '') : '',
+    scope: scope, warnings: wlScopeWarnings_(scope)
+  };
+}
+
+/** 교적에서 대교구·교구·속회 선택 칩 후보(서로 다른 값)를 뽑는다. 교적이 비어 있으면 빈 배열. */
+function wlScopeOptionsFromCrm_() {
+  var out = { grand_parishes: [], parishes: [], cells: [] };
+  var seen = { grand_parishes: {}, parishes: {}, cells: {} };
+  wlMembers_().forEach(function (m) {
+    var pairs = [['grand_parishes', m.grand_parish], ['parishes', m.parish], ['cells', m.cell]];
+    for (var i = 0; i < pairs.length; i++) {
+      var k = pairs[i][0], v = String(pairs[i][1] == null ? '' : pairs[i][1]).trim();
+      if (v && !seen[k][v]) { seen[k][v] = true; out[k].push(v); }
+    }
+  });
+  out.grand_parishes.sort(); out.parishes.sort(); out.cells.sort();
+  return out;
+}
+
+/* ----- 본인 담당 부서·교구(표시) 저장소 — 별도 시트(일지표시설정) · 읽기 경로에서는 시트를 만들지 않는다 ----- */
+function wlProfileRows_() {
+  if (_wlTableCache.PROFILE) return _wlTableCache.PROFILE;
+  var def = WORKLOG_SHEETS.PROFILE;
+  var sh = null;
+  try { sh = ss_().getSheetByName(def.name); } catch (e0) { sh = null; }
+  if (!sh) { _wlTableCache.PROFILE = []; return []; }
+  var rows = [];
+  var last = 0;
+  try { last = sh.getLastRow(); } catch (e1) { last = 0; }
+  if (last >= 2) {
+    var values = sh.getRange(2, 1, last - 1, def.cols.length).getValues();
+    for (var i = 0; i < values.length; i++) {
+      var o = { _row: i + 2 };
+      var empty = true;
+      for (var c = 0; c < def.cols.length; c++) {
+        var v = values[i][c];
+        if (v instanceof Date) v = toIsoKst_(v);
+        if (v === null || v === undefined) v = '';
+        o[def.cols[c]] = v;
+        if (v !== '') empty = false;
+      }
+      if (!empty) rows.push(o);
+    }
+  }
+  _wlTableCache.PROFILE = rows;
+  return rows;
+}
+
+function wlProfileOf_(userId) {
+  var uid = String(userId == null ? '' : userId).trim();
+  if (!uid) return { user_id: '', dept: '', parish: '', has_row: false, updated_at: '' };
+  var rows = wlProfileRows_();
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i].user_id) === uid) {
+      return { user_id: uid, dept: String(rows[i].display_dept || ''), parish: String(rows[i].display_parish || ''), has_row: true, updated_at: String(rows[i].updated_at || '') };
+    }
+  }
+  return { user_id: uid, dept: '', parish: '', has_row: false, updated_at: '' };
+}
+
+function wlProfileLabelInput_(raw, label) {
+  var rawS = String(raw == null ? '' : raw).trim();
+  if (!rawS) return '';
+  if (/[\u0000-\u001F\u007F]/.test(rawS)) throw appError_(label + '에 사용할 수 없는 제어문자가 들어 있습니다.', 'BAD_REQUEST');
+  var s = rawS.replace(/[ \u00A0]+/g, ' ');
+  if (/^[=+\-@]/.test(s)) throw appError_(label + '은(는) =, +, -, @ 로 시작할 수 없습니다.', 'BAD_REQUEST');
+  if (s.length > WL_SCOPE_LIMITS.PROFILE_LEN) throw appError_(label + '은(는) ' + WL_SCOPE_LIMITS.PROFILE_LEN + '자까지입니다.', 'BAD_REQUEST');
+  return s;
+}
+
+/** 감사로그 SCOPE_UPDATE — before/after JSON diff (성도 이름·상담 상세 없음 · 조직 라벨·플래그만). */
+function wlAuditScopeUpdate_(actorId, targetId, before, after, changed) {
+  var meta = { before: before, after: after, changed: changed || [] };
+  var row = {
+    audit_id: newId_('au_', 8), actor_id: String(actorId || ''), action: 'SCOPE_UPDATE', target_type: 'SCOPE',
+    target_id: String(targetId || ''), result: 'OK', reason: '일지권한 변경',
+    meta_json: JSON.stringify(meta), created_at: nowIso_()
+  };
+  wlWriteAppend_('AUDIT', row);
+  return row;
+}
+
+function apiWorklogScopesList_(me, req) {
+  wlRequireScopeAdmin_(me);
+  var members = readTable_('MEMBERS').filter(function (m) { return isActive_(m); });
+  var scopeByUser = {};
+  wlRead_('SCOPES').forEach(function (r) {
+    var u = String(r.user_id || '');
+    if (u && !scopeByUser[u]) scopeByUser[u] = r;
+  });
+  members.sort(function (a, b) { return String(a.createdAt || '').localeCompare(String(b.createdAt || '')); });
+  var list = members.map(function (m) {
+    return wlScopeEntry_(m, scopeByUser[String(m.id)] || null, wlProfileOf_(m.id));
+  });
+  return {
+    members: list, count: list.length, options: wlScopeOptionsFromCrm_(),
+    policy: { admin_only_flags: ['view_all', 'view_past_history'], fail_closed: true },
+    version: WORKLOG_VERSION
+  };
+}
+
+function apiWorklogScopesUpdate_(me, req) {
+  wlRequireScopeAdmin_(me);   // isAdmin='Y' 만 — view_all·view_past_history 부여도 이 문을 통해서만
+  req = req || {};
+  var targetId = cleanText_(req.userId !== undefined ? req.userId : req.user_id, 60);
+  if (!targetId) throw appError_('대상 교역자·직원을 선택해 주세요.', 'BAD_REQUEST');
+  var target = getMemberById_(targetId);
+  if (!target) throw appError_('교역자·직원을 찾을 수 없습니다.', 'NOT_FOUND');
+
+  var rows = wlRead_('SCOPES');
+  var existing = null;
+  for (var i = 0; i < rows.length; i++) { if (String(rows[i].user_id) === targetId) { existing = rows[i]; break; } }
+  var before = wlScopeNormalizeRow_(existing);
+
+  var inGrand = req.grand_parishes !== undefined ? req.grand_parishes : req.grandParishes;
+  var inParish = req.parishes;
+  var inCells = req.cells;
+  var inDepts = req.depts;
+  var inDeleg = req.delegated_member_ids !== undefined ? req.delegated_member_ids : req.delegatedMemberIds;
+  var inViewAll = req.view_all !== undefined ? req.view_all : req.viewAll;
+  var inPast = req.view_past_history !== undefined ? req.view_past_history : req.viewPastHistory;
+
+  var patch = {};
+  if (inGrand !== undefined) patch.grand_parishes = wlScopeListInput_(inGrand, '대교구');
+  if (inParish !== undefined) patch.parishes = wlScopeListInput_(inParish, '교구');
+  if (inCells !== undefined) patch.cells = wlScopeListInput_(inCells, '속회');
+  if (inDepts !== undefined) patch.depts = wlScopeListInput_(inDepts, '담당 부서');
+  if (inDeleg !== undefined) patch.delegated_member_ids = wlScopeMemberIdsInput_(inDeleg);
+  if (inViewAll !== undefined) patch.view_all = wlScopeFlagInput_(inViewAll, isY_(existing && existing.view_all) ? 'Y' : 'N');
+  if (inPast !== undefined) patch.view_past_history = wlScopeFlagInput_(inPast, isY_(existing && existing.view_past_history) ? 'Y' : 'N');
+  patch.updated_at = nowIso_();
+  patch.updated_by = String(me.id);
+
+  var afterObj = wlScopeNormalizeRow_(existing);
+  ['grand_parishes', 'parishes', 'cells', 'depts', 'delegated_member_ids'].forEach(function (k) {
+    if (Object.prototype.hasOwnProperty.call(patch, k)) afterObj[k] = wlParseList_(patch[k]);
+  });
+  if (patch.view_all !== undefined) afterObj.view_all = patch.view_all === 'Y';
+  if (patch.view_past_history !== undefined) afterObj.view_past_history = patch.view_past_history === 'Y';
+  var changed = [];
+  WL_SCOPE_FIELDS.forEach(function (k) {
+    if (JSON.stringify(before[k]) !== JSON.stringify(afterObj[k])) changed.push(k);
+  });
+  var beforeOut = {}, afterOut = {};
+  WL_SCOPE_FIELDS.forEach(function (k) { beforeOut[k] = before[k]; afterOut[k] = afterObj[k]; });
+
+  _wlTx = wlTxBegin_();
+  try {
+    if (existing) {
+      wlWriteUpdate_('SCOPES', existing._row, patch);
+    } else {
+      wlWriteAppend_('SCOPES', {
+        user_id: targetId, grand_parishes: patch.grand_parishes || '', parishes: patch.parishes || '', cells: patch.cells || '',
+        depts: patch.depts || '', view_all: patch.view_all || 'N', view_past_history: patch.view_past_history || 'N',
+        delegated_member_ids: patch.delegated_member_ids || '', updated_at: patch.updated_at, updated_by: patch.updated_by
+      });
+    }
+    wlAuditScopeUpdate_(me.id, targetId, beforeOut, afterOut, changed);
+    _wlTx = null;
+  } catch (err) {
+    wlTxRollback_(_wlTx); _wlTx = null; throw err;
+  }
+
+  var freshRows = wlRead_('SCOPES');
+  var freshRow = null;
+  for (var j = 0; j < freshRows.length; j++) { if (String(freshRows[j].user_id) === targetId) { freshRow = freshRows[j]; break; } }
+  var entry = wlScopeEntry_(target, freshRow, wlProfileOf_(targetId));
+  var out = { member: entry, scope: entry.scope, warnings: entry.warnings, changed: changed, version: WORKLOG_VERSION };
+  if (String(targetId) === String(me.id)) out.context = wlContext_(me, wlScopeOf_(me));
+  return out;
+}
+
+/* ----- 본인 담당 부서·교구(표시 이름) — 누구나 자기 것만 · 열람 권한과 무관 ----- */
+function apiProfileAssignmentGet_(me, req) {
+  var prof = wlProfileOf_(me.id);
+  var scope = wlScopeOf_(me);
+  var ctx = wlContext_(me, scope);
+  return {
+    assignment: { dept: prof.dept, parish: prof.parish, has_row: prof.has_row, updated_at: prof.updated_at },
+    org: ctx.org, context: ctx, version: WORKLOG_VERSION
+  };
+}
+
+function apiProfileAssignmentUpdate_(me, req) {
+  req = req || {};
+  // 권한 필드·다른 사람 지정은 거부 — 담당 부서·교구는 표시 이름만 바꾼다.
+  for (var i = 0; i < WL_PROFILE_FORBIDDEN_KEYS.length; i++) {
+    var k = WL_PROFILE_FORBIDDEN_KEYS[i];
+    if (Object.prototype.hasOwnProperty.call(req, k)) {
+      wlAudit_(me.id, 'DENY', 'PROFILE', String(me.id), 'DENIED', '본인 담당 표시 외 필드 요청', { field: k });
+      throw appError_('담당 부서·교구는 내 정보의 표시 이름만 바꿀 수 있습니다. 열람 권한은 관리자가 설정합니다.', 'FORBIDDEN');
+    }
+  }
+  var before = wlProfileOf_(me.id);
+  var deptRaw = req.dept !== undefined ? req.dept : req.myDept;
+  var parishRaw = req.parish !== undefined ? req.parish : req.myParish;
+  var dept = deptRaw !== undefined ? wlProfileLabelInput_(deptRaw, '담당 부서') : before.dept;
+  var parish = parishRaw !== undefined ? wlProfileLabelInput_(parishRaw, '담당 교구') : before.parish;
+  var nowIso = nowIso_();
+  _wlTx = wlTxBegin_();
+  try {
+    var rows = wlRead_('PROFILE');   // 시트가 없으면 여기서 처음 만든다(지연 생성)
+    var existing = null;
+    for (var j = 0; j < rows.length; j++) { if (String(rows[j].user_id) === String(me.id)) { existing = rows[j]; break; } }
+    if (existing) wlWriteUpdate_('PROFILE', existing._row, { display_dept: dept, display_parish: parish, updated_at: nowIso, updated_by: String(me.id) });
+    else wlWriteAppend_('PROFILE', { user_id: String(me.id), display_dept: dept, display_parish: parish, updated_at: nowIso, updated_by: String(me.id) });
+    wlAudit_(me.id, 'PROFILE_UPDATE', 'MEMBER', String(me.id), 'OK', '담당 부서·교구(표시) 변경', { before_dept: before.dept, before_parish: before.parish, after_dept: dept, after_parish: parish });
+    _wlTx = null;
+  } catch (err) {
+    wlTxRollback_(_wlTx); _wlTx = null; throw err;
+  }
+  var scope = wlScopeOf_(me);
+  var ctx = wlContext_(me, scope);
+  return { assignment: { dept: dept, parish: parish, has_row: true, updated_at: nowIso }, org: ctx.org, context: ctx, version: WORKLOG_VERSION };
 }
 
 /* ---------- 9.5.6 감사 로그(상세·이름 없음) ---------- */
@@ -5998,6 +6311,11 @@ var API_ACTIONS = {
   'worklog.reassignMember': { write: true, fn: apiWorklogReassignMember_ },
   'worklog.member.add': { write: true, fn: apiWorklogMemberAdd_ },
   'worklog.audit.list': { write: false, fn: apiWorklogAuditList_ },
+  /* v1.8.1 일지권한(담당 부서·교구) 관리자 편집 · 본인 담당 부서·교구(표시) */
+  'worklog.scopes.list': { write: false, fn: apiWorklogScopesList_ },
+  'worklog.scopes.update': { write: true, fn: apiWorklogScopesUpdate_ },
+  'profile.assignment.get': { write: false, fn: apiProfileAssignmentGet_ },
+  'profile.assignment.update': { write: true, fn: apiProfileAssignmentUpdate_ },
   'member.search': { write: false, fn: apiMemberSearch_ },
   'pastoral.history': { write: true, fn: apiPastoralHistory_ },
   'pastoral.detail.get': { write: true, fn: apiPastoralDetailGet_ }

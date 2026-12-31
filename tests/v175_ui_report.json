@@ -235,8 +235,8 @@
     }
   ],
   "timings_ms": {
-    "pc_modal_open_ms": 1.5,
-    "mobile_modal_open_ms": 1.5,
-    "my_nas_save_ms": 139.2
+    "pc_modal_open_ms": 1.4,
+    "mobile_modal_open_ms": 1.2,
+    "my_nas_save_ms": 146.1
   }
 }

@@ -1,0 +1,227 @@
+{
+  "passed": 44,
+  "failed": 0,
+  "total": 44,
+  "checks": [
+    {
+      "name": "정적: 업무일지·일지권한·표시설정 프런트 블록에 localStorage/sessionStorage/indexedDB/caches 쓰기 없음(메모리 전용)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "정적: 내 정보 담당 부서·교구 카드 myAssignmentCard · 관리자 버튼 adminScopesBtn(wl-scopes-open) · CSS .wl-scope-*/.my-assign-*",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "정적: 관리자 메뉴는 기존 admin-open 4개 그대로 두고 새 버튼은 data-action wl-scopes-open(회귀 영향 없음)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "비관리자 설정: 내 정보 아래 「담당 부서 · 교구」 입력칸(myDeptInput·myParishInput) · 안내 문구 그대로",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "비관리자: 관리자 「일지 담당 부서·교구 설정」 메뉴·링크 없음(adminScopesBtn 0 · wl-scopes-open 0 · myScopeAdminLink 0)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "비관리자 초기 표시: 입력칸 비어 있음(일지권한으로 대체) · 지금 표시 '교역자 · 은혜'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "내 정보 저장 → profile.assignment.update 1건(dept 청년부 · parish 은혜만 · 권한 필드 없음)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "저장 성공: 토스트 '담당 부서·교구를 저장했어요.' · 카드 '지금 표시: 청년부 · 은혜'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "표시 이름 저장은 일지권한(SCOPES)을 바꾸지 않음 — parishes '은혜' · depts '' 그대로 · view_all false",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "일지 목록 제목줄: 담당 '청년부 · 은혜'(내 정보 표시 이름 반영) · 비관리자에게 ⚙ 일지 담당 설정 버튼 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "「＋ 새 일지」 담당 부서·교구 칸: '청년부 · 은혜' (내 정보에서 고친 표시 이름)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "비관리자 브라우저: worklog.scopes.list·update 요청 0건",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "API: 비관리자가 view_all 부여 시도 FORBIDDEN · scopes.list FORBIDDEN · 일지권한 그대로",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "비관리자 저장소 위생: localStorage·sessionStorage·Cache Storage 에 청년부·scopeAdmin·scope 데이터 없음 · 오류 0",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "관리자 설정: 관리자 메뉴 「일지 담당 부서·교구 설정」 버튼(adminScopesBtn) · 기존 admin-open 4개 그대로 · 내 정보에 관리자 빠른 링크",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "관리자 내 정보 저장: 지금 표시 '목사실 · 은혜' · 토스트 · 입력칸 값 유지(목사실/은혜)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "스크린샷 저장: downloads/church-task-talk/v181-my-profile-dept-parish.png",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "관리자 「일지 담당 부서·교구 설정」 열림: worklog.scopes.list 1건 · 제목 · 활성 교역자·직원 6명 카드",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "목록 배지: 박은혜 '교구: 은혜' + '표시 담당: 청년부 · 은혜' · 이지혜 '교구: 지혜' · 최담임 '전체 열람' · 이관리 '미설정(본인만)'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "관리자 본인 카드: '관리자 · 전체 열람 기본' + 내 정보 표시 '목사실 · 은혜' 함께 보임",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "일지권한 화면에 초대 토큰·성도 이름 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "스크린샷 저장: downloads/church-task-talk/v181-scope-list.png",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "편집 카드: 박은혜 현재 값(교구 '은혜' · 대교구/속회/담당 부서 빈칸 · 전체 열람/과거이력 꺼짐)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "교적 선택 칩: 교구 칩 은혜·지혜 · 대교구 칩 1대교구·2대교구 · 속회 칩 1속·2속·5속 · 현재 '은혜' 칩 on",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "칩 '지혜' 클릭 → 교구 입력칸 '은혜, 지혜' · 칩 on",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "담당 부서 경고 1줄(기본): '교구별로 나누려면 … 공통 라벨은 비워 두세요.' 표시",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "담당 부서에 '교역자' 입력 → 강한 경고(직군 공통 라벨) · '교육부' 로 바꾸면 기본 안내로 돌아감",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "스크린샷 저장: downloads/church-task-talk/v181-scope-edit.png",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "저장 중: 버튼 잠김('저장 중…') · 다시 눌러도 요청 1건(더블 클릭 중복 0) · 아직 목록 배지 낙관 변경 없음(서버 확인 후 반영)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "요청 본문: userId 박은혜 · parishes '은혜, 지혜' · depts '교육부' · view_all 'N' · view_past_history 'N'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "저장 성공: 토스트 '박은혜 님의 일지 권한을 저장했어요.' · 카드 배지 '교구: 은혜·지혜' · '부서: 교육부' · 편집 카드 닫힘",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "서버 확인: SCOPES 박은혜 행 parishes '은혜,지혜' · depts '교육부' · view_all 'N' · SCOPE_UPDATE 감사로그 기록",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "미설정 이관리 편집 카드: 초기 전체 열람·과거이력 꺼짐 · 빈 입력칸",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "전체 교적 열람 토글 클릭 → 체크됨(스위치)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "이관리 저장: 전체 교적 열람 토글→ 'Y' 저장 · 배지 '전체 열람' + '부서: 교육부' + '미설정(본인만)' 사라짐",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "편집 취소: 폼만 닫히고 요청 0건",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "오류 표시: 담당 부서 '=1+1' 저장 → BAD_REQUEST 오류 문구(수식 시작 불가) · 폼 유지 · 입력값 보존",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "이지혜 저장: '교구: 지혜·은혜' · '부서: 교역자' + ⚠ 직군 공통 라벨 경고 배지",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "관리자 본인 편집 카드: 「내 정보의 담당 부서·교구(표시) 고치기」 링크 있음 · 관리자 카드 배지 '관리자 · 전체 열람 기본'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "관리자 저장소 위생: localStorage·sessionStorage·Cache Storage 에 일지권한·표시설정 데이터('교육부'·목사실·미설정·wl-scope·scopeAdmin) 없음",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "관리자 390px: 가로 넘침 0 · 콘솔·페이지 오류 0",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "관리자 일지 목록: ⚙ 일지 담당 부서·교구 설정 바로가기 · 제목줄 '담당 목사실 · 은혜' · 새 일지 '목사실 · 은혜'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "관리자가 정한 일지권한이 「＋ 새 일지」에 반영: 이지혜 담당 '교역자 · 지혜' · 표시 이름을 또 비워 두면 일지권한 첫 값",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "일반 교역자 390px: 가로 넘침 0 · 전체 오류 0",
+      "ok": true,
+      "detail": ""
+    }
+  ]
+}

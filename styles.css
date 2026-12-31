@@ -1033,3 +1033,37 @@ a.att-open-drive { color: #1e4eb5; font-weight: 800; font-size: 11.5px; text-dec
 .wl-member-org { font-size: 12px; color: var(--sub); margin-top: 4px; }
 .wl-past-note { font-size: 11.5px; color: #9a5b00; background: #fff1e0; border-radius: 10px; padding: 7px 10px; }
 .wl-lookup-card { padding: 12px; }
+
+/* ---------- v1.8.1: 내 정보 담당 부서·교구(표시) · 관리자 일지권한 설정 ---------- */
+.my-assign-form { margin-top: 8px; }
+.my-assign-form .input { min-width: 0; }
+.my-assign-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.my-assign-org { font-size: 11.5px; color: var(--sub); }
+.my-assign-org b { color: var(--ink-2); }
+.my-assign-error { margin-top: 8px; }
+.my-assign-scope-link { margin-top: 8px; }
+.wl-scope-help .card-sub { line-height: 1.65; }
+.wl-scope-member { align-items: flex-start; }
+.wl-scope-member .grow { flex: 1 1 auto; min-width: 0; }
+.wl-scope-badges { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+.wl-scope-badge { display: inline-flex; align-items: center; font-size: 11px; font-weight: 800; padding: 2px 7px; border-radius: 999px; background: #eef2f8; color: #1e4eb5; white-space: nowrap; }
+.wl-scope-badge.all { background: #e6f6ec; color: #14743a; }
+.wl-scope-badge.past { background: #fff1e0; color: #9a5b00; }
+.wl-scope-badge.none { background: #f1f3f6; color: #7b8088; }
+.wl-scope-badge.warn { background: #fdeeee; color: #a51d22; white-space: normal; }
+.wl-scope-display { margin-top: 3px; }
+.wl-scope-form { margin-top: 10px; padding: 10px; border-radius: 12px; background: #f7f8fa; border: 1px solid var(--line); }
+.wl-scope-form-title { font-size: 13px; font-weight: 800; color: var(--ink-2); }
+.wl-scope-form .wl-field .input { font-size: 14px; padding: 9px 11px; min-width: 0; }
+.wl-scope-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.wl-chip { font-size: 12px; font-weight: 700; border: 1px solid var(--line); border-radius: 999px; padding: 4px 9px; background: #fff; color: var(--ink-2); }
+.wl-chip.on { border-color: #e3c800; background: #fff8c4; color: #6b5600; }
+.wl-scope-dept-warn { font-size: 11px; color: var(--sub-2); margin: 6px 0 0; line-height: 1.5; }
+.wl-scope-warn-on { color: #a51d22; font-weight: 800; }
+.wl-scope-switch { margin-top: 8px; padding: 4px 0; }
+.wl-scope-switch .switch-label { font-size: 13px; }
+.wl-scope-switch .hint { display: block; font-size: 10.5px; font-weight: 600; color: var(--sub-2); margin-top: 1px; }
+.wl-scope-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; margin-top: 10px; }
+.wl-scope-error { margin-top: 8px; }
+.wl-scope-overlay-title { white-space: normal; }
+.wl-scope-overlay-title .overlay-sub { white-space: normal; line-height: 1.4; }
